@@ -14,7 +14,7 @@ from pathlib import Path
 
 from hermes_constants import get_hermes_home
 
-from . import automation, priorities, shadow
+from . import automation, priorities, rollout, shadow
 from .hypotheses import (
     Trial, TrialError, evaluate, history, plan_identity, propose, record_replay, replays, run_suite,
 )
@@ -71,8 +71,13 @@ def record(home, turn, state, elapsed_ms):
              turn.repeats, turn.edits, turn.command_failures, turn.test_passes, turn.test_failures,
              turn.requests, turn.metered, turn.tokens, turn.tool_ms),
         )
+        number = inserted.lastrowid
+        if number is None:
+            raise sqlite3.IntegrityError("Missing observation ID")
+        if turn.rollout_id:
+            rollout.observe(conn, turn.rollout_id, number, state)
         if turn.reads and state != "interrupted":
-            turn.shadow.save(conn, inserted.lastrowid)
+            turn.shadow.save(conn, number)
         conn.execute("DELETE FROM turns WHERE id <= (SELECT id FROM turns ORDER BY id DESC LIMIT 1 OFFSET 5000)")
 
 
@@ -160,12 +165,16 @@ def rate(home: Path, number: int, verdict: str) -> dict:
     with database(home) as conn:
         if not conn.execute("UPDATE turns SET verdict = ? WHERE id = ?", (verdict, number)).rowcount:
             raise ValueError("Unknown or expired observation")
+        rollout.review(conn, number, verdict)
     return {"id": number, "verdict": verdict}
 
 
 def setup_parser(parser):
     actions = parser.add_subparsers(dest="improve_action")
     actions.add_parser("status", help="Aggregate coding measurements over up to 30 days")
+    actions.add_parser("rollouts", help="Show active and retired coding hints")
+    actions.add_parser("promote", help="Enable a proven CLI coding hint").add_argument("hypothesis_id")
+    actions.add_parser("rollback", help="Stop the selected CLI coding hint").add_argument("hypothesis_id")
     actions.add_parser("cycle", help="Prepare one ranked plan or spend a reserved replay allowance")
     control = actions.add_parser("automation", help="Inspect or manage the scheduled replay allowance",
                                  allow_abbrev=False)
@@ -258,7 +267,17 @@ def _automation(home, args):
         return automation.status(conn)
 
 
+def _rollout(home, args):
+    if args.improve_action != "rollouts" and not sys.stdin.isatty():
+        raise TrialError("Changing a rollout requires an interactive terminal")
+    with database(home) as conn:
+        return rollout.control(conn, args.improve_action, getattr(args, "hypothesis_id", None))
+
+
 _ACTIONS = {
+    "promote": _rollout,
+    "rollback": _rollout,
+    "rollouts": _rollout,
     "automation": _automation,
     "review": _review,
     "result": _record_result,

@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 
 from hermes_constants import get_hermes_home
 
-from .ledger import record, run_command, setup_parser
+from . import rollout
+from .ledger import database, record, run_command, setup_parser
 from .shadow import ReadShadow
 
 _LOG = logging.getLogger(__name__)
@@ -42,6 +43,7 @@ class Turn:
     metered: int = 0
     tokens: int = 0
     tool_ms: int = 0
+    rollout_id: str | None = None
     shadow: ReadShadow = field(default_factory=ReadShadow)
 
     def tool(self, name: str, args: dict, status: str, result: object, duration_ms: int) -> None:
@@ -109,7 +111,7 @@ def _exit_code(result: object) -> int | None:
 
 
 class Observer:
-    """One bounded working set per registration. Only finalization writes to disk."""
+    """One bounded working set per registration. Offer approved hints only at session start."""
 
     def __init__(self) -> None:
         self.active: OrderedDict[tuple, Turn] = OrderedDict()
@@ -123,9 +125,24 @@ class Observer:
         # Correlate turns only within this observer's lifetime.
         session = hashlib.blake2b((session_id or turn_id).encode(), key=self.salt, digest_size=12).hexdigest()
         with self.lock:
-            self.active.setdefault(key, Turn(session))
+            if key in self.active:
+                return
+            turn = Turn(session)
+            self.active[key] = turn
             if len(self.active) > _MAX_ACTIVE:
                 self.active.popitem(last=False)
+        if (kwargs.get("platform") != "cli" or kwargs.get("is_first_turn") is not True
+                or not rollout.eligible(kwargs.get("user_message"))):
+            return
+        try:
+            with database(key[0]) as conn:
+                hint = rollout.hint(conn)
+        except (OSError, sqlite3.Error, ValueError, RecursionError) as exc:
+            _LOG.warning("Skipped coding hint (%s)", type(exc).__name__)
+            return
+        if hint:
+            turn.rollout_id, text = hint
+            return {"context": text}
 
     def api(self, turn_id="", usage=None, **kwargs):
         with self.lock:

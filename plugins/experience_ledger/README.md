@@ -194,3 +194,29 @@ checks still apply. No real files or conversations are sent to the model.
 Scheduled and manual replays share a lock and a single synthetic result per plan.
 See `hermes improve history` for results. No cycle promotes a change or closes
 the real-project trial.
+
+## Controlled rollout
+
+1. Run the synthetic replay while the plan is still pending. Check its result with
+   `hermes improve history` before finalizing the paired real-project trial with
+   `hermes improve result`. Both trials must pass. The real-project counts remain
+   operator-reported.
+2. Review the frozen instruction. In a terminal run `hermes improve promote ID`
+   to opt in for this profile. Only one current, built-in instruction may be active.
+3. Inspect `hermes improve rollouts` for retained turn counts and stop reasons.
+   Use `hermes improve rollback ID` in a terminal to stop a rollout immediately.
+
+Hermes offers the hint on the opening turn of new top-level CLI sessions when
+the first 4,096 characters contain a coding term such as `refactor` or a recognized
+source extension such as `.py`. This heuristic can miss or misclassify requests.
+The hint uses the existing user-context hook and grants no permissions. Rollback
+stops future injections. It cannot retract context already delivered.
+
+Only non-interrupted coding turns where the plugin offered the hint are monitored.
+A failed turn or a later `rejected` or `needs_correction` review stops the rollout.
+So does a target signal rate above the operator trial's baseline in the latest
+ten eligible turns. Read reuse requires turns with reads. This is an early warning,
+not a causal comparison. Exposure links expire with the underlying observations.
+
+Rollouts expire after 30 days. Superseded plans and invalid evidence disable the
+hint. Stopped IDs cannot be reactivated. The scheduler never grants approval.
