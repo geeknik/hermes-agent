@@ -163,6 +163,20 @@ def _fresh_cache(tmp_path, monkeypatch, doc: dict):
     return cache
 
 
+def test_fork_blocks_google_provider_in_bundled_and_live_catalogs(tmp_path, monkeypatch):
+    from hermes_cli.plugins_cmd_catalog import installed_plugin_removal
+
+    repo = "https://github.com/NousResearch/hermes-official-plugins"
+    _fresh_cache(tmp_path, monkeypatch, {"entries": [
+        _entry("google", repo=repo, subdir="google", tier="official", default=True),
+        _entry("other-provider", repo=repo, subdir="other-provider", tier="official"),
+    ]})
+    assert pc.get_catalog_entry("google") is None
+    assert [entry.name for entry in pc.load_catalog_live()] == ["other-provider"]
+    assert installed_plugin_removal("google", tmp_path / "google") is not None
+    assert installed_plugin_removal("other-provider", tmp_path / "other-provider") is None
+
+
 def test_newer_in_tree_pin_outranks_a_fresh_live_cache(tmp_path, monkeypatch):
     """Right after `hermes update` bumps an in-tree pin, a live cache fetched BEFORE the bump must not
     re-install the old sha: for the same entry the newer catalog wins (checkout catalog commit time vs

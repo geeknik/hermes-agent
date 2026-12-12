@@ -651,6 +651,7 @@ def _prefer_in_tree_entry(tree: PluginCatalogEntry, live: PluginCatalogEntry, tr
 
 def entries_from_live_payload(data: Any) -> Optional[list[PluginCatalogEntry]]:
     """Parse and merge a live-catalog JSON payload with the in-tree catalog (newer pin wins).
+    Omit entries blocked by this distribution's in-tree removal list.
     Returns ``None`` when *data* is not a valid non-empty catalog payload."""
     if not isinstance(data, dict):
         return None
@@ -665,9 +666,11 @@ def entries_from_live_payload(data: Any) -> Optional[list[PluginCatalogEntry]]:
     live_t, tree_t = _live_generated_time(data), in_tree_catalog_time()
     tree_is_newer = (tree_t > live_t) if (live_t is not None and tree_t is not None) else None
     raw_by_name = {str(raw.get("name")): raw for raw in raw_entries if isinstance(raw, dict)}
-    return [in_tree[e.name] if e.name in in_tree and _prefer_in_tree_entry(in_tree[e.name], e, tree_is_newer)
-            else _with_curated_fields(e, in_tree.get(e.name), raw_by_name.get(e.name) or {})
-            for e in entries]
+    merged = [in_tree[e.name] if e.name in in_tree and _prefer_in_tree_entry(in_tree[e.name], e, tree_is_newer)
+              else _with_curated_fields(e, in_tree.get(e.name), raw_by_name.get(e.name) or {})
+              for e in entries]
+    removed = load_removed_list()
+    return [e for e in merged if not (match_removed(e.name, removed) or match_removed(e.repo, removed))]
 
 
 def live_cache_signature(max_age: float = LIVE_CATALOG_TTL_SECONDS) -> Optional[str]:

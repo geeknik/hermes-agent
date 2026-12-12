@@ -242,4 +242,6 @@ MIT — see [LICENSE](LICENSE).
 
 **Forks & third-party credentials:** Open-source forks and redistributions of Hermes Agent need their own Google Cloud OAuth client and must not reuse Nous Research's Client ID. A fork's own client will not get Connect with Gemini access unless Google approves it.
 
+This fork excludes the official Google model-provider plugin, which supplies both Connect with Gemini and the direct Gemini API-key provider. Gemini models offered through other providers remain available.
+
 Built by [Nous Research](https://nousresearch.com).

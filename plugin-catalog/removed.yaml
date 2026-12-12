@@ -13,3 +13,7 @@ removed:
 - name: flowcanvas
   reason: "Renamed to arachne-flow (the plugin id changed in 1.1.0). Install arachne-flow; flows stay in plugin-data/flowcanvas/ and can be copied to plugin-data/arachne-flow/."
   date: "2026-11-19"
+# Match this catalog entry only. The same repository hosts unrelated official plugins.
+- name: google
+  reason: "This fork disables Connect with Gemini because the plugin fetches Nous Research's Google OAuth client configuration."
+  date: "2026-12-12"
