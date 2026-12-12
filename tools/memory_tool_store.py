@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from utils import atomic_write_text
-from tools import memory_scope
+from tools import context, memory_history, memory_scope
 from approval.threat_patterns import first_threat_message as _first_threat_message
 
 logger = logging.getLogger("tools.memory_tool")
@@ -229,8 +229,7 @@ class MemoryStore:
         live lists keep the raw text so the user can see and remove poisoned entries
         (dropping them silently would hide the attack)."""
         from approval.threat_patterns import scan_for_threats
-        from tools.context import host_feature_enabled
-        if not host_feature_enabled("builtin_memory"):
+        if not context.host_feature_enabled("builtin_memory"):
             return  # hosted: this profile's MEMORY.md/USER.md are never the agent's
 
         def _sanitize(entry, filename):
@@ -384,8 +383,7 @@ class MemoryStore:
         convention) — e.g. the full text a replace overwrote (#117952). ANY dict the closure
         returns is passed through verbatim and nothing is persisted: error dicts, or the
         success payload of a read-only closure (``resolve_entry``, ``resolve_batch_entries``)."""
-        from tools.context import host_feature_enabled
-        if not host_feature_enabled("builtin_memory"):
+        if not context.host_feature_enabled("builtin_memory"):
             return {"success": False, "error": "Memory is not available to a hosted agent."}
         path = self._path_for(target)
         with self._file_lock(path):
@@ -420,12 +418,52 @@ class MemoryStore:
                     if bak.endswith(_BACKUP_FAILED):  # no copy, no delete of possibly glued text
                         return _drift_error(path, bak)
                     extra_fields["drift_backup"] = bak
+            persisted = memory_scope.restore(result[0], hidden)
+            try:
+                key = memory_history.commit(path, raw, ENTRY_DELIMITER.join(persisted))
+            except (OSError, ValueError, RecursionError):
+                return _error("Could not verify or save memory history. Review the pending write.", "other")
+            if key is None:
+                self._write_file(path, persisted)
+            elif key:
+                extra_fields["revision"] = key
             self._set_entries(target, result[0])
-            from hermes_constants import mkdir_under_hermes_home
-
-            mkdir_under_hermes_home(path.parent)
-            self._write_file(path, memory_scope.restore(result[0], hidden))
             return self._success_response(target, result[1], **extra_fields)
+
+    def _history_enabled(self, target: str) -> bool:
+        return (target in ("memory", "user") and self.target_enabled(target)
+                and context.host_feature_enabled("builtin_memory"))
+
+    def revisions(self, target: str) -> list[tuple[str, str, int]]:
+        """Only expose metadata, never the old contents of another checkout."""
+        if not self._history_enabled(target):
+            return []
+        path = self._path_for(target)
+        with self._file_lock(path):
+            return [(r.key, r.proposal, r.timestamp) for r in memory_history.Journal(path).rows]
+
+    def rollback(self, target: str, key: str) -> str:
+        """Restore one approval without touching the frozen prompt."""
+        if not self._history_enabled(target):
+            return "Memory target unavailable."
+        path = self._path_for(target)
+        with self._file_lock(path):
+            journal = memory_history.Journal(path)
+            if not journal.rows or journal.rows[0].key != key:
+                return "Revision unavailable or file changed. Check /memory history."
+            row = journal.rows[0]
+            raw = memory_history.normalized(row.before)
+            current = self._parse_entries(memory_history.normalized(journal.current))
+            restored = self._parse_entries(raw)
+            changed = set(restored).symmetric_difference(current)
+            if target == "memory" and any(not memory_scope.visible(e, self._checkout) for e in changed):
+                return "Open the original checkout to roll back this change."
+            if len(raw) > self._char_limit(target) or any(_scan_memory_content(e) for e in set(restored) - set(current)):
+                return "Previous memory exceeds the current limit or failed content checks."
+            journal.restore(row)
+            entries, _ = self._partition(target, restored)
+            self._set_entries(target, entries)
+            return f"Rolled back {target} revision {key}. The current prompt stays unchanged."
 
     def add(self, target: str, content: str) -> dict[str, Any]:
         """Append a new entry. Returns error if it would exceed the char limit."""

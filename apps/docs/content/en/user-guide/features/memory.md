@@ -402,6 +402,38 @@ staged before this pinning existed has no verifiable target and is refused too:
 reject it and recreate the change. `/memory approve` lists the full text of
 every entry it overwrote or removed.
 
+### Undoing an approved memory change
+
+After `/memory approve` changes a file, Hermes prints the command to undo its
+latest revision. Run `/memory history` to see revision IDs, approval IDs and
+UTC timestamps without displaying saved text. Copy the latest command for
+the file you want to restore.
+
+```
+/memory rollback memory <revision>
+/memory rollback user <revision>
+```
+
+Each rollback restores the whole file as it was before **one** approval,
+including every operation in that batch. To undo several approvals, work
+backward one at a time. Restoring the state before a file was first created
+removes that file. The current conversation keeps its frozen prompt.
+
+Direct edits and ordinary tool writes have no undo record. If the file no
+longer matches the approved result, Hermes refuses rollback and drops the
+disconnected history on access. Project changes require the matching
+checkout. Current memory settings, size limits and content checks still apply.
+
+The profile stores up to ten prior versions per file in `MEMORY.history.json`
+and `USER.history.json` beside the memory files. These encrypted snapshots
+include deleted entries. Hermes stores the corresponding `.history.key` files
+alongside them and requests owner-only permissions. Anyone who can read the
+whole directory can decrypt the history. Protect profile backups accordingly.
+Approvals require the `cryptography` package included in the standard install.
+Revisions expire after 30 days and are pruned on the next history access or
+approval for that file. If the journal cannot be saved, or either version
+exceeds 256 KiB, the change stays pending.
+
 ## Background review notifications (`display.memory_notifications`)
 
 After a turn, the background self-improvement review may quietly save a memory

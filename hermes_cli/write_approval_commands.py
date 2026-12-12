@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 import json
+import re
+from datetime import UTC, datetime
 from typing import List, Optional
 
 from approval import memory_review, write_approval as wa
+from tools import memory_history
 
 
 def _fmt_state(subsystem: str) -> str:
@@ -51,6 +54,8 @@ def handle_pending_subcommand(
     if not args:
         return f"{_fmt_state(subsystem)}\n\n" + _fmt_pending_list(subsystem)
     sub, rest = args[0].lower(), args[1:]
+    if subsystem == wa.MEMORY and sub in ("history", "rollback"):
+        return _history(sub, rest, memory_store)
     if sub == "pending":
         return _fmt_pending_list(subsystem)
     if sub in {"approve", "apply"}:
@@ -62,6 +67,26 @@ def handle_pending_subcommand(
     if sub in {"approval", "mode"}:  # 'mode' kept as a back-compat alias
         return _set_approval(subsystem, rest, set_mode_fn)
     return None  # not ours — caller handles
+
+
+def _history(sub: str, args: list[str], store) -> str:
+    if store is None:
+        return "Memory store unavailable."
+    try:
+        if sub == "history" and not args:
+            lines = []
+            for target in ("memory", "user"):
+                for index, (key, proposal, stamp) in enumerate(store.revisions(target)):
+                    date = datetime.fromtimestamp(stamp, UTC).isoformat(timespec="seconds")
+                    action = f"/memory rollback {target} {key}" if index == 0 else f"{target} {key}"
+                    lines.append(f"{date}  proposal {proposal}  {action}")
+            return "\n".join(lines) or "No reversible memory approvals."
+        if (sub == "rollback" and len(args) == 2 and args[0] in ("memory", "user")
+                and re.fullmatch("[a-f0-9]{16}", args[1])):
+            return store.rollback(args[0], args[1])
+    except (OSError, ValueError, RecursionError):
+        return "Memory history unavailable. Check file integrity and permissions."
+    return "Usage: /memory history or /memory rollback <memory|user> <revision>"
 
 
 def _usage(subsystem: str) -> str:
@@ -102,11 +127,14 @@ def _approve(subsystem: str, rest: list[str], memory_store) -> str:
             return refusal
 
     applied, failed, overwritten, patched, removed = 0, [], [], [], []
+    undo = {}
     for rec in targets:
         ok, msg, result = _apply_one(subsystem, rec, memory_store)
         if ok:
             wa.discard_pending(subsystem, rec["id"])
             applied += 1
+            if subsystem == wa.MEMORY and result.get("revision"):
+                undo[result["target"]] = result["revision"]
             overwritten.extend(f"  {rec['id']}: {text}" for text in _changed_entries(result, "replaced"))
             patched.extend(f"  {rec['id']}: {text}" for text in _changed_entries(result, "patched"))
             removed.extend(f"  {rec['id']}: {text}" for text in _changed_entries(result, "removed"))
@@ -114,6 +142,7 @@ def _approve(subsystem: str, rest: list[str], memory_store) -> str:
             failed.append(f"{rec['id']}: {msg}")
 
     out = [f"Approved {applied} {subsystem} write(s)."]
+    out.extend(f"Undo latest: /memory rollback {target} {key}" for target, key in undo.items())
     if overwritten:
         # A memory 'replace' overwrites the WHOLE matched entry (#117952); the approver
         # is the last person who can notice a clause went missing, so show what was lost.
@@ -164,7 +193,8 @@ def _apply_one(subsystem: str, rec, memory_store):
             if memory_store is None:
                 return False, "memory store unavailable", {}
             from tools.memory_tool import apply_memory_pending
-            result = apply_memory_pending(payload, memory_store)
+            with memory_history.approving(rec["id"]):
+                result = apply_memory_pending(payload, memory_store)
         else:
             from tools.skill_manager_tool import apply_skill_pending
             result = json.loads(apply_skill_pending(payload, origin=rec.get("origin", "foreground")))
