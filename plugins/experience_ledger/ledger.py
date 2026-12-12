@@ -1,0 +1,122 @@
+"""Bounded profile-local experience ledger and operator controls."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import sys
+import time
+from collections.abc import Generator
+from contextlib import contextmanager
+from pathlib import Path
+
+from hermes_constants import get_hermes_home
+
+_VERDICTS = ("verified", "rejected", "needs_correction", "unrated")
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS turns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, recorded INTEGER NOT NULL,
+    session_tag TEXT NOT NULL, state TEXT NOT NULL, elapsed_ms INTEGER NOT NULL,
+    calls INTEGER NOT NULL, errors INTEGER NOT NULL, reads INTEGER NOT NULL,
+    repeats INTEGER NOT NULL, edits INTEGER NOT NULL, command_failures INTEGER NOT NULL,
+    test_passes INTEGER NOT NULL, test_failures INTEGER NOT NULL,
+    requests INTEGER NOT NULL, metered INTEGER NOT NULL, tokens INTEGER NOT NULL,
+    tool_ms INTEGER NOT NULL, verdict TEXT NOT NULL DEFAULT 'unrated'
+)
+"""
+
+
+@contextmanager
+def database(home: Path) -> Generator[sqlite3.Connection]:
+    folder = home / "experience-ledger"
+    path = folder / "turns.sqlite3"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    if folder.is_symlink() or path.is_symlink():
+        raise OSError("Unexpected ledger link")
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        if not path.is_file() or path.is_symlink():
+            raise
+    else:
+        os.close(fd)
+    conn = sqlite3.connect(path, timeout=0.15)
+    conn.row_factory = sqlite3.Row
+    try:
+        with conn:
+            conn.execute(_SCHEMA)
+            conn.execute("DELETE FROM turns WHERE recorded < ?", (int(time.time()) - 30 * 86400,))
+            yield conn
+    finally:
+        conn.close()
+
+
+def record(home, turn, state, elapsed_ms):
+    with database(home) as conn:
+        conn.execute(
+            "INSERT INTO turns (recorded, session_tag, state, elapsed_ms, calls, errors, reads, repeats,"
+            " edits, command_failures, test_passes, test_failures, requests, metered, tokens, tool_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (int(time.time()), turn.session, state, elapsed_ms, turn.calls, turn.errors, turn.reads,
+             turn.repeats, turn.edits, turn.command_failures, turn.test_passes, turn.test_failures,
+             turn.requests, turn.metered, turn.tokens, turn.tool_ms),
+        )
+        conn.execute("DELETE FROM turns WHERE id <= (SELECT id FROM turns ORDER BY id DESC LIMIT 1 OFFSET 5000)")
+
+
+def status(home: Path) -> dict:
+    with database(home) as conn:
+        totals = conn.execute(
+            "SELECT count(*) turns, count(DISTINCT session_tag) session_groups,"
+            " sum(calls) tool_calls, sum(errors) tool_errors, sum(reads) reads, sum(repeats) repeated_reads,"
+            " sum(edits) edits, sum(command_failures) nonzero_exits, sum(requests) responses,"
+            " sum(test_passes) test_runs_zero_exit, sum(test_failures) test_runs_nonzero_exit,"
+            " sum(metered) metered_responses, sum(tokens) reported_tokens, sum(elapsed_ms) elapsed_ms,"
+            " sum(tool_ms) tool_ms FROM turns"
+        ).fetchone()
+        report = {key: value or 0 for key, value in dict(totals).items()}
+        report["turn_states"] = dict(conn.execute("SELECT state, count(*) FROM turns GROUP BY state"))
+        report["operator_outcomes"] = dict(conn.execute("SELECT verdict, count(*) FROM turns GROUP BY verdict"))
+        return report
+
+
+def observations(home: Path) -> list[dict]:
+    with database(home) as conn:
+        return [dict(row) for row in conn.execute(
+            "SELECT id, datetime(recorded, 'unixepoch') utc, state, verdict, calls, errors, reads, repeats,"
+            " edits, command_failures, test_passes, test_failures, requests, metered, tokens, elapsed_ms FROM turns ORDER BY id DESC LIMIT 20"
+        )]
+
+
+def rate(home: Path, number: int, verdict: str) -> dict:
+    if verdict not in _VERDICTS or not 0 < number < 2**63:
+        raise ValueError("Invalid review")
+    with database(home) as conn:
+        if not conn.execute("UPDATE turns SET verdict = ? WHERE id = ?", (verdict, number)).rowcount:
+            raise ValueError("Unknown or expired observation")
+    return {"id": number, "verdict": verdict}
+
+
+def setup_parser(parser):
+    actions = parser.add_subparsers(dest="improve_action")
+    actions.add_parser("status", help="Aggregate coding measurements over up to 30 days")
+    actions.add_parser("observations", help="Latest 20 coding turns")
+    review = actions.add_parser("review", help="Record an operator assessment for one turn")
+    review.add_argument("number", type=int)
+    review.add_argument("verdict", choices=_VERDICTS)
+
+
+def run_command(args):
+    home = get_hermes_home()
+    try:
+        if args.improve_action == "review":
+            if not sys.stdin.isatty():
+                raise SystemExit("Review requires an interactive terminal")
+            result = rate(home, args.number, args.verdict)
+        elif args.improve_action == "observations":
+            result = observations(home)
+        else:
+            result = status(home)
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        raise SystemExit(f"Unable to process ledger request ({type(exc).__name__})") from None
+    print(json.dumps(result, indent=2))
