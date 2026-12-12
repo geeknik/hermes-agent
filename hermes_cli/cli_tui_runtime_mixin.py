@@ -373,6 +373,13 @@ class CLITuiRuntimeMixin:
         else:
             self._print_random_tip()
 
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            try:
+                from hermes_cli.plugins import invoke_hook
+                invoke_hook("on_cli_startup")
+            except Exception:
+                logger.debug("CLI startup hook dispatch failed", exc_info=True)
+
         self._tui_startup_background_maintenance()
         # Before the background preload is folded in (at agent init), show the REQUESTED names.
         _skills_for_line = self.preloaded_skills or list(self._preload_skills_requested or [])

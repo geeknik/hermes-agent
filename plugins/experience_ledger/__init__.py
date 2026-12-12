@@ -8,6 +8,7 @@ import logging
 import re
 import secrets
 import sqlite3
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -15,7 +16,7 @@ from dataclasses import dataclass, field
 
 from hermes_constants import get_hermes_home
 
-from . import rollout
+from . import hypotheses, rollout
 from .ledger import database, record, run_command, setup_parser
 from .shadow import ReadShadow
 
@@ -178,8 +179,125 @@ class Observer:
             _LOG.warning("Skipped coding observation (%s)", type(exc).__name__)
 
 
+_STOP_MESSAGES = {
+    "expired": "the 30-day trial ended",
+    "invalid_evidence": "the plan or its evidence is no longer valid",
+    "failed_turn": "the hint was offered on a failed turn",
+    "above_baseline": "the last ten eligible turns exceeded the baseline rate",
+    "needs_correction": "a reviewed turn needed correction",
+    "rejected": "a reviewed turn was rejected",
+}
+
+
+def _notice(conn, entry, replay, busy):
+    key = entry["id"]
+    plan = entry["plan"]
+    signal = plan["signal"]
+    if signal not in hypotheses._INTERVENTIONS or (key, json.dumps(plan, sort_keys=True)) != hypotheses.plan_identity(signal):
+        return None
+    label = signal.replace("_", " ")
+    instruction = plan["intervention"]
+    if entry["state"] == "proposed":
+        if replay is None:
+            return "plan", f"Experiment ready ({label}). {instruction}\nReview with hermes improve history."
+        if replay.get("state") == "passed":
+            return "trial", (f"Synthetic replay passed ({label}). Record a paired real-project trial "
+                             f"with hermes improve result {key} after testing.")
+        return None
+    if busy or entry["state"] != "passed" or not replay:
+        return None
+    return _approval(conn, key)
+
+
+def _approval(conn, key):
+    try:
+        plan, trial = rollout._evidence(conn, key)
+    except hypotheses.TrialError:
+        return None
+    label = plan["signal"].replace("_", " ")
+    instruction = plan["intervention"]
+    return "approval", (
+        f"Approval requested ({label}). Offer this hint in new coding sessions for up to 30 days?\n"
+        f"{instruction}\nSynthetic replay passed. Operator-reported results across {trial.projects} projects "
+        f"and {trial.pairs} pairs reduced affected turns from {trial.baseline_hits} to {trial.candidate_hits}, "
+        f"with {trial.regressions} regressions and tokens from {trial.baseline_tokens} to {trial.candidate_tokens}."
+    )
+
+
+def _claim_notice(conn):
+    # The ledger transaction serializes claims across terminals. Release it before asking.
+    conn.execute("CREATE TABLE IF NOT EXISTS notices (id TEXT, stage TEXT, retry INTEGER, PRIMARY KEY(id, stage))")
+    busy = rollout._active(conn) is not None
+    stopped = dict(conn.execute("SELECT id, reason FROM rollouts"))
+    replays = hypotheses.replays(conn)
+    pending = []
+    for key, reason in stopped.items():
+        if reason in _STOP_MESSAGES and re.fullmatch("[0-9a-f]{64}", key):
+            pending.append(("rollback", f"Automatic rollback ({key[:12]}) because {_STOP_MESSAGES[reason]}.", key))
+    for entry in hypotheses.history(conn):
+        key = entry["id"]
+        if key in stopped:
+            continue
+        item = _notice(conn, entry, replays.get(key), busy)
+        if item:
+            pending.append((*item, key))
+    now = int(time.time())
+    order = {"rollback": 0, "approval": 1, "trial": 2, "plan": 3}
+    for stage, message, key in sorted(pending, key=lambda item: order[item[0]]):
+        retry = now + 86400 if stage == "approval" else None
+        if conn.execute(
+            "INSERT INTO notices VALUES (?, ?, ?) ON CONFLICT(id, stage) DO UPDATE SET retry=excluded.retry "
+            "WHERE notices.retry <= ?", (key, stage, retry, now),
+        ).rowcount:
+            return stage, message, key, retry
+    return None
+
+
+def _startup():
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        return
+    try:
+        _offer_notice(get_hermes_home())
+    except hypotheses.TrialError:
+        print("The rollout or evidence changed. No hint was enabled.")
+    except (OSError, sqlite3.Error, ValueError, RecursionError, TypeError, KeyError) as exc:
+        _LOG.warning("Skipped coding notice (%s)", type(exc).__name__)
+
+
+def _offer_notice(home):
+    with database(home) as conn:
+        notice = _claim_notice(conn)
+    if not notice:
+        return
+    stage, message, key, retry = notice
+    print(f"[Hermes improve] {message}", flush=True)
+    if stage != "approval":
+        return
+    try:
+        answer = input("Type approve, reject, or defer [defer 24h] ").strip().lower()
+    except (KeyboardInterrupt, EOFError):
+        answer = "defer"
+    if answer not in ("approve", "reject"):
+        print("Deferred for 24 hours.")
+        return
+    with database(home) as conn:
+        if not conn.execute(
+            "UPDATE notices SET retry=NULL WHERE id=? AND stage='approval' AND retry=? AND retry>?",
+            (key, retry, int(time.time())),
+        ).rowcount:
+            print("Request expired. No change made.")
+            return
+        if answer == "approve":
+            if _approval(conn, key) != (stage, message):
+                raise hypotheses.TrialError("Evidence changed during approval")
+            rollout.control(conn, "promote", key)
+    print(f"Hint enabled. Stop with hermes improve rollback {key}" if answer == "approve"
+          else "Rejected. No further reminders for this plan.")
+
+
 def register(ctx):
     observer = Observer()
+    ctx.register_hook("on_cli_startup", _startup)
     ctx.register_hook("pre_llm_call", observer.begin)
     ctx.register_hook("post_api_request", observer.api)
     ctx.register_hook("post_tool_call", observer.tool)

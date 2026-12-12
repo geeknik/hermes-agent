@@ -126,3 +126,76 @@ def test_stale_or_modified_evidence_disables_delivery(pilot, reason):
             conn.execute("UPDATE hypotheses SET plan = ?", (json.dumps({"intervention": "unapproved"}),))
     assert begin(hooks, "next") is None
     assert invoke("rollouts")["rollouts"][0]["reason"] == reason
+
+
+def test_startup_notices_follow_trial_and_rollback(pilot, monkeypatch, capsys):
+    _, hooks, key = pilot
+    startup = hooks["on_cli_startup"]
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: False)
+    startup()
+    assert capsys.readouterr().out == ""
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    startup()
+    assert "Experiment ready" in capsys.readouterr().out
+    startup()
+    assert capsys.readouterr().out == ""
+    evidence(key, real=False)
+    startup()
+    assert "real-project" in capsys.readouterr().out
+    with database(get_hermes_home()) as conn:
+        evaluate(conn, key, Trial(10, 2, 5, 4, 0, 100, 90))
+
+    def approve(prompt):
+        assert "approve" in prompt and "reject" in prompt and "defer" in prompt
+        startup()  # Concurrent startup cannot claim the same prompt.
+        return "approve"
+
+    monkeypatch.setattr("builtins.input", approve)
+    startup()
+    output = capsys.readouterr().out
+    assert "argument schema" in output and "5 to 4" in output
+    assert begin(hooks, "trial")
+    finish(hooks, "trial", failed=True)
+    startup()
+    assert "failed turn" in capsys.readouterr().out
+    startup()
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("answer", ["reject", "defer", "", "yes", None])
+def test_startup_requires_explicit_approval(pilot, monkeypatch, capsys, answer):
+    invoke, hooks, key = pilot
+    evidence(key)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+
+    def respond(prompt):
+        if answer is None:
+            raise EOFError
+        return answer
+
+    monkeypatch.setattr("builtins.input", respond)
+    hooks["on_cli_startup"]()
+    assert "Approval requested" in capsys.readouterr().out
+    hooks["on_cli_startup"]()
+    assert capsys.readouterr().out == ""
+    assert invoke("rollouts")["rollouts"] == []
+    with database(get_hermes_home()) as conn:
+        conn.execute("UPDATE notices SET retry=retry-86401")
+    hooks["on_cli_startup"]()
+    assert ("Approval requested" in capsys.readouterr().out) == (answer != "reject")
+
+
+def test_changed_trial_during_prompt_cannot_be_approved(pilot, monkeypatch, capsys):
+    invoke, hooks, key = pilot
+    evidence(key)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+
+    def change_trial(prompt):
+        with database(get_hermes_home()) as conn:
+            conn.execute("UPDATE hypotheses SET result=NULL")
+        return "approve"
+
+    monkeypatch.setattr("builtins.input", change_trial)
+    hooks["on_cli_startup"]()
+    assert "No hint was enabled" in capsys.readouterr().out
+    assert invoke("rollouts")["rollouts"] == []
