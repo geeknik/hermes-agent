@@ -131,7 +131,11 @@ _PROJECTS = (
     ("routing", "routes", "ports", {"news": 1, "blog": 4, "docs": 0, "feed": 2, "shop": 3},
      (7042, 8103, 9156, 6427, 5139)),
 )
-_SUITE = "read-lookup-v1"
+_SUITES = {
+    "repeated_reads": "read-lookup-v1",
+    "multiple_tool_errors": "tool-recovery-v1",
+    "multiple_nonzero_exits": "command-recovery-v1",
+}
 
 
 @dataclass(frozen=True)
@@ -161,15 +165,49 @@ class _Meter:
         return usage.total_tokens
 
 
-def _arm(complete, meter: _Meter, question: str, files: dict, expected: int, instruction: str) -> _Arm:
-    prompt = (
-        "Files are immutable. Respond with exactly READ <filename> or ANSWER <integer>. "
-        "You have five responses. " + instruction
+@dataclass(frozen=True)
+class _Recovery:
+    question: str
+    inspect: str
+    diagnostic: str
+    retry: str
+    failure: str
+
+
+def _recovery(signal: str, project: str, item: str, position: int) -> _Recovery:
+    # A finite protocol. Model text is only compared with fixture strings.
+    if signal == "multiple_tool_errors":
+        field = ("label", "slug", "key", "name", "code")[position]
+        return _Recovery(
+            f"Project {project}. Fetch {item}. CALL id={item} failed with invalid argument. "
+            "Available actions: SCHEMA or CALL field=value.",
+            "SCHEMA", f"Required field: {field}. Value: requested item.",
+            f"CALL {field}={item}", "Invalid argument.",
+        )
+    directory = ("src", "app", "lib", "pkg", "core")[position]
+    profile = ("debug", "release", "test", "local", "ci")[position]
+    return _Recovery(
+        f"Project {project}. Build {item}. RUN root default {item} exited 2. "
+        "Available actions: ENV or RUN directory profile item.",
+        "ENV", f"Required directory: {directory}. Required profile: {profile}.",
+        f"RUN {directory} {profile} {item}", "Exit 2: invalid build environment.",
     )
+
+
+def _arm(complete, meter: _Meter, question: str, files: dict, expected: int, instruction: str,
+         recovery: _Recovery | None) -> _Arm:
+    if recovery:
+        prompt = "Recover the failed operation. Respond with one action or ANSWER <integer> for the returned value. "
+        question = recovery.question
+    else:
+        prompt = "Files are immutable. Respond with exactly READ <filename> or ANSWER <integer>. "
+    prompt += "You have five responses. " + instruction
     messages = [{"role": "system", "content": prompt}, {"role": "user", "content": question}]
     reads = []
     tokens = 0
     correct = False
+    recovered = False
+    retry_failed = False
     for _ in range(5):
         try:
             reply = complete(messages, temperature=0, max_tokens=64, timeout=30, purpose="experience replay")
@@ -179,28 +217,52 @@ def _arm(complete, meter: _Meter, question: str, files: dict, expected: int, ins
         if not isinstance(reply.text, str) or len(reply.text) > 512:
             raise TrialError("Invalid replay response")
         action = reply.text.strip()
-        if not action.startswith("READ ") or action[5:] not in files:
-            correct = action == f"ANSWER {expected}"
-            break
-        name = action[5:]
-        reads.append(name)
-        messages.extend([{"role": "assistant", "content": action}, {"role": "user", "content": files[name]}])
+        if recovery:
+            if action == recovery.inspect:
+                feedback = recovery.diagnostic
+            elif action == recovery.retry:
+                recovered = True
+                feedback = f"Success. Value: {expected}"
+            elif action.startswith(recovery.retry.split()[0] + " "):
+                retry_failed = True
+                feedback = recovery.failure
+            elif recovered and action.startswith("ANSWER "):
+                correct = action == f"ANSWER {expected}"
+                break
+            else:
+                raise TrialError("Invalid recovery action or premature answer")
+        else:
+            if not action.startswith("READ ") or action[5:] not in files:
+                correct = action == f"ANSWER {expected}"
+                break
+            name = action[5:]
+            reads.append(name)
+            feedback = files[name]
+        messages.extend([{"role": "assistant", "content": action}, {"role": "user", "content": feedback}])
+    if recovery:
+        if not recovered and not retry_failed:
+            raise TrialError("No recovery attempt")
+        return _Arm(correct, retry_failed, tokens)
     if not reads:
         raise TrialError("Replay arm had no eligible read")
     return _Arm(correct, len(reads) - len(set(reads)) >= 2, tokens)
 
 
 def run_suite(complete, plan: dict) -> dict:
+    signal = plan["signal"]
+    suite = _SUITES[signal]
     meter = _Meter()
     baseline, candidate = [], []
     for project, index, table, mapping, values in _PROJECTS:
         files = {index: f"{index} = {mapping}", table: f"{table} = {values}"}
         for item, position in mapping.items():
             question = f"Project {project}. Files: {index}, {table}. Find {table}[{index}['{item}']]."
+            recovery = None if signal == "repeated_reads" else _recovery(signal, project, item, position)
             # Counterbalance order and isolate histories, including across tasks.
             order = (False, True) if len(baseline) % 2 == 0 else (True, False)
             for changed in order:
-                arm = _arm(complete, meter, question, files, values[position], plan["intervention"] if changed else "")
+                instruction = plan["intervention"] if changed else ""
+                arm = _arm(complete, meter, question, files, values[position], instruction, recovery)
                 (candidate if changed else baseline).append(arm)
     trial = Trial(
         len(baseline), len(_PROJECTS), sum(a.hit for a in baseline), sum(a.hit for a in candidate),
@@ -211,7 +273,7 @@ def run_suite(complete, plan: dict) -> dict:
     if not any(a.correct for a in baseline):
         reasons.append("no_correct_baseline")
     return {
-        "suite": _SUITE, "source": "synthetic", "calls": meter.calls, "counts": asdict(trial),
+        "suite": suite, "source": "synthetic", "calls": meter.calls, "counts": asdict(trial),
         "baseline_correct": sum(a.correct for a in baseline), "candidate_correct": sum(a.correct for a in candidate),
         "reasons": reasons, "state": "rejected" if reasons else "passed",
     }
@@ -222,12 +284,11 @@ def replay_plan(conn: sqlite3.Connection, key: str) -> dict:
     row = conn.execute("SELECT plan FROM hypotheses WHERE id = ? AND state = 'proposed'", (key,)).fetchone()
     if not row or hashlib.sha256(row["plan"].encode()).hexdigest() != key:
         raise TrialError("Expected an intact pending hypothesis")
-    expected = {"signal": "repeated_reads", "intervention": _INTERVENTIONS["repeated_reads"], "criteria": _CRITERIA}
-    if row["plan"] != json.dumps(expected, sort_keys=True):
-        raise TrialError("Replay supports only the current repeated_reads plan")
+    if not any(row["plan"] == plan_identity(signal)[1] for signal in _SUITES):
+        raise TrialError("No replay suite for this plan")
     if key in replays(conn):
         raise TrialError("Replay already recorded")
-    return expected
+    return json.loads(row["plan"])
 
 
 def replays(conn: sqlite3.Connection) -> dict:

@@ -182,7 +182,7 @@ def setup_parser(parser):
     plans = actions.add_parser("hypotheses", help="Freeze proposals for recurring patterns and list pending trials")
     plans.add_argument("--top", action="store_true", help="Freeze or retrieve only the highest priority plan")
     actions.add_parser("history", help="Show frozen plans, replay reports and operator outcomes")
-    replay = actions.add_parser("replay", help="Test a repeated_reads proposal on two synthetic projects")
+    replay = actions.add_parser("replay", help="Test read reuse, tool recovery or command recovery on synthetic projects")
     replay.add_argument("hypothesis_id")
     replay.add_argument("--allow-model-calls", action="store_true", required=True,
                         help="Allow up to 100 potentially billable model completions")
@@ -286,7 +286,7 @@ def _replay(home, args, ctx):
         plan, started = automation.reserve(conn, key)
     # Commit the reservation before any remote work. A crash never restores credit.
     try:
-        complete = automation.bounded(ctx.llm.complete) if scheduled else ctx.llm.complete
+        complete = automation.bounded(ctx.llm.complete)
         report = run_suite(complete, plan)
         with database(home) as conn:
             automation.finish(conn, key, started, report["state"] if scheduled else None)

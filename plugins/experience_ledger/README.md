@@ -77,21 +77,34 @@ These are operator reports. Hermes checks counts and applies the frozen threshol
 It cannot verify task independence, pairing or correctness from totals. A pass does
 not authorize deployment or change behavior.
 
-## Automated read replay
+## Synthetic replays
 
-Use a pending `repeated_reads` ID from `hermes improve hypotheses`. In a terminal run
+Use a supported pending plan ID from `hermes improve hypotheses`. In a terminal run
 `hermes improve replay ID --allow-model-calls`. This explicitly opts into up to 100
 potentially billable completions on the configured model. The host may retry requests.
-The harness sends synthetic lookup tasks to the provider. It exposes no local files,
+The harness sends synthetic tasks to the provider. It exposes no local files,
 conversation transcripts, shell or real tools to the model.
 
-Each of ten lookups runs twice with separate histories, alternating which arm goes
+Each of ten tasks runs twice with separate histories, alternating which arm goes
 first. Both arms have five responses of up to 64 tokens each. Only the candidate gets
-the frozen reuse instruction. The harness checks answers against known values and
-counts turns with at least two duplicate reads. It applies the paired thresholds above.
-The baseline must solve at least one task. Missing usage, an unidentified or changing
-model route or a turn with no reads aborts the run. A crashed run
+the frozen instruction. The harness checks answers against known values and applies
+the paired thresholds above. The baseline must solve at least one task. Missing
+usage or an unidentified or changing model route aborts the run. A crashed run
 can block another attempt for an hour.
+
+- `repeated_reads` counts turns with at least two duplicate reads. Each arm
+  must read at least once.
+- `multiple_tool_errors` starts with an invalid argument. The model can request
+  the schema and retry a simulated lookup with the correct field and value.
+- `multiple_nonzero_exits` starts with a failed build. The model can inspect the
+  simulated environment and retry with the required directory and profile.
+
+In both recovery suites, another failed attempt counts as a hit even if the
+model recovers later. A correct answer requires a successful operation followed
+by the exact returned value. A premature answer or no attempt invalidates the
+comparison. Actions are matched against fixed fixture strings and never executed.
+Start each recovery replay explicitly in a terminal. The scheduled read allowance
+cannot fund these calls.
 
 `hermes improve history` shows one aggregate synthetic report per proposal, retained
 with the plan. A completed replay cannot be repeated. Synthetic results leave the
@@ -148,8 +161,8 @@ Exact ties use ascending signal name. Signals overlap. Whole-turn costs describe
 the work associated with a signal and cannot be summed or treated as savings.
 Rankings update as evidence expires or reviews change. Frozen plans stay intact.
 
-Finished plans are deferred. Read reuse also waits if the synthetic replay failed,
-shadow comparisons exposed different or unverified results, or removing identical
+Finished plans and rejected synthetic replays are deferred. Read reuse also waits
+if shadow comparisons exposed different or unverified results, or removing identical
 reads would leave the number of affected turns unchanged. This screening uses
 all retained shadow observations for discovery. Use the proposal-specific shadow
 report for subsequent evaluation.
@@ -162,7 +175,7 @@ freezes a new proposal or starts an eligible synthetic replay. Already prepared
 plans without a runnable suite stay open for operator review. No scheduler is
 installed by enabling the plugin.
 
-Only repeated reads have a replay suite. After the proposal is frozen, at least
+Only repeated reads can replay on schedule. After the proposal is frozen, at least
 three more turns across at least two session groups must fall below the repeat
 threshold when identical reads are removed in hindsight. The existing ranking
 checks still apply. No real files or conversations are sent to the model.

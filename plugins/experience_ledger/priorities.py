@@ -22,7 +22,7 @@ def measurements(affected: list[sqlite3.Row]) -> dict:
     }
 
 
-def _read_evidence(conn: sqlite3.Connection, item: dict, replay: dict | None) -> list[str]:
+def _read_evidence(conn: sqlite3.Connection, item: dict) -> list[str]:
     observed = shadow.report(conn)
     item["shadow"] = {
         key: observed[key] for key in (
@@ -30,10 +30,6 @@ def _read_evidence(conn: sqlite3.Connection, item: dict, replay: dict | None) ->
         )
     }
     reasons = []
-    if replay:
-        item["synthetic_replay"] = replay["state"]
-        if replay["state"] == "rejected":
-            reasons.append("synthetic_replay_rejected")
     if observed["different_results"] or observed["unverified_results"]:
         reasons.append("review_read_risks")
     if observed["observed_repeat_turns"] == observed["best_case_repeat_turns"]:
@@ -54,8 +50,13 @@ def rank(conn: sqlite3.Connection, patterns: dict) -> dict:
         reasons = []
         if state not in ("new", "proposed"):
             reasons.append("trial_finished")
-        elif finding["signal"] == "repeated_reads":
-            reasons = _read_evidence(conn, item, trials.get(key))
+        else:
+            if key in trials:
+                item["synthetic_replay"] = trials[key]["state"]
+                if item["synthetic_replay"] == "rejected":
+                    reasons.append("synthetic_replay_rejected")
+            if finding["signal"] == "repeated_reads":
+                reasons.extend(_read_evidence(conn, item))
         if reasons:
             deferred.append({**item, "reasons": reasons})
         else:

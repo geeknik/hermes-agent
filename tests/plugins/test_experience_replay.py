@@ -188,3 +188,69 @@ def test_allowance_cannot_stack_and_expires_or_revokes(commands, monkeypatch):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
     with pytest.raises(SystemExit, match="interactive"):
         invoke("automation", "--allow-one-replay")
+
+
+@pytest.mark.parametrize(("tool", "suite"), [(True, "tool-recovery-v1"), (False, "command-recovery-v1")])
+@pytest.mark.parametrize("regress", [False, True])
+def test_recovery_suites_score_retries_and_preserve_read_budget(commands, tool, suite, regress):
+    invoke, ctx = commands
+    for group in "aab":
+        turn = Turn(group, errors=2) if tool else Turn(group, command_failures=2)
+        record(get_hermes_home(), turn, "completed", 10)
+    invoke("automation", "--allow-one-replay")
+    key = invoke("cycle")["selected"]
+    assert invoke("cycle")["decision"] == "no_eligible_work"
+    assert invoke("automation")["replays_remaining"] == 1
+    inspect = "SCHEMA" if tool else "ENV"
+
+    def caller(messages, **kwargs):
+        candidate = "After " in messages[0]["content"]
+        item = messages[1]["content"].split(". ")[1].split()[1]
+        feedback = messages[-1]["content"]
+        if len(messages) == 2 and not candidate:
+            return response("CALL id=invalid" if tool else "RUN root default missing")
+        if feedback.startswith("Success."):
+            value = "0" if candidate and regress and item == "docs" else feedback.split()[-1]
+            return response("ANSWER " + value)
+        if feedback.startswith("Required field:"):
+            return response(f"CALL {feedback.split()[2].rstrip('.')}={item}")
+        if feedback.startswith("Required directory:"):
+            return response(f"RUN {feedback.split()[2].rstrip('.')} {feedback.split()[5].rstrip('.')} {item}")
+        return response(inspect)
+
+    ctx.llm = make_plugin_llm_for_test(
+        plugin_id="experience_ledger", policy=_TrustPolicy("experience_ledger"), sync_caller=caller,
+    )
+    report = invoke("replay", key, "--allow-model-calls")["replay"]
+    assert report["suite"] == suite
+    assert report["calls"] == 70
+    assert report["counts"]["baseline_hits"] == 10
+    assert report["counts"]["candidate_hits"] == 0
+    assert report["counts"]["regressions"] == int(regress)
+    assert report["baseline_correct"] == 10
+    assert report["candidate_correct"] == 10 - int(regress)
+    assert report["state"] == ("rejected" if regress else "passed")
+    queue = invoke("priorities")
+    if regress:
+        assert queue["deferred"][0]["reasons"] == ["synthetic_replay_rejected"]
+    else:
+        assert queue["ranked"][0]["synthetic_replay"] == "passed"
+    assert invoke("history")["hypotheses"][0]["state"] == "proposed"
+    assert invoke("automation")["replays_remaining"] == 1
+
+
+def test_recovery_cannot_skip_the_operation_or_replay_an_unsupported_plan(commands):
+    invoke, ctx = commands
+    for group in "aab":
+        record(get_hermes_home(), Turn(group, errors=2), "failed", 10)
+    plans = {p["plan"]["signal"]: p["id"] for p in invoke("hypotheses")["pending"]}
+    with pytest.raises(SystemExit, match="No replay suite"):
+        invoke("replay", plans["failed_turns"], "--allow-model-calls")
+    for action, error in (("ANSWER 12", "premature"), ("SCHEMA", "No recovery attempt")):
+        ctx.llm = make_plugin_llm_for_test(
+            plugin_id="experience_ledger", policy=_TrustPolicy("experience_ledger"),
+            sync_caller=lambda action=action, **kw: response(action),
+        )
+        with pytest.raises(SystemExit, match=error):
+            invoke("replay", plans["multiple_tool_errors"], "--allow-model-calls")
+    assert not invoke("history")["replays"]
