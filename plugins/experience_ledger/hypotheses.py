@@ -64,14 +64,18 @@ def history(conn: sqlite3.Connection) -> list[dict]:
     ]
 
 
+def plan_identity(signal: str) -> tuple[str, str]:
+    plan = json.dumps({"signal": signal, "intervention": _INTERVENTIONS[signal],
+                       "criteria": _CRITERIA}, sort_keys=True)
+    return hashlib.sha256(plan.encode()).hexdigest(), plan
+
+
 def propose(conn: sqlite3.Connection, findings: list[dict]) -> dict:
     previous = {item["id"]: item for item in history(conn)}
     created, suppressed = [], []
     for finding in findings:
         signal = finding["signal"]
-        plan = json.dumps({"signal": signal, "intervention": _INTERVENTIONS[signal],
-                           "criteria": _CRITERIA}, sort_keys=True)
-        key = hashlib.sha256(plan.encode()).hexdigest()
+        key, plan = plan_identity(signal)
         if key in previous:
             if previous[key]["state"] != "proposed":
                 suppressed.append({"id": key, "signal": signal, "state": previous[key]["state"]})

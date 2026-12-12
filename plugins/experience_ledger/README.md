@@ -125,3 +125,31 @@ Use `hermes improve shadow --id ID` to view a repeated-read proposal's synthetic
 report alongside later observations. The filter estimates turn start from completion
 time and elapsed duration, excluding turns that could overlap proposal creation.
 The unfiltered report includes discovery turns.
+
+## Choosing an experiment
+
+`hermes improve status` shows the current recommendation under `next_signal`.
+Run `hermes improve priorities` to see the ranked findings and reasons for deferral.
+Neither command creates proposals or calls a model. Use
+`hermes improve hypotheses --top` to freeze or retrieve only the first ranked plan.
+It returns empty lists if nothing qualifies. Without the flag, the command still
+considers all recurring signals and lists all pending plans.
+
+The first difference in the following order decides priority, highest first.
+
+1. Adverse turns. A failed turn, rejection or requested correction counts once
+   even if the same turn both failed and received a negative verdict.
+2. Number of affected turns.
+3. Number of affected session groups.
+4. Total reported tokens across affected turns. If any ranked finding lacks
+   complete metering, the whole ranking uses elapsed milliseconds instead.
+
+Exact ties use ascending signal name. Signals overlap. Whole-turn costs describe
+the work associated with a signal and cannot be summed or treated as savings.
+Rankings update as evidence expires or reviews change. Frozen plans stay intact.
+
+Finished plans are deferred. Read reuse also waits if the synthetic replay failed,
+shadow comparisons exposed different or unverified results, or removing identical
+reads would leave the number of affected turns unchanged. This screening uses
+all retained shadow observations for discovery. Use the proposal-specific shadow
+report for subsequent evaluation.

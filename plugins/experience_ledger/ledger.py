@@ -14,8 +14,10 @@ from pathlib import Path
 
 from hermes_constants import get_hermes_home
 
-from . import shadow
-from .hypotheses import Trial, TrialError, evaluate, history, propose, record_replay, replay_plan, replays, run_suite
+from . import priorities, shadow
+from .hypotheses import (
+    Trial, TrialError, evaluate, history, plan_identity, propose, record_replay, replay_plan, replays, run_suite,
+)
 
 _VERDICTS = ("verified", "rejected", "needs_correction", "unrated")
 _MIN_TURNS = 3
@@ -87,7 +89,9 @@ def status(home: Path) -> dict:
         report = {key: value or 0 for key, value in dict(totals).items()}
         report["turn_states"] = dict(conn.execute("SELECT state, count(*) FROM turns GROUP BY state"))
         report["operator_outcomes"] = dict(conn.execute("SELECT verdict, count(*) FROM turns GROUP BY verdict"))
-        report["recurring_patterns"] = [item["signal"] for item in _patterns(conn)["findings"]]
+        findings = _patterns(conn)
+        report["recurring_patterns"] = [item["signal"] for item in findings["findings"]]
+        report["next_signal"] = priorities.rank(conn, findings)["next_signal"]
         return report
 
 
@@ -95,7 +99,7 @@ def _patterns(conn: sqlite3.Connection) -> dict:
     """Count distinct affected turns. Several signals can apply to the same turn."""
     rows = conn.execute(
         "SELECT id, session_tag, state, verdict, errors, repeats, reads, command_failures,"
-        " test_failures, test_passes FROM turns WHERE state != 'interrupted' ORDER BY id DESC"
+        " test_failures, test_passes, requests, metered, tokens, elapsed_ms FROM turns WHERE state != 'interrupted' ORDER BY id DESC"
     ).fetchall()
     reviewed = [row for row in rows if row["verdict"] != "unrated"]
     signals = (
@@ -115,6 +119,7 @@ def _patterns(conn: sqlite3.Connection) -> dict:
             continue
         findings.append({
             "signal": signal,
+            **priorities.measurements(affected),
             "affected_turns": len(affected),
             "eligible_turns": len(eligible),
             "affected_session_groups": groups,
@@ -166,7 +171,9 @@ def setup_parser(parser):
     recent = actions.add_parser("observations", help="Latest 20 coding turns or a specific observation")
     recent.add_argument("--id", dest="number", type=int)
     actions.add_parser("patterns", help="Recurring signals across session groups with supporting turn counts")
-    actions.add_parser("hypotheses", help="Freeze proposals for recurring patterns and list pending trials")
+    actions.add_parser("priorities", help="Rank recurring signals by impact, frequency and cost")
+    plans = actions.add_parser("hypotheses", help="Freeze proposals for recurring patterns and list pending trials")
+    plans.add_argument("--top", action="store_true", help="Freeze or retrieve only the highest priority plan")
     actions.add_parser("history", help="Show frozen plans, replay reports and operator outcomes")
     replay = actions.add_parser("replay", help="Test a repeated_reads proposal on two synthetic projects")
     replay.add_argument("hypothesis_id")
@@ -215,9 +222,24 @@ def _history(home, args):
         return {"hypotheses": history(conn), "replays": replays(conn)}
 
 
+def _priorities(home, args):
+    with database(home) as conn:
+        return priorities.rank(conn, _patterns(conn))
+
+
 def _hypotheses(home, args):
     with database(home) as conn:
-        return propose(conn, _patterns(conn)["findings"])
+        patterns = _patterns(conn)
+        if not args.top:
+            return propose(conn, patterns["findings"])
+        queue = priorities.rank(conn, patterns)
+        top = queue["ranked"][:1]
+        if not top:
+            return {"created": [], "pending": [], "suppressed": []}
+        result = propose(conn, top)
+        key, _ = plan_identity(top[0]["signal"])
+        result["pending"] = [plan for plan in result["pending"] if plan["id"] == key]
+        return result
 
 
 _ACTIONS = {
@@ -226,6 +248,7 @@ _ACTIONS = {
     "history": _history,
     "shadow": _shadow,
     "hypotheses": _hypotheses,
+    "priorities": _priorities,
     "observations": lambda home, args: observations(home, args.number),
     "patterns": lambda home, args: patterns(home),
     "status": lambda home, args: status(home),
