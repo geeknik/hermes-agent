@@ -430,3 +430,94 @@ def test_staged_hint_keeps_command_for_chat_gateway_platform(hermes_home, monkey
     monkeypatch.setenv("HERMES_SESSION_PLATFORM", "telegram")
     r = _stage_one_memory_write()
     assert "/memory pending" in r["message"], r["message"]
+
+
+def _review_memory(store, target="memory", **kwargs):
+    from tools.memory_tool import memory_tool
+    from tools.skill_provenance import reset_current_write_origin, set_current_write_origin
+
+    token = set_current_write_origin("background_review")
+    try:
+        return json.loads(memory_tool(store=store, target=target, **kwargs))
+    finally:
+        reset_current_write_origin(token)
+
+
+def test_review_reuses_pinned_effect_and_respects_rejection(hermes_home):
+    from approval import write_approval as wa
+    from hermes_cli.write_approval_commands import handle_pending_subcommand as command
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    entry = "Run tests locally. Never push."
+    for target in ("memory", "user"):
+        assert store.add(target, entry)["success"]
+    first = _review_memory(store, action="patch", old_text="tests", content="checks")
+    batch = [{"action": "patch", "old_text": "Run tests", "new_text": "Run checks"}]
+    duplicate = _review_memory(store, operations=batch)
+    assert duplicate["pending_id"] == first["pending_id"]
+    assert not duplicate.get("proposal_staged")
+    conflict = _review_memory(store, operations=[{"action": "remove", "old_text": "Never push."},
+                                                {"action": "add", "content": "Run checks."}])
+    assert not conflict["success"] and not conflict.get("staged")
+    assert wa.pending_count("memory") == 1
+    preview = command("memory", ["pending"])
+    assert preview is not None
+    assert entry in preview and "Run checks locally. Never push." in preview
+    assert "patchs" not in preview
+    command("memory", ["reject", first["pending_id"]])
+    assert not _review_memory(store, operations=batch).get("staged")
+    assert wa.pending_count("memory") == 0
+    assert _review_memory(store, target="user", operations=batch)["proposal_staged"]
+    assert _review_memory(store, action="patch", old_text="tests", content="lint")["proposal_staged"]
+    assert store.memory_entries == [entry]
+
+
+def test_existing_competing_reviews_cannot_be_bulk_approved(hermes_home):
+    from approval import write_approval as wa
+    from hermes_cli.write_approval_commands import handle_pending_subcommand as command
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    entry = "First line\nSecond line"
+    store.add("memory", entry)
+    for replacement in ("new", "different"):
+        wa.stage_write("memory", {"action": "patch", "target": "memory", "matched_entry": entry,
+                                  "old_text": "Second", "content": replacement},
+                       summary="short", origin="background_review")
+    preview = command("memory", ["pending"])
+    assert preview is not None
+    assert "new line" in preview and "different line" in preview
+    result = command("memory", ["approve", "all"], memory_store=store)
+    assert result and "overlap" in result.lower()
+    assert wa.pending_count("memory") == 2 and store.memory_entries == [entry]
+
+
+def test_concurrent_reviewers_publish_once_and_rejection_expires(hermes_home, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from time import time
+
+    from approval import write_approval as wa
+    from hermes_cli.write_approval_commands import handle_pending_subcommand
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    store.add("memory", "Always keep the project docs current.")
+
+    def review():
+        return _review_memory(store, action="remove", old_text="project docs")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(review) for _ in range(4)]
+        results = [future.result() for future in futures]
+    assert len({r["pending_id"] for r in results}) == 1
+    assert sum(bool(r.get("proposal_staged")) for r in results) == 1
+    assert wa.pending_count("memory") == 1
+    handle_pending_subcommand("memory", ["reject", "all"])
+    assert not review()["success"]
+    future_time = time() + 31 * 86400
+    monkeypatch.setattr("time.time", lambda: future_time)
+    assert review()["proposal_staged"]

@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from typing import List, Optional
 
-from approval import write_approval as wa
+from approval import memory_review, write_approval as wa
 
 
 def _fmt_state(subsystem: str) -> str:
@@ -19,9 +19,12 @@ def _fmt_pending_list(subsystem: str) -> str:
     if not records:
         return f"No pending {subsystem} writes."
     lines = [f"Pending {subsystem} writes ({len(records)}):"]
+    conflicts = memory_review.overlapping(records) if subsystem == wa.MEMORY else set()
     for r in records:
         origin = r.get("origin", "foreground")
         tag = " [auto]" if origin == "background_review" else ""
+        if r["id"] in conflicts:
+            tag += " [overlap]"
         lines.append(f"  {r['id']}{tag}  {r.get('summary', '')}")
         if subsystem == wa.MEMORY:
             lines.extend(f"      {line}" for line in _matched_entries(r["payload"]))
@@ -69,6 +72,8 @@ def _approve(subsystem: str, rest: list[str], memory_store) -> str:
     if not records:
         return f"No pending {subsystem} writes."
     if target.lower() == "all":
+        if subsystem == wa.MEMORY and memory_review.overlapping(records):
+            return "Overlapping memory proposals. Nothing applied. Review /memory pending and decide by ID."
         targets = list(records)
     else:
         rec = wa.get_pending(subsystem, target)
@@ -116,13 +121,19 @@ def _changed_entries(result: dict, kind: str) -> list[str]:
     return ([single] if single else []) + [batch[k] for k in sorted(batch, key=int)]
 
 
-def _matched_entries(payload) -> list[str]:
-    """The full entry each staged memory replace/remove is pinned to: the summary shows only
-    the old_text search string, and approval applies to this entry, not to that search."""
-    from tools.memory_tool import destructive_ops
-    return [f"{op['action']}s entry: {op['matched_entry']}" if op.get("matched_entry")
-            else f"{op['action']}: unpinned legacy target \u2014 reject and recreate before approving"
-            for op in destructive_ops(payload)]
+def _matched_entries(payload: dict) -> list[str]:
+    """Display each pinned transition, including unchanged context around a patch."""
+    lines = []
+    for edit in memory_review.edits(payload):
+        lines.append(f"{edit.action} ({payload.get('target', 'memory')})")
+        if edit.action != "add" and not edit.before:
+            lines.append("unpinned legacy target, reject and recreate before approving")
+            continue
+        if edit.before:
+            lines.extend(f"- {line}" for line in edit.before.split("\n"))
+        if edit.after is not None:
+            lines.extend(f"+ {line}" for line in edit.after.split("\n"))
+    return lines
 
 
 def _apply_one(subsystem: str, rec, memory_store):
@@ -145,12 +156,19 @@ def _apply_one(subsystem: str, rec, memory_store):
 def _reject(subsystem: str, rest: list[str]) -> str:
     if not rest:
         return _usage(subsystem)
+
+    def discard(key: str) -> bool:
+        return memory_review.reject(key) if subsystem == wa.MEMORY else wa.discard_pending(subsystem, key)
+
     target = rest[0]
-    if target.lower() == "all":
-        n = sum(1 for rec in wa.list_pending(subsystem) if wa.discard_pending(subsystem, rec["id"]))
-        return f"Rejected {n} pending {subsystem} write(s)."
-    if wa.discard_pending(subsystem, target):
-        return f"Rejected pending {subsystem} write '{target}'."
+    try:
+        if target.lower() == "all":
+            n = sum(1 for rec in wa.list_pending(subsystem) if discard(rec["id"]))
+            return f"Rejected {n} pending {subsystem} write(s)."
+        if discard(target):
+            return f"Rejected pending {subsystem} write '{target}'."
+    except (OSError, ValueError, KeyError, TypeError):
+        return f"Could not finish rejection. Check /{subsystem} pending for remaining proposals."
     return f"No pending {subsystem} write with id '{target}'."
 
 

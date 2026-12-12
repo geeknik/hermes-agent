@@ -1,0 +1,126 @@
+"""Compare unattended proposals by pinned entry and resulting text, scoped to one profile."""
+
+import hashlib
+import json
+import re
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from approval import write_approval as wa
+from hermes_constants import get_hermes_home
+from tools.memory_tool_store import MemoryStore
+from utils import atomic_json_write
+
+_REJECTION_WINDOW = 30 * 86400
+_MAX_REJECTIONS = 256
+
+
+@dataclass(frozen=True)
+class Edit:
+    action: str
+    before: str | None
+    after: str | None
+
+
+def edits(payload: dict) -> list[Edit]:
+    """Mirror batch aliases and preserve whitespace on span edits."""
+    operations = payload["operations"] if payload.get("action") == "batch" else [payload]
+    result = []
+    for op in operations:
+        action = op["action"]
+        before = op.get("matched_entry") if action != "add" else None
+        content = op.get("content") or op.get("new_text") or ""
+        if action == "patch":
+            old = op["old_text"]
+            after = before.replace(old, content, 1) if before and old and before.count(old) == 1 else None
+        elif action == "remove":
+            after = None
+        elif action in ("add", "replace"):
+            after = content.strip()
+        else:
+            raise ValueError("Unknown memory action")
+        result.append(Edit(action, before, after))
+    return result
+
+
+def _fingerprint(payload: dict) -> str:
+    # Preserve operation order: a later span can depend on an earlier edit.
+    effects = [(op.action, op.before, op.after) for op in edits(payload)]
+    if all(action == "remove" and before for action, before, _ in effects):
+        effects.sort()
+    data = json.dumps([payload["target"], effects], ensure_ascii=True)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def _pins(payload: dict) -> set[tuple[str, str]]:
+    return {(payload["target"], op.before) for op in edits(payload) if op.before}
+
+
+def overlapping(records: list[dict]) -> set[str]:
+    owners = {}
+    conflicts = set()
+    for record in records:
+        key = record["id"]
+        for pin in _pins(record["payload"]):
+            other = owners.setdefault(pin, key)
+            if key != other:
+                conflicts.update((key, other))
+    return conflicts
+
+
+def _history_path() -> Path:
+    return get_hermes_home() / "pending" / "memory-rejections.json"
+
+
+def _recent(path: Path) -> dict[str, int]:
+    if not path.exists():
+        return {}
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 32768:
+        raise ValueError("Invalid rejection history")
+    history = json.loads(path.read_text(encoding="utf-8"))
+    now = int(time.time())
+    if not isinstance(history, dict) or len(history) > _MAX_REJECTIONS:
+        raise ValueError("Invalid rejection history")
+    return {key: stamp for key, stamp in history.items()
+            if re.fullmatch("[a-f0-9]{64}", key) and type(stamp) is int and 0 <= now - stamp < _REJECTION_WINDOW}
+
+
+def reject(key: str) -> bool:
+    """Only explicit rejection remembers a decision. Approval also discards pending files."""
+    if not re.fullmatch("[a-f0-9]{8}", key):
+        return False
+    path = _history_path()
+    with MemoryStore._file_lock(path):
+        record = wa.get_pending(wa.MEMORY, key)
+        if not record:
+            return False
+        if record.get("origin") == "background_review" and _pins(record["payload"]):
+            history = _recent(path)
+            digest = _fingerprint(record["payload"])
+            history.pop(digest, None)
+            history[digest] = int(time.time())
+            atomic_json_write(path, dict(list(history.items())[-_MAX_REJECTIONS:]), mode=0o600)
+        return wa.discard_pending(wa.MEMORY, key)
+
+
+def stage(payload: dict, summary: str) -> dict:
+    """Serialize check and publication across background reviewers and explicit rejections."""
+    path = _history_path()
+    with MemoryStore._file_lock(path):
+        digest = _fingerprint(payload)
+        if digest in _recent(path):
+            return {"success": False, "error": "Recently rejected memory proposal. Leave memory unchanged."}
+        pins = _pins(payload)
+        for record in wa.list_pending(wa.MEMORY):
+            pending = record["payload"]
+            if digest == _fingerprint(pending):
+                return {"success": True, "staged": True, "pending_id": record["id"],
+                        "message": "Already awaiting review. Do not resubmit."}
+            if pins.intersection(_pins(pending)):
+                return {"success": False, "error": "An entry is already pending review. No changes staged."}
+        record = wa.stage_write(wa.MEMORY, payload, summary=summary, origin=wa.current_origin())
+        if wa.get_pending(wa.MEMORY, record["id"]) != record:
+            raise OSError("Memory proposal was not persisted")
+        return {"success": True, "staged": True, "proposal_staged": True, "pending_id": record["id"],
+                "message": "Memory change staged for your approval. Review with /memory pending."}
