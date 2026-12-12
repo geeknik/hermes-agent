@@ -1144,17 +1144,16 @@ def _init_memory(agent, _agent_cfg, skip_memory, platform, memory_manager=None):
                 MemoryStore, get_builtin_memory_config, get_builtin_memory_store_flags,
             )
             mem_config = get_builtin_memory_config(_agent_cfg)
-            agent._memory_enabled, agent._user_profile_enabled = get_builtin_memory_store_flags(
-                _agent_cfg
-            )
-            # A fork that holds the provider only for the checkpoint gate (memory_agent_context="subagent",
-            # skip_memory=False) keeps MEMORY.md/USER.md out of its prompt, as skip_memory=True did; a
-            # requested memory toolset still gets the store, exactly as with the gate off.
+            agent._memory_enabled, agent._user_profile_enabled = get_builtin_memory_store_flags(_agent_cfg)
+            # Checkpoint-only forks retain the provider without loading built-in notes
+            # unless the caller explicitly requested the memory toolset.
             if getattr(agent, "memory_agent_context", None) == "subagent" and not _memory_toolset_requested:
                 agent._memory_enabled = agent._user_profile_enabled = False
             agent._memory_nudge_interval = int(mem_config.get("nudge_interval", 10))
             if agent._memory_enabled or agent._user_profile_enabled:
                 agent._memory_store = MemoryStore(
+                    session_cwd=getattr(agent, "session_cwd", None),
+                    allow_launch=platform in ("cli", "tui", "acp", None, ""),
                     memory_char_limit=mem_config.get("memory_char_limit", 2200),
                     user_char_limit=mem_config.get("user_char_limit", 1375),
                     memory_enabled=agent._memory_enabled,

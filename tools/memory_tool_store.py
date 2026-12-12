@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from utils import atomic_write_text
+from tools import memory_scope
 from approval.threat_patterns import first_threat_message as _first_threat_message
 
 logger = logging.getLogger("tools.memory_tool")
@@ -185,7 +186,10 @@ class MemoryStore:
     _MAX_CONSOLIDATION_FAILURES_PER_TURN = 3
 
     def __init__(self, memory_char_limit: int = 2200, user_char_limit: int = 1375, *,
-                 memory_enabled: bool = True, user_profile_enabled: bool = True):
+                 memory_enabled: bool = True, user_profile_enabled: bool = True,
+                 session_cwd: str | None = None, allow_launch: bool = False):
+        self._checkout = memory_scope.checkout(session_cwd, allow_launch=allow_launch)
+        self._reserved = 0
         self.memory_entries: list[str] = []
         self.user_entries: list[str] = []
         self.memory_char_limit, self.user_char_limit = memory_char_limit, user_char_limit
@@ -245,7 +249,7 @@ class MemoryStore:
 
             mkdir_under_hermes_home(path.parent)
             # Deduplicate (order-preserving, first occurrence wins).
-            entries = list(dict.fromkeys(self._read_file(path)))
+            entries, _ = self._partition(target, self._read_file(path))
             self._set_entries(target, entries)
             # External writers (MCP bridges, hand edits) can exceed the cap; the limit only fires on
             # add/replace, so the oversized block would silently ride in the prompt while every later
@@ -307,6 +311,19 @@ class MemoryStore:
         from tools import memory_tool  # get_memory_dir is monkeypatched there
         return memory_tool.get_memory_dir() / ("USER.md" if target == "user" else "MEMORY.md")
 
+    def _partition(self, target: str, entries: list[str]) -> tuple[list[str], dict[int, str]]:
+        """Keep foreign notes out of matching, error hints and the frozen prompt."""
+        visible: list[str] = []
+        hidden: dict[int, str] = {}
+        for index, entry in enumerate(dict.fromkeys(entries)):
+            if target == "memory" and not memory_scope.visible(entry, self._checkout):
+                hidden[index] = entry
+            else:
+                visible.append(entry)
+        if target == "memory":
+            self._reserved = sum(len(e) + len(ENTRY_DELIMITER) for e in hidden.values())
+        return visible, hidden
+
     def _entries_for(self, target: str) -> list[str]:
         return self.user_entries if target == "user" else self.memory_entries
 
@@ -314,7 +331,11 @@ class MemoryStore:
         setattr(self, "user_entries" if target == "user" else "memory_entries", entries)
 
     def _char_count(self, target: str) -> int:
-        return len(ENTRY_DELIMITER.join(self._entries_for(target)))
+        entries = self._entries_for(target)
+        size = len(ENTRY_DELIMITER.join(entries))
+        if target == "memory" and self._reserved:
+            size += self._reserved - (0 if entries else len(ENTRY_DELIMITER))
+        return size
 
     def _char_limit(self, target: str) -> int:
         return self.user_char_limit if target == "user" else self.memory_char_limit
@@ -336,7 +357,7 @@ class MemoryStore:
         so the live entries come back (its prompt snapshot may predate other sessions' writes)."""
         over = len(ENTRY_DELIMITER.join(self._entries_for(target) + [content])) - limit
         return self._failure_with_entries(target, (
-            f"Memory at {self._char_count(target):,}/{limit:,} chars; adding this entry ({len(content)} chars) "
+            f"Memory at {self._usage(target)} chars; adding this entry ({len(content)} chars) "
             f"would exceed the limit by {over:,} chars. Retry as ONE 'operations' batch that "
             f"removes or shortens (patch) stale entries from current_entries below to free at least "
             f"{over:,} chars AND adds this entry — the limit is checked only on the batch result."))
@@ -372,16 +393,20 @@ class MemoryStore:
             if not read_ok:
                 return _read_failed_error(path)
             oversized = not skip_drift and self._has_oversized_entry(target, raw)
-            before = list(dict.fromkeys(self._parse_entries(raw)))
+            before, hidden = self._partition(target, self._parse_entries(raw))
             self._set_entries(target, before)
             FAILURE_CLASS.set("other")  # read below: only this closure's refusal counts
-            result = mutate(self._entries_for(target), self._char_limit(target))
+            available = self._char_limit(target) - (self._reserved if hidden else 0)
+            result = mutate(before, available)
             if isinstance(result, dict):
                 # Over budget beside an oversized entry: that entry is the obstacle, so report
                 # the drift (with its snapshot) rather than a budget the model cannot meet.
                 if oversized and result.get("success") is False and FAILURE_CLASS.get() == "over_budget":
                     return _drift_error(path, self._drift_backup(target, raw))
                 return result
+            if target == "memory" and not memory_scope.valid_change(self._checkout, before, result[0]):
+                return _error("Keep project notes in their original checkout and separate from global edits.",
+                              "invalid_args")
             extra_fields = dict(result[2]) if len(result) > 2 else {}
             # An oversized entry is either free text appended without a delimiter or an entry written before the limit was lowered. Pruning is the way
             # back under a lowered limit, so a write that only deletes entries proceeds; one that
@@ -399,7 +424,7 @@ class MemoryStore:
             from hermes_constants import mkdir_under_hermes_home
 
             mkdir_under_hermes_home(path.parent)
-            self._write_file(path, result[0])
+            self._write_file(path, memory_scope.restore(result[0], hidden))
             return self._success_response(target, result[1], **extra_fields)
 
     def add(self, target: str, content: str) -> dict[str, Any]:
@@ -636,6 +661,8 @@ class MemoryStore:
                     f"removes or shortening patches of other stale entries to the same batch, then retry."),
                     "over_budget")
             if not commit:
+                if target == "memory" and not memory_scope.valid_change(self._checkout, entries, working):
+                    return _error("Cannot stage a change across project scopes.", "invalid_args")
                 return {"success": True, "matched_entries": matched}
             # op index -> full entry text its replace/remove selected (#117952), 1-based to
             # match the "Operation N" error numbering the model sees for failed ops.
@@ -680,7 +707,8 @@ class MemoryStore:
             return ""
         content, sep = ENTRY_DELIMITER.join(entries), "═" * 46
         title = MEMORY_BLOCK_HEADERS["user" if target == "user" else "memory"]
-        return f"{sep}\n{title} [{self._usage_pct(target, len(content))}]\n{sep}\n{content}"
+        used = len(content) + (self._reserved if target == "memory" else 0)
+        return f"{sep}\n{title} [{self._usage_pct(target, used)}]\n{sep}\n{content}"
 
     @staticmethod
     def _read_raw_checked(path: Path) -> tuple[str, bool]:

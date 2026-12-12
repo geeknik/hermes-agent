@@ -33,6 +33,30 @@ by the limit: a patch that lengthens an entry can still overflow, so the new
 text must be shortened (or another entry removed) to fit.
 :::
 
+## Keeping notes in one checkout
+
+Start a `MEMORY.md` entry with the absolute path of a local Git checkout in
+brackets, as in `[project:~/src/app] Run tests from the workspace root.`
+Use the resolved checkout path or its `~/` abbreviation. Keep each project's
+notes in separate entries. Unmarked prose and all of `USER.md` remain global.
+
+Hermes also recognizes older entries starting with `app repo: /path/to/app,`,
+`~/src/app: ` or `~/src/app (App): `. A leading home-relative path with two or
+more components followed by a colon and space is treated as a checkout label.
+For a global note about a file, put the path inside a sentence instead.
+
+The session selects the nearest Git root at startup. Subdirectories share
+notes, while sibling clones and worktrees have distinct paths. Remote terminal
+backends and sessions without a matching checkout see only global notes.
+Start a new session when switching projects.
+
+Hidden entries still count toward the file budget. The memory tool excludes
+them from edit matching and error suggestions and preserves them on save.
+Keep project consolidation separate from global additions. After moving a
+checkout, update its labels directly in the profile file before starting a
+new session. The file and pending approval list are shared within the profile.
+Use separate profiles when projects require access isolation.
+
 ## How Memory Appears in the System Prompt
 
 At the start of every session, memory entries are loaded from disk and rendered into the system prompt as a frozen block:
