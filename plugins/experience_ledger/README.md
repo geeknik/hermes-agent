@@ -76,3 +76,23 @@ hermes improve result ID --pairs 10 --projects 2 --baseline-hits 5 --candidate-h
 These are operator reports. Hermes checks counts and applies the frozen thresholds.
 It cannot verify task independence, pairing or correctness from totals. A pass does
 not authorize deployment or change behavior.
+
+## Automated read replay
+
+Use a pending `repeated_reads` ID from `hermes improve hypotheses`. In a terminal run
+`hermes improve replay ID --allow-model-calls`. This explicitly opts into up to 100
+potentially billable completions on the configured model. The host may retry requests.
+The harness sends synthetic lookup tasks to the provider. It exposes no local files,
+conversation transcripts, shell or real tools to the model.
+
+Each of ten lookups runs twice with separate histories, alternating which arm goes
+first. Both arms have five responses of up to 64 tokens each. Only the candidate gets
+the frozen reuse instruction. The harness checks answers against known values and
+counts turns with at least two duplicate reads. It applies the paired thresholds above.
+The baseline must solve at least one task. Missing usage, an unidentified or changing
+model route or a turn with no reads aborts the run. A crashed run
+can block another attempt for an hour.
+
+`hermes improve history` shows one aggregate synthetic report per proposal, retained
+with the plan. A completed replay cannot be repeated. Synthetic results leave the
+real-project trial open. They never install a change or count as real coding turns.

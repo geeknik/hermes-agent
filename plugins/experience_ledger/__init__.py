@@ -154,4 +154,4 @@ def register(ctx):
     ctx.register_hook("post_tool_call", observer.tool)
     ctx.register_hook("on_session_end", observer.end)
     ctx.register_cli_command(name="improve", help="Review local coding outcomes",
-                             setup_fn=setup_parser, handler_fn=run_command)
+                             setup_fn=setup_parser, handler_fn=lambda args: run_command(args, ctx))

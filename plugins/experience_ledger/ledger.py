@@ -14,7 +14,7 @@ from pathlib import Path
 
 from hermes_constants import get_hermes_home
 
-from .hypotheses import Trial, TrialError, evaluate, history, propose
+from .hypotheses import Trial, TrialError, evaluate, history, propose, record_replay, replay_plan, replays, run_suite
 
 _VERDICTS = ("verified", "rejected", "needs_correction", "unrated")
 _MIN_TURNS = 3
@@ -160,7 +160,11 @@ def setup_parser(parser):
     recent.add_argument("--id", dest="number", type=int)
     actions.add_parser("patterns", help="Recurring signals across session groups with supporting turn counts")
     actions.add_parser("hypotheses", help="Freeze proposals for recurring patterns and list pending trials")
-    actions.add_parser("history", help="Show frozen plans and operator-reported outcomes")
+    actions.add_parser("history", help="Show frozen plans, replay reports and operator outcomes")
+    replay = actions.add_parser("replay", help="Test a repeated_reads proposal on two synthetic projects")
+    replay.add_argument("hypothesis_id")
+    replay.add_argument("--allow-model-calls", action="store_true", required=True,
+                        help="Allow up to 100 potentially billable model completions")
     trial = actions.add_parser("result", help="Finalize a paired comparison in an interactive terminal")
     trial.add_argument("hypothesis_id")
     for field in fields(Trial):
@@ -186,7 +190,7 @@ def _review(home, args):
 
 def _history(home, args):
     with database(home) as conn:
-        return {"hypotheses": history(conn)}
+        return {"hypotheses": history(conn), "replays": replays(conn)}
 
 
 def _hypotheses(home, args):
@@ -205,9 +209,34 @@ _ACTIONS = {
 }
 
 
-def run_command(args):
+def _replay(home, args, ctx):
+    if not args.allow_model_calls or not sys.stdin.isatty() or ctx is None:
+        raise TrialError("Replay requires an interactive terminal and explicit model access")
+    key = args.hypothesis_id
+    with database(home) as conn:
+        plan = replay_plan(conn, key)
+        conn.execute("CREATE TABLE IF NOT EXISTS replay_lock (id TEXT PRIMARY KEY, started INTEGER)")
+        started = time.time_ns()
+        conn.execute("DELETE FROM replay_lock WHERE started < ?", (started - 3600 * 10**9,))
+        if not conn.execute("INSERT OR IGNORE INTO replay_lock VALUES (?, ?)", (key, started)).rowcount:
+            raise TrialError("Replay already running")
+    # Never hold the observer's database write lock during remote requests.
     try:
-        result = _ACTIONS[args.improve_action or "status"](get_hermes_home(), args)
+        report = run_suite(ctx.llm.complete, plan)
+        with database(home) as conn:
+            return record_replay(conn, key, report)
+    finally:
+        with database(home) as conn:
+            conn.execute("DELETE FROM replay_lock WHERE id = ? AND started = ?", (key, started))
+
+
+def run_command(args, ctx=None):
+    try:
+        home = get_hermes_home()
+        if args.improve_action == "replay":
+            result = _replay(home, args, ctx)
+        else:
+            result = _ACTIONS[args.improve_action or "status"](home, args)
     except TrialError as exc:
         raise SystemExit(str(exc)) from None
     except (OSError, sqlite3.Error, ValueError) as exc:

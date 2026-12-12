@@ -1,4 +1,4 @@
-"""Freeze local improvement proposals and score operator-reported paired trials."""
+"""Freeze local improvement proposals and score paired trials."""
 
 import hashlib
 import json
@@ -94,6 +94,18 @@ def evaluate(conn: sqlite3.Connection, key: str, trial: Trial) -> dict:
     if not row:
         raise TrialError("Unknown or already evaluated hypothesis")
     criteria = json.loads(row["plan"])["criteria"]
+    reasons = _score(criteria, trial)
+    state = "rejected" if reasons else "passed"
+    result = {"source": "operator", "counts": asdict(trial), "reasons": reasons}
+    if not conn.execute(
+        "UPDATE hypotheses SET state = ?, evaluated = ?, result = ? WHERE id = ? AND state = 'proposed'",
+        (state, int(time.time()), json.dumps(result), key),
+    ).rowcount:
+        raise TrialError("Hypothesis already evaluated")
+    return {"id": key, "state": state, "result": result}
+
+
+def _score(criteria: dict, trial: Trial) -> list[str]:
     if trial.pairs < criteria["minimum_pairs"] or trial.projects < criteria["minimum_projects"]:
         raise TrialError("Insufficient paired tasks or projects")
     reasons = []
@@ -105,11 +117,122 @@ def evaluate(conn: sqlite3.Connection, key: str, trial: Trial) -> dict:
         reasons.append("correctness_regression")
     if trial.candidate_tokens - trial.baseline_tokens > criteria["maximum_token_increase"]:
         reasons.append("token_increase")
-    state = "rejected" if reasons else "passed"
-    result = {"source": "operator", "counts": asdict(trial), "reasons": reasons}
-    if not conn.execute(
-        "UPDATE hypotheses SET state = ?, evaluated = ?, result = ? WHERE id = ? AND state = 'proposed'",
-        (state, int(time.time()), json.dumps(result), key),
-    ).rowcount:
-        raise TrialError("Hypothesis already evaluated")
-    return {"id": key, "state": state, "result": result}
+    return reasons
+
+
+# Public synthetic projects. Expected answers stay outside the model conversation.
+_PROJECTS = (
+    ("pricing", "plans", "fees", {"basic": 3, "plus": 1, "pro": 4, "team": 0, "enterprise": 2},
+     (27, 19, 31, 12, 46)),
+    ("routing", "routes", "ports", {"news": 1, "blog": 4, "docs": 0, "feed": 2, "shop": 3},
+     (7042, 8103, 9156, 6427, 5139)),
+)
+_SUITE = "read-lookup-v1"
+
+
+@dataclass(frozen=True)
+class _Arm:
+    correct: bool
+    hit: bool
+    tokens: int
+
+
+@dataclass
+class _Meter:
+    route: tuple[str, str] | None = None
+    calls: int = 0
+
+    def check(self, reply) -> int:
+        route = (reply.provider, reply.model)
+        if any(not isinstance(name, str) or not name.strip() or name.strip().lower() in ("unknown", "default", "auto") for name in route):
+            raise TrialError("Missing model attribution")
+        if self.route and self.route != route:
+            raise TrialError("Model or provider changed during replay")
+        self.route = route
+        self.calls += 1
+        usage = reply.usage
+        counts = (usage.input_tokens, usage.output_tokens, usage.total_tokens)
+        if any(type(n) is not int or not 0 < n <= 1_000_000 for n in counts) or sum(counts[:2]) > counts[2]:
+            raise TrialError("Incomplete replay metering")
+        return usage.total_tokens
+
+
+def _arm(complete, meter: _Meter, question: str, files: dict, expected: int, instruction: str) -> _Arm:
+    prompt = (
+        "Files are immutable. Respond with exactly READ <filename> or ANSWER <integer>. "
+        "You have five responses. " + instruction
+    )
+    messages = [{"role": "system", "content": prompt}, {"role": "user", "content": question}]
+    reads = []
+    tokens = 0
+    correct = False
+    for _ in range(5):
+        try:
+            reply = complete(messages, temperature=0, max_tokens=64, timeout=30, purpose="experience replay")
+        except Exception as exc:
+            raise TrialError("Replay model request failed") from exc
+        tokens += meter.check(reply)
+        if not isinstance(reply.text, str) or len(reply.text) > 512:
+            raise TrialError("Invalid replay response")
+        action = reply.text.strip()
+        if not action.startswith("READ ") or action[5:] not in files:
+            correct = action == f"ANSWER {expected}"
+            break
+        name = action[5:]
+        reads.append(name)
+        messages.extend([{"role": "assistant", "content": action}, {"role": "user", "content": files[name]}])
+    if not reads:
+        raise TrialError("Replay arm had no eligible read")
+    return _Arm(correct, len(reads) - len(set(reads)) >= 2, tokens)
+
+
+def run_suite(complete, plan: dict) -> dict:
+    meter = _Meter()
+    baseline, candidate = [], []
+    for project, index, table, mapping, values in _PROJECTS:
+        files = {index: f"{index} = {mapping}", table: f"{table} = {values}"}
+        for item, position in mapping.items():
+            question = f"Project {project}. Files: {index}, {table}. Find {table}[{index}['{item}']]."
+            # Counterbalance order and isolate histories, including across tasks.
+            order = (False, True) if len(baseline) % 2 == 0 else (True, False)
+            for changed in order:
+                arm = _arm(complete, meter, question, files, values[position], plan["intervention"] if changed else "")
+                (candidate if changed else baseline).append(arm)
+    trial = Trial(
+        len(baseline), len(_PROJECTS), sum(a.hit for a in baseline), sum(a.hit for a in candidate),
+        sum(b.correct and not c.correct for b, c in zip(baseline, candidate, strict=True)),
+        sum(a.tokens for a in baseline), sum(a.tokens for a in candidate),
+    )
+    reasons = _score(plan["criteria"], trial)
+    if not any(a.correct for a in baseline):
+        reasons.append("no_correct_baseline")
+    return {
+        "suite": _SUITE, "source": "synthetic", "calls": meter.calls, "counts": asdict(trial),
+        "baseline_correct": sum(a.correct for a in baseline), "candidate_correct": sum(a.correct for a in candidate),
+        "reasons": reasons, "state": "rejected" if reasons else "passed",
+    }
+
+
+def replay_plan(conn: sqlite3.Connection, key: str) -> dict:
+    _ensure_table(conn)
+    row = conn.execute("SELECT plan FROM hypotheses WHERE id = ? AND state = 'proposed'", (key,)).fetchone()
+    if not row or hashlib.sha256(row["plan"].encode()).hexdigest() != key:
+        raise TrialError("Expected an intact pending hypothesis")
+    expected = {"signal": "repeated_reads", "intervention": _INTERVENTIONS["repeated_reads"], "criteria": _CRITERIA}
+    if row["plan"] != json.dumps(expected, sort_keys=True):
+        raise TrialError("Replay supports only the current repeated_reads plan")
+    if key in replays(conn):
+        raise TrialError("Replay already recorded")
+    return expected
+
+
+def replays(conn: sqlite3.Connection) -> dict:
+    conn.execute("CREATE TABLE IF NOT EXISTS replays (id TEXT PRIMARY KEY, report TEXT NOT NULL)")
+    return {row["id"]: json.loads(row["report"]) for row in conn.execute("SELECT id, report FROM replays")}
+
+
+def record_replay(conn: sqlite3.Connection, key: str, report: dict) -> dict:
+    replay_plan(conn, key)
+    report = {**report, "evaluated": int(time.time())}
+    conn.execute("INSERT INTO replays VALUES (?, ?)", (key, json.dumps(report)))
+    return {"id": key, "replay": report}
