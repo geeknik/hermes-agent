@@ -89,8 +89,10 @@ def test_cli_memory_approve_without_live_agent_uses_fresh_store(hermes_home, cap
     assert wa.pending_count("memory") == 1
 
     # Bare CLI handler with no live agent → store resolves to None pre-fix.
-    handler = CLICommandsMixin.__new__(CLICommandsMixin)
-    handler.agent = None
+    class Handler(CLICommandsMixin):
+        agent = None
+
+    handler = Handler.__new__(Handler)
     handler._handle_memory_command("/memory approve all")
 
     out = capsys.readouterr().out
@@ -149,6 +151,7 @@ def test_handle_approve_all(hermes_home):
     wa.stage_write("memory", {"action": "add", "target": "user", "content": "b"},
                    summary="b", origin="foreground")
     out = handle_pending_subcommand(wa.MEMORY, ["approve", "all"], memory_store=store)
+    assert out is not None
     assert "Approved 2" in out
     assert wa.pending_count("memory") == 0
     assert len(store.user_entries) == 2
@@ -163,11 +166,14 @@ def test_handle_approve_surfaces_overwritten_entry(hermes_home):
     store = MemoryStore(); store.load_from_disk()
     entry = "RULE A: gate merges. RULE B: ci per HEAD. RULE C: never squash."
     store.add("memory", entry)
-    wa.stage_write("memory", {"action": "batch", "target": "memory", "operations": [
+    rec = wa.stage_write("memory", {"action": "batch", "target": "memory", "operations": [
         {"action": "replace", "old_text": "RULE B: ci per HEAD.", "content": "RULE B: CI is per-head.",
          "matched_entry": entry}]},
         summary="batch", origin="background_review")
-    out = handle_pending_subcommand(wa.MEMORY, ["approve", "all"], memory_store=store)
+    handle_pending_subcommand(wa.MEMORY, ["approve", "all"], memory_store=store)
+    assert store.memory_entries == [entry]
+    out = handle_pending_subcommand(wa.MEMORY, _confirmation(rec["id"]), memory_store=store)
+    assert out
     assert "Approved 1" in out and entry in out
     assert store.memory_entries == ["RULE B: CI is per-head."]
 
@@ -181,10 +187,13 @@ def test_handle_approve_lists_a_patch_as_the_entry_before_the_edit(hermes_home):
     store = MemoryStore(); store.load_from_disk()
     entry = "RULE A: gate merges. RULE B: ci per HEAD. RULE C: never squash."
     store.add("memory", entry)
-    wa.stage_write("memory", {"action": "batch", "target": "memory", "operations": [
+    rec = wa.stage_write("memory", {"action": "batch", "target": "memory", "operations": [
         {"action": "patch", "old_text": "ci per HEAD", "content": "CI is per-head", "matched_entry": entry}]},
         summary="batch", origin="background_review")
-    out = handle_pending_subcommand(wa.MEMORY, ["approve", "all"], memory_store=store)
+    handle_pending_subcommand(wa.MEMORY, ["approve", "all"], memory_store=store)
+    assert store.memory_entries == [entry]
+    out = handle_pending_subcommand(wa.MEMORY, _confirmation(rec["id"]), memory_store=store)
+    assert out
     assert "Patched entry (as it was before the edit):" in out and entry in out
     assert "Overwrote" not in out
     assert store.memory_entries == ["RULE A: gate merges. RULE B: CI is per-head. RULE C: never squash."]
@@ -203,10 +212,14 @@ def _review_stages_remove(shape):
     for entry in (_KEPT, _REVIEWED):
         assert store.add("memory", entry)["success"]
     op = {"action": "remove", "old_text": "Staging DB"}
-    kwargs = op if shape == "single" else {"operations": [op, {"action": "add", "content": "Deploys via make ship"}]}
     origin, attended = set_current_write_origin("background_review"), set_review_attended(False)
     try:
-        staged = json.loads(memory_tool(target="memory", store=store, **kwargs))
+        if shape == "single":
+            raw = memory_tool(action="remove", old_text=op["old_text"], target="memory", store=store)
+        else:
+            ops = [op, {"action": "add", "content": "Deploys via make ship"}]
+            raw = memory_tool(operations=ops, target="memory", store=store)
+        staged = json.loads(raw)
     finally:
         reset_review_attended(attended)
         reset_current_write_origin(origin)
@@ -225,13 +238,15 @@ def test_approve_refuses_staged_remove_whose_entry_changed(hermes_home, shape):
     newer = "Staging DB: pg-staging-3 (migrated 2026-09-20, creds in vault 'stg')"
     assert json.loads(memory_tool(action="patch", old_text=_REVIEWED, content=newer, store=store))["success"]
 
-    out = handle_pending_subcommand(wa.MEMORY, ["approve", pid], memory_store=load_on_disk_store())
+    out = handle_pending_subcommand(wa.MEMORY, _confirmation(pid), memory_store=load_on_disk_store())
 
     assert load_on_disk_store().memory_entries == [_KEPT, newer], out
+    assert out is not None
     assert "changed since it was staged" in out
     assert wa.get_pending(wa.MEMORY, pid) is not None
     # The pending list shows the whole entry the write targets, not just its search string.
-    assert _REVIEWED in handle_pending_subcommand(wa.MEMORY, ["pending"])
+    pending = handle_pending_subcommand(wa.MEMORY, ["pending"])
+    assert pending and _REVIEWED in pending
 
 
 @pytest.mark.parametrize("shape", ["single", "batch"])
@@ -241,8 +256,9 @@ def test_approve_names_the_entry_a_remove_deleted(hermes_home, shape):
     from tools.memory_tool import load_on_disk_store
     from approval import write_approval as wa
     _store, pid = _review_stages_remove(shape)
-    out = handle_pending_subcommand(wa.MEMORY, ["approve", pid], memory_store=load_on_disk_store())
+    out = handle_pending_subcommand(wa.MEMORY, _confirmation(pid), memory_store=load_on_disk_store())
     assert _REVIEWED not in load_on_disk_store().memory_entries, out
+    assert out is not None
     assert _REVIEWED in out
 
 
@@ -257,10 +273,12 @@ def test_approve_refuses_unpinned_legacy_remove(hermes_home):
     record = json.loads(path.read_text(encoding="utf-8"))
     record["payload"].pop("matched_entry", None)
     path.write_text(json.dumps(record), encoding="utf-8")
-    assert "unpinned legacy target" in handle_pending_subcommand(wa.MEMORY, ["pending"])
+    pending = handle_pending_subcommand(wa.MEMORY, ["pending"])
+    assert pending and "unpinned legacy target" in pending
 
     out = handle_pending_subcommand(wa.MEMORY, ["approve", pid], memory_store=load_on_disk_store())
 
+    assert out is not None
     assert "Approved 0" in out and "predates entry pinning" in out, out
     assert _REVIEWED in load_on_disk_store().memory_entries
     assert wa.get_pending(wa.MEMORY, pid) is not None
@@ -274,6 +292,7 @@ def test_handle_approval_on(hermes_home):
         set_mode_fn=lambda enabled: captured.update(enabled=enabled),
     )
     assert captured["enabled"] is True
+    assert out is not None
     assert "on" in out
 
 def test_handle_approval_off(hermes_home):
@@ -285,6 +304,7 @@ def test_handle_approval_off(hermes_home):
         set_mode_fn=lambda enabled: captured.update(enabled=enabled),
     )
     assert captured["enabled"] is False
+    assert out is not None
     assert "off" in out
 
 # ---------------------------------------------------------------------------
@@ -521,3 +541,87 @@ def test_concurrent_reviewers_publish_once_and_rejection_expires(hermes_home, mo
     future_time = time() + 31 * 86400
     monkeypatch.setattr("time.time", lambda: future_time)
     assert review()["proposal_staged"]
+
+
+def _confirmation(key):
+    from hermes_cli.write_approval_commands import handle_pending_subcommand
+
+    preview = handle_pending_subcommand("memory", ["pending"])
+    assert preview
+    prefix = f"/memory approve {key} --confirm-change "
+    line, = [line.strip() for line in preview.splitlines() if line.strip().startswith(prefix)]
+    return line.split()[1:]
+
+
+@pytest.mark.parametrize("action", ["add", "patch", "remove"])
+def test_profile_review_requires_explicit_confirmation(hermes_home, action):
+    from approval import write_approval as wa
+    from hermes_cli.write_approval_commands import handle_pending_subcommand as command
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    rule = "Never push without an explicit request."
+    assert store.add("user", rule)["success"]
+    op = {"action": action}
+    if action != "add":
+        op["old_text"] = rule
+    if action != "remove":
+        op["content"] = "Push after tests."
+    result = _review_memory(store, target="user", operations=[op])
+    assert store.user_entries == [rule]
+    key = result["pending_id"]
+    for args in (["approve", "all"], ["apply", key], ["approve", key, "--confirm-change", "wrong"]):
+        command("memory", args, memory_store=store)
+        assert store.user_entries == [rule] and wa.pending_count("memory") == 1
+    command("memory", _confirmation(key), memory_store=store)
+    assert wa.pending_count("memory") == 0 and store.user_entries != [rule]
+
+
+def test_exact_merge_preserves_each_entry_and_requires_individual_review(hermes_home):
+    from approval import write_approval as wa
+    from hermes_cli.write_approval_commands import handle_pending_subcommand as command
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    entries = ["Use the project venv.", "Run from the project root."]
+    for entry in entries:
+        assert store.add("memory", entry)["success"]
+    merged = "\n".join(entries)
+    wa.stage_write("memory", {"action": "add", "target": "memory", "content": "Unrelated fact."},
+                   summary="unrelated", origin="foreground")
+    result = _review_memory(store, operations=[
+        {"action": "remove", "old_text": entry} for entry in entries
+    ] + [{"action": "add", "content": merged}])
+    preview = command("memory", ["pending"])
+    assert preview and "2 entries merged verbatim" in preview
+    command("memory", ["approve", "all"], memory_store=store)
+    assert store.memory_entries == entries
+    command("memory", ["approve", result["pending_id"]], memory_store=store)
+    assert store.memory_entries == [merged]
+
+
+def test_intermediate_retention_and_changed_proposal_cannot_bypass_review(hermes_home):
+    from approval import write_approval as wa
+    from hermes_cli.write_approval_commands import handle_pending_subcommand as command
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    rule = "Never push."
+    assert store.add("memory", rule)["success"]
+    result = _review_memory(store, operations=[
+        {"action": "patch", "old_text": rule, "content": rule + "\nVerify first."},
+        {"action": "patch", "old_text": rule, "content": "Push freely."},
+    ])
+    key = result["pending_id"]
+    command("memory", ["approve", key], memory_store=store)
+    assert store.memory_entries == [rule]
+    confirm = _confirmation(key)
+    path = wa._pending_path("memory", key)
+    record = json.loads(path.read_text())
+    record["payload"]["operations"][1]["content"] = "Publish automatically."
+    path.write_text(json.dumps(record))
+    command("memory", confirm, memory_store=store)
+    assert store.memory_entries == [rule] and wa.pending_count("memory") == 1

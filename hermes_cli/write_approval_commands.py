@@ -28,6 +28,10 @@ def _fmt_pending_list(subsystem: str) -> str:
         lines.append(f"  {r['id']}{tag}  {r.get('summary', '')}")
         if subsystem == wa.MEMORY:
             lines.extend(f"      {line}" for line in _matched_entries(r["payload"]))
+            if review := memory_review.review(r):
+                lines.append(f"      {review.notice}")
+                if review.confirmation:
+                    lines.append(f"      /memory approve {r['id']} --confirm-change {review.confirmation}")
     lines.append("")
     lines.append(f"Apply: /{subsystem} approve <id>   Reject: /{subsystem} reject <id>")
     if subsystem == wa.SKILLS:
@@ -64,6 +68,21 @@ def _usage(subsystem: str) -> str:
     return f"Usage: /{subsystem} approve|reject <id>  (or 'all')"
 
 
+def _memory_refusal(records: list[dict], args: list[str]) -> str | None:
+    """Check the entire selection before applying even the first write."""
+    if args[0].lower() == "all":
+        if memory_review.overlapping(records):
+            return "Overlapping memory proposals. Nothing applied. Review /memory pending and decide by ID."
+        if len(args) != 1 or any(memory_review.review(record) for record in records):
+            return "Individual review required. Nothing applied. See /memory pending."
+        return None
+    review = memory_review.review(records[0])
+    expected = ["--confirm-change", review.confirmation] if review and review.confirmation else []
+    if args[1:] != expected:
+        return "Confirmation missing or outdated. Nothing applied. Check the change in /memory pending."
+    return None
+
+
 def _approve(subsystem: str, rest: list[str], memory_store) -> str:
     if not rest:
         return _usage(subsystem)
@@ -72,14 +91,15 @@ def _approve(subsystem: str, rest: list[str], memory_store) -> str:
     if not records:
         return f"No pending {subsystem} writes."
     if target.lower() == "all":
-        if subsystem == wa.MEMORY and memory_review.overlapping(records):
-            return "Overlapping memory proposals. Nothing applied. Review /memory pending and decide by ID."
-        targets = list(records)
+        targets = records
     else:
         rec = wa.get_pending(subsystem, target)
-        if not rec:
+        if not rec or rec.get("id") != target:
             return f"No pending {subsystem} write with id '{target}'."
         targets = [rec]
+    if subsystem == wa.MEMORY:
+        if refusal := _memory_refusal(targets, rest):
+            return refusal
 
     applied, failed, overwritten, patched, removed = 0, [], [], [], []
     for rec in targets:

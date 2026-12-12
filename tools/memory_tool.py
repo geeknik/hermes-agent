@@ -179,12 +179,11 @@ def destructive_ops(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _background_delete_gate(store, action, operations, target="memory", content=None,
                             old_text=None) -> Optional[str]:
-    """Fail-closed operation gate for unattended background-review forks (#105921): ``add``
-    stays available (it is all any review prompt asks for), while ``patch``/``remove`` —
-    single or inside a batch — are never applied unattended. The op is staged in the pending
-    store instead of merely denied: the fork's own review summary is never published back, so
-    a plain denial would drop the consolidation request with no surfacing path at all. A
-    staging failure fails closed to a plain denial."""
+    """Stage unattended edits and every profile write, including additions.
+
+    New profile entries can contradict existing instructions without editing them.
+    Only additions to general memory may proceed to the normal write gate.
+    """
     from tools.skill_provenance import is_unattended_review
 
     if not is_unattended_review():
@@ -192,7 +191,7 @@ def _background_delete_gate(store, action, operations, target="memory", content=
     payload = ({"action": "batch", "target": target, "operations": operations}
                if operations is not None else
                {"action": action, "target": target, "content": content, "old_text": old_text})
-    if not destructive_ops(payload):
+    if target != "user" and not destructive_ops(payload):
         return None
     try:
         if (unmatched := _pin_matched_entries(store, payload)) is not None:
@@ -203,9 +202,7 @@ def _background_delete_gate(store, action, operations, target="memory", content=
     except Exception:
         logger.warning("Failed to stage background-review consolidation; denying", exc_info=True)
         FAILURE_CLASS.set("gate_refused")
-        return tool_error(
-            "Background review may not delete memory entries ('patch'/'remove', including in a "
-            "batch); 'add' is still available.", success=False)
+        return tool_error("Background review could not stage this change. Nothing written.", success=False)
 
 
 def memory_tool(action: str | None = None, target: str = "memory", content: str | None = None, old_text: str | None = None,

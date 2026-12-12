@@ -44,6 +44,41 @@ def edits(payload: dict) -> list[Edit]:
     return result
 
 
+@dataclass(frozen=True)
+class Review:
+    notice: str
+    confirmation: str | None = None
+
+
+def _verbatim_merge(changes: list[Edit]) -> bool:
+    # Only count final output. A later patch could erase an intermediate copy.
+    if len(changes) < 3 or changes[-1].action != "add":
+        return False
+    sources = [op.before for op in changes[:-1] if op.action == "remove" and op.before]
+    return len(set(sources)) == len(changes) - 1 and "\n".join(sources) == changes[-1].after
+
+
+def review(record: dict) -> Review | None:
+    """Bind explicit consent to the exact proposal shown in the pending list."""
+    if record.get("origin") == "foreground":
+        return None
+    payload = record["payload"]
+    changes = edits(payload)
+    if any(op.action != "add" and not op.before for op in changes):
+        # The store refuses these records even on individual approval.
+        return Review("Unverified legacy proposal. Reject and recreate it.")
+    if payload["target"] == "user":
+        notice = "Profile change. Check standing instructions and permissions before confirming."
+    elif all(op.action == "add" for op in changes):
+        return None
+    elif _verbatim_merge(changes):
+        return Review(f"{len(changes) - 1} entries merged verbatim. Approve individually by ID.")
+    else:
+        notice = "Original text may be changed or lost. Confirm only if intentional."
+    data = json.dumps([record["id"], payload], sort_keys=True)
+    return Review(notice, hashlib.sha256(data.encode()).hexdigest()[:16])
+
+
 def _fingerprint(payload: dict) -> str:
     # Preserve operation order: a later span can depend on an earlier edit.
     effects = [(op.action, op.before, op.after) for op in edits(payload)]
@@ -95,7 +130,7 @@ def reject(key: str) -> bool:
         record = wa.get_pending(wa.MEMORY, key)
         if not record:
             return False
-        if record.get("origin") == "background_review" and _pins(record["payload"]):
+        if record.get("origin") == "background_review" and review(record):
             history = _recent(path)
             digest = _fingerprint(record["payload"])
             history.pop(digest, None)

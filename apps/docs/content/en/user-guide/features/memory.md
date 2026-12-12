@@ -77,7 +77,7 @@ The most common report looks like this: you tell the agent where something lives
 
    If the fact is not there, the model claimed a save it never made. Small local models (roughly under 30B parameters) and models with weak tool-calling do this often — they produce the confirmation without the tool call. Ask explicitly ("use the `memory` tool to save the vault path `/srv/vault`") and confirm the entry landed in the file. If it keeps happening, the fix is a stronger model for setup, not more instructions; once the entries exist, a smaller model reads them fine because they arrive in the system prompt.
 
-2. **Check the write wasn't staged.** With `write_approval: true`, writes outside the interactive CLI are held for review and never reach the file until approved — run `/memory pending` and `/memory approve all`. See [Controlling memory writes](#controlling-memory-writes-write_approval).
+2. **Check for staged writes.** Run `/memory pending` and review the proposed changes before approving them. See [Controlling memory writes](#controlling-memory-writes-write_approval).
 
 3. **Check you are reading the same memory you wrote.** Memory is per [agent](../profiles.md): `hermes -p work` (or `work chat` / `work gateway start`) reads `~/.hermes/profiles/work/memories/`, not `~/.hermes/memories/`. A CLI session in the default agent and a Telegram bot on another agent do not share notes. `hermes profile list` shows what exists.
 
@@ -289,7 +289,7 @@ memory:
   user_profile_enabled: true
   memory_char_limit: 2200   # ~800 tokens
   user_char_limit: 1375     # ~500 tokens
-  write_approval: false     # false = write freely (default) | true = require approval
+  write_approval: false     # true requires approval for every memory write
   prefetch_spill_enabled: false  # external recall stays intact unless explicitly enabled
 ```
 
@@ -328,14 +328,13 @@ for the configuration details.
 
 ## Controlling memory writes (`write_approval`)
 
-By default the agent saves memory freely — including from the background
-self-improvement review that runs after a turn. If you'd rather approve saves
-first, set `memory.write_approval: true`. It's a simple on/off gate applied to
-**both** foreground turns and the background review:
+Unattended review always stages changes to `USER.md`, including additions that
+could contradict standing instructions. It also stages edits and removals in
+`MEMORY.md`. Set `memory.write_approval: true` to review every save.
 
 | `write_approval` | Behaviour |
 |------------------|-----------|
-| `false` (default) | Write freely — the gate is off (the pre-gate behaviour). |
+| `false` (default) | Foreground writes and unattended additions to `MEMORY.md` can proceed directly. |
 | `true` | Require approval before anything is saved. In the interactive CLI, foreground writes prompt you inline (entries are small enough to read in full). Everywhere else — messaging platforms, scripts, and the background self-improvement review — writes are **staged** for review with `/memory pending`. |
 
 > To turn memory off entirely (not just gate it), set both `memory_enabled: false` and `user_profile_enabled: false`. When both built-in stores are disabled, the built-in `memory` tool is automatically hidden.
@@ -344,14 +343,25 @@ Review staged writes from the CLI or any messaging platform:
 
 ```
 /memory pending             # list staged memory writes (auto ones tagged [auto])
-/memory approve <id>        # apply one (or 'all')
+/memory approve <id>        # apply one when no extra confirmation is required
 /memory reject <id>         # drop one (or 'all')
 /memory approval on         # turn the gate on (or 'off') and persist it
 ```
 
-This is the answer to "the agent saved a wrong assumption about me": set
-`write_approval: true`, and every save — especially the unprompted background
-ones — waits for your yes/no before it ever enters your profile.
+Read the full before and after text in `/memory pending`. For a background
+profile change or a potentially lossy edit, use the exact
+`/memory approve <id> --confirm-change <digest>` command shown under the
+proposal only if you intend the change. Editing the proposal invalidates that
+confirmation. Check permissions and project scope before approving.
+
+A verbatim merge in `MEMORY.md` needs only `/memory approve <id>`. Hermes
+recognizes a batch that removes two or more distinct entries and adds their
+complete text in removal order, separated by newlines. This checks text only.
+It cannot tell whether the combined instructions make sense together.
+
+`/memory approve all` applies nothing if any proposals overlap or require
+individual review. Rejecting a protected background proposal suppresses the
+same edit for up to 30 days, with a limit of 256 remembered decisions per profile.
 
 The gate covers writes made through the `memory` tool. It is not a file-system
 lock: in a foreground turn the generic file tools (`write_file`, `patch`) and the
