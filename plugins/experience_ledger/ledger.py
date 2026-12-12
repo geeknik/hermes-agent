@@ -9,9 +9,12 @@ import sys
 import time
 from collections.abc import Generator
 from contextlib import contextmanager
+from dataclasses import fields
 from pathlib import Path
 
 from hermes_constants import get_hermes_home
+
+from .hypotheses import Trial, TrialError, evaluate, history, propose
 
 _VERDICTS = ("verified", "rejected", "needs_correction", "unrated")
 _MIN_TURNS = 3
@@ -156,24 +159,57 @@ def setup_parser(parser):
     recent = actions.add_parser("observations", help="Latest 20 coding turns or a specific observation")
     recent.add_argument("--id", dest="number", type=int)
     actions.add_parser("patterns", help="Recurring signals across session groups with supporting turn counts")
+    actions.add_parser("hypotheses", help="Freeze proposals for recurring patterns and list pending trials")
+    actions.add_parser("history", help="Show frozen plans and operator-reported outcomes")
+    trial = actions.add_parser("result", help="Finalize a paired comparison in an interactive terminal")
+    trial.add_argument("hypothesis_id")
+    for field in fields(Trial):
+        trial.add_argument("--" + field.name.replace("_", "-"), required=True, type=int)
     review = actions.add_parser("review", help="Record an operator assessment for one turn")
     review.add_argument("number", type=int)
     review.add_argument("verdict", choices=_VERDICTS)
 
 
+def _record_result(home, args):
+    if not sys.stdin.isatty():
+        raise SystemExit("Recording a result requires an interactive terminal")
+    trial = Trial(**{field.name: getattr(args, field.name) for field in fields(Trial)})
+    with database(home) as conn:
+        return evaluate(conn, args.hypothesis_id, trial)
+
+
+def _review(home, args):
+    if not sys.stdin.isatty():
+        raise SystemExit("Review requires an interactive terminal")
+    return rate(home, args.number, args.verdict)
+
+
+def _history(home, args):
+    with database(home) as conn:
+        return {"hypotheses": history(conn)}
+
+
+def _hypotheses(home, args):
+    with database(home) as conn:
+        return propose(conn, _patterns(conn)["findings"])
+
+
+_ACTIONS = {
+    "review": _review,
+    "result": _record_result,
+    "history": _history,
+    "hypotheses": _hypotheses,
+    "observations": lambda home, args: observations(home, args.number),
+    "patterns": lambda home, args: patterns(home),
+    "status": lambda home, args: status(home),
+}
+
+
 def run_command(args):
-    home = get_hermes_home()
     try:
-        if args.improve_action == "review":
-            if not sys.stdin.isatty():
-                raise SystemExit("Review requires an interactive terminal")
-            result = rate(home, args.number, args.verdict)
-        elif args.improve_action == "observations":
-            result = observations(home, args.number)
-        elif args.improve_action == "patterns":
-            result = patterns(home)
-        else:
-            result = status(home)
+        result = _ACTIONS[args.improve_action or "status"](get_hermes_home(), args)
+    except TrialError as exc:
+        raise SystemExit(str(exc)) from None
     except (OSError, sqlite3.Error, ValueError) as exc:
         raise SystemExit(f"Unable to process ledger request ({type(exc).__name__})") from None
     print(json.dumps(result, indent=2))

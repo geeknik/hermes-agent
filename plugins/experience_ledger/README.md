@@ -49,3 +49,30 @@ Each profile stores up to 5,000 rows in `experience-ledger/turns.sqlite3` under 
 home. Access prunes rows older than 30 days. Only numeric measurements, a pseudonymous
 session group, timing and outcome labels persist. Interrupted processes and busy databases
 can cause missing observations. Disable collection with `hermes plugins disable experience_ledger`.
+
+## Paired trials
+
+Run `hermes improve hypotheses` before experimenting. Each qualifying signal gets a
+fixed intervention, acceptance criteria and the counts that motivated it. Repeat calls
+leave pending plans intact and suppress finished plans even after observations expire.
+Use `hermes improve history` for all plans and results. The same database retains up to
+256 plans indefinitely, including aggregate results and timestamps. No task text,
+project names or session groups are copied into this history.
+
+Compare the original and proposed behavior on the same 10 or more distinct held-out
+tasks across at least two projects, with the same model and budget. Each pair needs
+one eligible turn per arm for the signal defined above. Count affected turns as hits.
+Require at least one baseline hit, a relative reduction of at least 20%, no previously
+correct task becoming incorrect and no increase in total tokens. Use complete metering.
+
+In a terminal, replace ID and the example counts with your actual measurements.
+Recording a valid result is final, including when the comparison fails.
+
+```sh
+hermes improve result ID --pairs 10 --projects 2 --baseline-hits 5 --candidate-hits 4 \
+  --regressions 0 --baseline-tokens 50000 --candidate-tokens 49000
+```
+
+These are operator reports. Hermes checks counts and applies the frozen thresholds.
+It cannot verify task independence, pairing or correctness from totals. A pass does
+not authorize deployment or change behavior.
