@@ -5,6 +5,28 @@ Start a new session. Use `hermes improve status` to see totals and
 `hermes improve observations` for the 20 most recent turns in UTC.
 The CLI commands require in-process plugin discovery.
 
+## Recurring patterns
+
+`hermes improve patterns` checks the retained history on demand. A finding requires three
+affected turns across at least two session groups. Interrupted turns are excluded. Status
+lists the qualifying signals. The detailed report includes counts, operator assessments
+and up to five recent observation numbers for each signal. Look up a supporting turn with
+`hermes improve observations --id 7`, substituting its number. Groups rotate on reload, so
+they cannot establish that a finding transfers between projects.
+
+- Operator corrections count rejected turns and turns marked as needing correction among rated turns.
+- Failed turns count explicit runtime failures. Tool errors and nonzero command exits each
+  require at least two occurrences within an affected turn.
+- Repeated reads require at least two repeat reads in a turn with successful reads.
+- Test exits use turns with recognized test commands. A turn qualifies only when every
+  observed test exit was nonzero. A mix of zero and nonzero exits provides no ordering evidence.
+
+Signals can overlap. Inspect the affected work before judging its quality. An intentionally
+failing regression test or a second read after an edit can be appropriate. Reviewing a turn
+again or aging it out of the ledger updates the next report automatically.
+
+## Measurement and review
+
 A turn qualifies when a top-level agent invokes a file, search, terminal, or code execution tool.
 The ledger counts all observed tools in that turn, including errors. A repeated read means a
 successful read with the same path spelling, offset and limit as an earlier successful read in

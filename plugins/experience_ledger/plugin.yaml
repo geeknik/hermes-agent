@@ -1,5 +1,5 @@
 name: experience_ledger
-version: 0.1.0
+version: 0.2.0
 description: "Local coding turn measurements and operator outcome review via hermes improve."
 provides_hooks:
   - pre_llm_call

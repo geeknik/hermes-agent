@@ -14,6 +14,8 @@ from pathlib import Path
 from hermes_constants import get_hermes_home
 
 _VERDICTS = ("verified", "rejected", "needs_correction", "unrated")
+_MIN_TURNS = 3
+_MIN_GROUPS = 2
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS turns (
     id INTEGER PRIMARY KEY AUTOINCREMENT, recorded INTEGER NOT NULL,
@@ -77,14 +79,65 @@ def status(home: Path) -> dict:
         report = {key: value or 0 for key, value in dict(totals).items()}
         report["turn_states"] = dict(conn.execute("SELECT state, count(*) FROM turns GROUP BY state"))
         report["operator_outcomes"] = dict(conn.execute("SELECT verdict, count(*) FROM turns GROUP BY verdict"))
+        report["recurring_patterns"] = [item["signal"] for item in _patterns(conn)["findings"]]
         return report
 
 
-def observations(home: Path) -> list[dict]:
+def _patterns(conn: sqlite3.Connection) -> dict:
+    """Count distinct affected turns. Several signals can apply to the same turn."""
+    rows = conn.execute(
+        "SELECT id, session_tag, state, verdict, errors, repeats, reads, command_failures,"
+        " test_failures, test_passes FROM turns WHERE state != 'interrupted' ORDER BY id DESC"
+    ).fetchall()
+    reviewed = [row for row in rows if row["verdict"] != "unrated"]
+    signals = (
+        ("operator_corrections", reviewed, lambda row: row["verdict"] in ("needs_correction", "rejected")),
+        ("failed_turns", rows, lambda row: row["state"] == "failed"),
+        ("multiple_tool_errors", rows, lambda row: row["errors"] >= 2),
+        ("multiple_nonzero_exits", rows, lambda row: row["command_failures"] >= 2),
+        ("repeated_reads", [row for row in rows if row["reads"]], lambda row: row["repeats"] >= 2),
+        ("only_nonzero_test_exits", [row for row in rows if row["test_failures"] or row["test_passes"]],
+         lambda row: row["test_passes"] == 0),
+    )
+    findings = []
+    for signal, eligible, matches in signals:
+        affected = [row for row in eligible if matches(row)]
+        groups = len({row["session_tag"] for row in affected})
+        if len(affected) < _MIN_TURNS or groups < _MIN_GROUPS:
+            continue
+        findings.append({
+            "signal": signal,
+            "affected_turns": len(affected),
+            "eligible_turns": len(eligible),
+            "affected_session_groups": groups,
+            "operator_outcomes": {
+                verdict: sum(row["verdict"] == verdict for row in affected) for verdict in _VERDICTS
+            },
+            "latest_observation_ids": [row["id"] for row in affected[:5]],
+        })
+    return {
+        "minimum_affected_turns": _MIN_TURNS,
+        "minimum_affected_session_groups": _MIN_GROUPS,
+        "eligible_turns": len(rows),
+        "session_groups": len({row["session_tag"] for row in rows}),
+        "reviewed_turns": len(reviewed),
+        "findings": findings,
+    }
+
+
+def patterns(home: Path) -> dict:
+    with database(home) as conn:
+        return _patterns(conn)
+
+
+def observations(home: Path, number: int | None = None) -> list[dict]:
+    if number is not None and not 0 < number < 2**63:
+        raise ValueError("Invalid observation number")
     with database(home) as conn:
         return [dict(row) for row in conn.execute(
             "SELECT id, datetime(recorded, 'unixepoch') utc, state, verdict, calls, errors, reads, repeats,"
-            " edits, command_failures, test_passes, test_failures, requests, metered, tokens, elapsed_ms FROM turns ORDER BY id DESC LIMIT 20"
+            " edits, command_failures, test_passes, test_failures, requests, metered, tokens, elapsed_ms"
+            " FROM turns WHERE (? IS NULL OR id = ?) ORDER BY id DESC LIMIT 20", (number, number),
         )]
 
 
@@ -100,7 +153,9 @@ def rate(home: Path, number: int, verdict: str) -> dict:
 def setup_parser(parser):
     actions = parser.add_subparsers(dest="improve_action")
     actions.add_parser("status", help="Aggregate coding measurements over up to 30 days")
-    actions.add_parser("observations", help="Latest 20 coding turns")
+    recent = actions.add_parser("observations", help="Latest 20 coding turns or a specific observation")
+    recent.add_argument("--id", dest="number", type=int)
+    actions.add_parser("patterns", help="Recurring signals across session groups with supporting turn counts")
     review = actions.add_parser("review", help="Record an operator assessment for one turn")
     review.add_argument("number", type=int)
     review.add_argument("verdict", choices=_VERDICTS)
@@ -114,7 +169,9 @@ def run_command(args):
                 raise SystemExit("Review requires an interactive terminal")
             result = rate(home, args.number, args.verdict)
         elif args.improve_action == "observations":
-            result = observations(home)
+            result = observations(home, args.number)
+        elif args.improve_action == "patterns":
+            result = patterns(home)
         else:
             result = status(home)
     except (OSError, sqlite3.Error, ValueError) as exc:

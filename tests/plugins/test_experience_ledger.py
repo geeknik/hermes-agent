@@ -5,8 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from hermes_constants import get_hermes_home
-from plugins.experience_ledger import Observer
-from plugins.experience_ledger.ledger import database, observations, rate, status
+from plugins.experience_ledger import Observer, Turn
+from plugins.experience_ledger.ledger import database, observations, patterns, rate, record, status
 
 
 def test_coding_turn_does_not_self_verify_or_store_content():
@@ -77,3 +77,51 @@ def test_ignores_chat_and_child_turns_and_fails_open_on_link(tmp_path):
     observer.tool(turn_id="turn", tool_name="terminal", status="ok")
     observer.end(turn_id="turn", completed=True)
     assert not (tmp_path / "turns.sqlite3").exists()
+
+
+def test_recurring_signals_require_distinct_turns_and_groups():
+    home = get_hermes_home()
+    assert patterns(home)["findings"] == []
+    for group in ("first", "first", "first"):
+        record(home, Turn(group, calls=6, errors=2, command_failures=2, reads=4, repeats=2,
+                          test_failures=1), "failed", 100)
+    record(home, Turn("other", reads=3, repeats=2, errors=2, test_failures=1), "interrupted", 100)
+    record(home, Turn("other", reads=2, repeats=1, test_failures=1, test_passes=1), "completed", 100)
+    assert status(home)["recurring_patterns"] == []
+    record(home, Turn("other", errors=2, command_failures=2, reads=3, repeats=2,
+                      test_failures=2), "failed", 100)
+    report = patterns(home)
+    assert report["eligible_turns"] == 5
+    findings = {item["signal"]: item for item in report["findings"]}
+    assert set(findings) == {"failed_turns", "multiple_tool_errors", "multiple_nonzero_exits",
+                             "repeated_reads", "only_nonzero_test_exits"}
+    assert findings["only_nonzero_test_exits"]["eligible_turns"] == 5
+    for item in findings.values():
+        assert item["affected_turns"] == 4
+        assert item["affected_session_groups"] == 2
+        assert item["operator_outcomes"]["unrated"] == 4
+        assert item["latest_observation_ids"] == [6, 3, 2, 1]
+
+
+def test_operator_reassessment_and_expiry_recompute_patterns():
+    home = get_hermes_home()
+    for group in ("a", "b", "c", "d"):
+        record(home, Turn(group), "completed", 10)
+    for number in (1, 2):
+        rate(home, number, "needs_correction")
+    assert patterns(home)["findings"] == []
+    rate(home, 3, "rejected")
+    rate(home, 4, "verified")
+    for _ in range(21):
+        record(home, Turn("private-group"), "completed", 10)
+    finding, = patterns(home)["findings"]
+    assert finding["signal"] == "operator_corrections"
+    assert (finding["affected_turns"], finding["eligible_turns"]) == (3, 4)
+    assert observations(home, 3)[0]["verdict"] == "rejected"
+    rate(home, 3, "verified")
+    assert patterns(home)["findings"] == []
+    rate(home, 3, "rejected")
+    with database(home) as conn:
+        conn.execute("UPDATE turns SET recorded = 0 WHERE id = 1")
+    assert patterns(home)["findings"] == []
+    assert observations(home, 1) == []
