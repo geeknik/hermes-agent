@@ -14,9 +14,9 @@ from pathlib import Path
 
 from hermes_constants import get_hermes_home
 
-from . import priorities, shadow
+from . import automation, priorities, shadow
 from .hypotheses import (
-    Trial, TrialError, evaluate, history, plan_identity, propose, record_replay, replay_plan, replays, run_suite,
+    Trial, TrialError, evaluate, history, plan_identity, propose, record_replay, replays, run_suite,
 )
 
 _VERDICTS = ("verified", "rejected", "needs_correction", "unrated")
@@ -166,6 +166,13 @@ def rate(home: Path, number: int, verdict: str) -> dict:
 def setup_parser(parser):
     actions = parser.add_subparsers(dest="improve_action")
     actions.add_parser("status", help="Aggregate coding measurements over up to 30 days")
+    actions.add_parser("cycle", help="Prepare one ranked plan or spend a reserved replay allowance")
+    control = actions.add_parser("automation", help="Inspect or manage the scheduled replay allowance",
+                                 allow_abbrev=False)
+    budget = control.add_mutually_exclusive_group()
+    budget.add_argument("--allow-one-replay", action="store_true",
+                        help="Authorize one potentially billable replay within 30 days (up to 100 completions)")
+    budget.add_argument("--revoke", action="store_true", help="Cancel an unused replay allowance")
     comparison = actions.add_parser("shadow", help="Compare repeated read results on observed coding turns")
     comparison.add_argument("--id", dest="hypothesis_id", help="Only turns after this repeated_reads proposal")
     recent = actions.add_parser("observations", help="Latest 20 coding turns or a specific observation")
@@ -242,7 +249,17 @@ def _hypotheses(home, args):
         return result
 
 
+def _automation(home, args):
+    with database(home) as conn:
+        if args.allow_one_replay or args.revoke:
+            if not sys.stdin.isatty():
+                raise TrialError("Changing the replay allowance requires an interactive terminal")
+            return automation.configure(conn, args.allow_one_replay)
+        return automation.status(conn)
+
+
 _ACTIONS = {
+    "automation": _automation,
     "review": _review,
     "result": _record_result,
     "history": _history,
@@ -256,30 +273,34 @@ _ACTIONS = {
 
 
 def _replay(home, args, ctx):
-    if not args.allow_model_calls or not sys.stdin.isatty() or ctx is None:
+    scheduled = args.improve_action == "cycle"
+    if not scheduled and (not args.allow_model_calls or not sys.stdin.isatty() or ctx is None):
         raise TrialError("Replay requires an interactive terminal and explicit model access")
-    key = args.hypothesis_id
     with database(home) as conn:
-        plan = replay_plan(conn, key)
-        conn.execute("CREATE TABLE IF NOT EXISTS replay_lock (id TEXT PRIMARY KEY, started INTEGER)")
-        started = time.time_ns()
-        conn.execute("DELETE FROM replay_lock WHERE started < ?", (started - 3600 * 10**9,))
-        if not conn.execute("INSERT OR IGNORE INTO replay_lock VALUES (?, ?)", (key, started)).rowcount:
-            raise TrialError("Replay already running")
-    # Never hold the observer's database write lock during remote requests.
+        if scheduled:
+            key = automation.select(conn, priorities.rank(conn, _patterns(conn)))
+            if key is None:
+                return automation.status(conn)
+        else:
+            key = args.hypothesis_id
+        plan, started = automation.reserve(conn, key)
+    # Commit the reservation before any remote work. A crash never restores credit.
     try:
-        report = run_suite(ctx.llm.complete, plan)
+        complete = automation.bounded(ctx.llm.complete) if scheduled else ctx.llm.complete
+        report = run_suite(complete, plan)
         with database(home) as conn:
+            automation.finish(conn, key, started, report["state"] if scheduled else None)
             return record_replay(conn, key, report)
-    finally:
+    except (TrialError, OSError, sqlite3.Error, ValueError):
         with database(home) as conn:
-            conn.execute("DELETE FROM replay_lock WHERE id = ? AND started = ?", (key, started))
+            automation.finish(conn, key, started, "failed" if scheduled else None)
+        raise
 
 
 def run_command(args, ctx=None):
     try:
         home = get_hermes_home()
-        if args.improve_action == "replay":
+        if args.improve_action in ("replay", "cycle"):
             result = _replay(home, args, ctx)
         else:
             result = _ACTIONS[args.improve_action or "status"](home, args)

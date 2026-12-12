@@ -10,11 +10,11 @@ import pytest
 from agent.plugin_llm import _TrustPolicy, make_plugin_llm_for_test
 from hermes_constants import get_hermes_home
 from plugins.experience_ledger import Turn, register
-from plugins.experience_ledger.ledger import record
+from plugins.experience_ledger.ledger import database, record
 
 
 @pytest.fixture
-def pilot(monkeypatch, capsys):
+def commands(monkeypatch, capsys):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     cli = {}
     ctx = SimpleNamespace(register_hook=lambda *args: None, register_cli_command=cli.update)
@@ -26,6 +26,12 @@ def pilot(monkeypatch, capsys):
         cli["handler_fn"](parser.parse_args(args))
         return json.loads(capsys.readouterr().out)
 
+    return invoke, ctx
+
+
+@pytest.fixture
+def pilot(commands):
+    invoke, ctx = commands
     for group in ("a", "a", "b"):
         record(get_hermes_home(), Turn(group, reads=3, repeats=2), "completed", 10)
     key, = invoke("hypotheses")["created"]
@@ -111,3 +117,74 @@ def test_provider_failure_is_sanitized_and_nested_replay_blocked(pilot):
         replay(caller)
     assert blocked == [True]
     assert key not in invoke("history")["replays"]
+
+
+def observed_reads(groups):
+    for group in groups:
+        turn = Turn(group)
+        for _ in range(3):
+            turn.requests += 1
+            turn.tool("read_file", {"path": "fixture"}, "ok", '{"content":"same"}', 1)
+        record(get_hermes_home(), turn, "completed", 10)
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_cycle_claims_once_before_call_and_never_promotes(commands, monkeypatch, failure):
+    invoke, ctx = commands
+    assert invoke("cycle")["decision"] == "no_eligible_work"
+    observed_reads("aab")
+    prepared = invoke("cycle")
+    assert prepared["decision"] == "prepared"
+    key = prepared["selected"]
+    assert invoke("cycle")["decision"] == "awaiting_fresh_evidence"
+    with database(get_hermes_home()) as conn:
+        conn.execute("UPDATE hypotheses SET proposed = proposed - 60")
+        conn.execute("UPDATE turns SET recorded = recorded - 120")
+    observed_reads("ccc")
+    assert invoke("cycle")["decision"] == "awaiting_fresh_evidence"
+    observed_reads("d")
+    assert invoke("cycle")["decision"] == "awaiting_budget"
+    assert invoke("automation", "--allow-one-replay")["replays_remaining"] == 1
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    calls = []
+
+    def caller(messages, max_tokens, **kwargs):
+        if not calls:
+            assert invoke("automation")["replays_remaining"] == 0
+            assert invoke("cycle")["decision"] == "awaiting_budget"
+        calls.append(max_tokens)
+        if failure:
+            raise RuntimeError("private failure")
+        index = messages[1]["content"].split("Files: ")[1].split(",")[0]
+        return response("READ " + index)
+
+    ctx.llm = make_plugin_llm_for_test(
+        plugin_id="experience_ledger", policy=_TrustPolicy("experience_ledger"), sync_caller=caller,
+    )
+    if failure:
+        with pytest.raises(SystemExit, match="Replay model request failed"):
+            invoke("cycle")
+        assert invoke("automation")["outcome"] == "failed"
+        assert invoke("history")["replays"] == {}
+    else:
+        result = invoke("cycle")
+        assert result["replay"]["state"] == "rejected"
+        assert invoke("history")["replays"][key] == result["replay"]
+        assert invoke("automation")["outcome"] == "rejected"
+    invoke("cycle")
+    assert calls == [64] * (1 if failure else 100)
+    assert invoke("history")["hypotheses"][0]["state"] == "proposed"
+
+
+def test_allowance_cannot_stack_and_expires_or_revokes(commands, monkeypatch):
+    invoke, _ = commands
+    for _ in range(2):
+        assert invoke("automation", "--allow-one-replay")["replays_remaining"] == 1
+    with database(get_hermes_home()) as conn:
+        conn.execute("UPDATE automation SET issued = issued - 2592000")
+    assert invoke("automation")["replays_remaining"] == 0
+    invoke("automation", "--allow-one-replay")
+    assert invoke("automation", "--revoke")["replays_remaining"] == 0
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    with pytest.raises(SystemExit, match="interactive"):
+        invoke("automation", "--allow-one-replay")

@@ -75,6 +75,7 @@ def report(conn: sqlite3.Connection, after: int = 0) -> dict:
     ).fetchall()
     risky = [row for row in rows if row["different"] or row["unverified"]]
     matches = [row for row in rows if row["identical"]]
+    reduced = [row for row in matches if row["repeats"] >= 2 > row["repeats"] - row["identical"]]
     return {
         "mode": "observation_only",
         "eligible_turns": len(rows),
@@ -86,6 +87,8 @@ def report(conn: sqlite3.Connection, after: int = 0) -> dict:
         "unverified_results": sum(row["unverified"] for row in rows),
         "observed_repeat_turns": sum(row["repeats"] >= 2 for row in rows),
         "best_case_repeat_turns": sum(row["repeats"] - row["identical"] >= 2 for row in rows),
+        "reduced_turns": len(reduced),
+        "reduced_session_groups": len({row["session_tag"] for row in reduced}),
         "matching_turns": len(matches),
         "matching_session_groups": len({row["session_tag"] for row in matches}),
         "operator_verified_matching_turns": sum(row["verdict"] == "verified" for row in matches),

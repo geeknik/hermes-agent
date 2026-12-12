@@ -153,3 +153,31 @@ shadow comparisons exposed different or unverified results, or removing identica
 reads would leave the number of affected turns unchanged. This screening uses
 all retained shadow observations for discovery. Use the proposal-specific shadow
 report for subsequent evaluation.
+
+## Scheduled experiments
+
+An external scheduler can invoke `hermes improve cycle` once a day in the coding
+profile. Each invocation walks the ranked list and takes at most one action. It
+freezes a new proposal or starts an eligible synthetic replay. Already prepared
+plans without a runnable suite stay open for operator review. No scheduler is
+installed by enabling the plugin.
+
+Only repeated reads have a replay suite. After the proposal is frozen, at least
+three more turns across at least two session groups must fall below the repeat
+threshold when identical reads are removed in hindsight. The existing ranking
+checks still apply. No real files or conversations are sent to the model.
+
+- `hermes improve automation` shows the last decision, attempt outcome and unused
+  allowance. Times are Unix seconds. `reserved` means a run started and no final
+  outcome has been recorded, including after an abrupt stop.
+- `hermes improve automation --allow-one-replay` in a terminal authorizes one
+  attempt on the current read plan within 30 days. Repeating the command replaces
+  the allowance. The default is zero. Each attempt allows at most 100 completions
+  requesting up to 64 output tokens each. Provider retries and input tokens can
+  add cost. The allowance is spent before the first call, even on failure.
+- `hermes improve automation --revoke` cancels an unused allowance. It leaves free
+  evaluation enabled. Stop the external scheduler to stop all scheduled work.
+
+Scheduled and manual replays share a lock and a single synthetic result per plan.
+See `hermes improve history` for results. No cycle promotes a change or closes
+the real-project trial.
