@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from hermes_constants import get_hermes_home
 
 from .ledger import record, run_command, setup_parser
+from .shadow import ReadShadow
 
 _LOG = logging.getLogger(__name__)
 _MAX_ACTIVE = 128
@@ -41,6 +42,7 @@ class Turn:
     metered: int = 0
     tokens: int = 0
     tool_ms: int = 0
+    shadow: ReadShadow = field(default_factory=ReadShadow)
 
     def tool(self, name: str, args: dict, status: str, result: object, duration_ms: int) -> None:
         self.coding |= name in _CODING
@@ -48,24 +50,36 @@ class Turn:
         self.errors += int(status == "error")
         if type(duration_ms) is int and 0 <= duration_ms <= 86_400_000:
             self.tool_ms += duration_ms
+        if name == "read_file":
+            self.read(args, status, result)
+            return
+        # Even a failed command or an unfamiliar tool may have modified files.
+        self.shadow.previous.clear()
         if name == "terminal":
             self.command(args.get("command"), result)
-        if status != "ok":
-            return
-        if name in ("patch", "write_file"):
+        if status == "ok" and name in ("patch", "write_file"):
             self.edits += 1
-        if name == "read_file":
-            self.reads += 1
-            path = args.get("path")
-            offset, limit = args.get("offset", 1), args.get("limit", 2000)
-            if not isinstance(path, str) or not 0 < len(path) <= 4096:
-                return
-            if type(offset) is not int or type(limit) is not int:
-                return
-            window = hashlib.blake2b(f"{offset}:{limit}:{path}".encode(), digest_size=16).digest()
-            self.repeats += int(window in self.windows)
-            if len(self.windows) < _MAX_READS:
-                self.windows.add(window)
+
+    def read(self, args: dict, status: str, result: object) -> None:
+        self.reads += int(status == "ok")
+        path = args.get("path")
+        offset, limit = args.get("offset", 1), args.get("limit", 2000)
+        if not isinstance(path, str) or not 0 < len(path) <= 4096:
+            return
+        if type(offset) is not int or type(limit) is not int or max(offset.bit_length(), limit.bit_length()) > 63:
+            return
+        key = f"{offset}:{limit}:{path}".encode("utf-8", "surrogatepass")
+        window = hashlib.blake2b(key, digest_size=16).digest()
+        if status != "ok":
+            self.shadow.observe(window, self.requests, None)
+            self.shadow.previous.clear()
+            return
+        self.repeats += int(window in self.windows)
+        if len(self.windows) < _MAX_READS:
+            self.windows.add(window)
+        if window in self.windows:
+            supported = len(args) <= 3 and args.keys() <= {"path", "offset", "limit"}
+            self.shadow.observe(window, self.requests, result if supported else None)
 
     def command(self, command: object, result: object) -> None:
         code = _exit_code(result)

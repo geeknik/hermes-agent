@@ -96,3 +96,32 @@ can block another attempt for an hour.
 `hermes improve history` shows one aggregate synthetic report per proposal, retained
 with the plan. A completed replay cannot be repeated. Synthetic results leave the
 real-project trial open. They never install a change or count as real coding turns.
+
+## Shadow evaluation on daily coding turns
+
+Start a fresh session after updating the plugin. Run `hermes improve shadow` to
+inspect evidence collected automatically since installation. Older turns and
+interrupted turns are excluded. No model calls, additional reads or changes to the
+agent's context are involved.
+
+Within one turn the observer compares the same path, offset and limit across model
+responses. A non-read tool or failed read clears the comparison history. Calls from
+the same response cannot establish reuse. Complete JSON results up to 131,072
+characters with text content are fingerprinted in memory, including metadata and
+warnings. Only counts persist alongside the turn and expire with it. Hermes's own
+unchanged notices count separately as `already_deduplicated`.
+
+Compare `observed_repeat_turns` with `best_case_repeat_turns`. The latter removes
+only byte-identical repeats in hindsight, then recounts turns with two or more
+repeats. Different results show where reuse could have served stale information.
+Unverified results include failed or unsupported comparisons. Inspect recent examples
+with `hermes improve observations --id 7`, substituting a match or risk ID.
+
+Session groups cannot establish project diversity. Operator verdicts assess the
+original turn only. This estimate cannot demonstrate correctness, token savings or
+what the model would do under a different instruction. It never finalizes a trial.
+
+Use `hermes improve shadow --id ID` to view a repeated-read proposal's synthetic
+report alongside later observations. The filter estimates turn start from completion
+time and elapsed duration, excluding turns that could overlap proposal creation.
+The unfiltered report includes discovery turns.

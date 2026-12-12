@@ -14,6 +14,7 @@ from pathlib import Path
 
 from hermes_constants import get_hermes_home
 
+from . import shadow
 from .hypotheses import Trial, TrialError, evaluate, history, propose, record_replay, replay_plan, replays, run_suite
 
 _VERDICTS = ("verified", "rejected", "needs_correction", "unrated")
@@ -50,7 +51,9 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
     conn.row_factory = sqlite3.Row
     try:
         with conn:
+            conn.execute("PRAGMA foreign_keys = ON")
             conn.execute(_SCHEMA)
+            shadow.ensure_table(conn)
             conn.execute("DELETE FROM turns WHERE recorded < ?", (int(time.time()) - 30 * 86400,))
             yield conn
     finally:
@@ -59,13 +62,15 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
 
 def record(home, turn, state, elapsed_ms):
     with database(home) as conn:
-        conn.execute(
+        inserted = conn.execute(
             "INSERT INTO turns (recorded, session_tag, state, elapsed_ms, calls, errors, reads, repeats,"
             " edits, command_failures, test_passes, test_failures, requests, metered, tokens, tool_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (int(time.time()), turn.session, state, elapsed_ms, turn.calls, turn.errors, turn.reads,
              turn.repeats, turn.edits, turn.command_failures, turn.test_passes, turn.test_failures,
              turn.requests, turn.metered, turn.tokens, turn.tool_ms),
         )
+        if turn.reads and state != "interrupted":
+            turn.shadow.save(conn, inserted.lastrowid)
         conn.execute("DELETE FROM turns WHERE id <= (SELECT id FROM turns ORDER BY id DESC LIMIT 1 OFFSET 5000)")
 
 
@@ -156,6 +161,8 @@ def rate(home: Path, number: int, verdict: str) -> dict:
 def setup_parser(parser):
     actions = parser.add_subparsers(dest="improve_action")
     actions.add_parser("status", help="Aggregate coding measurements over up to 30 days")
+    comparison = actions.add_parser("shadow", help="Compare repeated read results on observed coding turns")
+    comparison.add_argument("--id", dest="hypothesis_id", help="Only turns after this repeated_reads proposal")
     recent = actions.add_parser("observations", help="Latest 20 coding turns or a specific observation")
     recent.add_argument("--id", dest="number", type=int)
     actions.add_parser("patterns", help="Recurring signals across session groups with supporting turn counts")
@@ -188,6 +195,21 @@ def _review(home, args):
     return rate(home, args.number, args.verdict)
 
 
+def _shadow(home, args):
+    with database(home) as conn:
+        key = args.hypothesis_id
+        if key is None:
+            return shadow.report(conn)
+        proposal = next((item for item in history(conn) if item["id"] == key), None)
+        if not proposal or proposal["plan"]["signal"] != "repeated_reads":
+            raise TrialError("Expected a repeated_reads hypothesis")
+        return {
+            "id": key,
+            "synthetic_replay": replays(conn).get(key),
+            "shadow": shadow.report(conn, proposal["proposed"]),
+        }
+
+
 def _history(home, args):
     with database(home) as conn:
         return {"hypotheses": history(conn), "replays": replays(conn)}
@@ -202,6 +224,7 @@ _ACTIONS = {
     "review": _review,
     "result": _record_result,
     "history": _history,
+    "shadow": _shadow,
     "hypotheses": _hypotheses,
     "observations": lambda home, args: observations(home, args.number),
     "patterns": lambda home, args: patterns(home),
