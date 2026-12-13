@@ -113,7 +113,7 @@ def _recent(path: Path) -> dict[str, int]:
         return {}
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 32768:
         raise ValueError("Invalid rejection history")
-    history = json.loads(path.read_text(encoding="utf-8"))
+    history = json.loads(path.read_text(encoding="utf-8-sig"))
     now = int(time.time())
     if not isinstance(history, dict) or len(history) > _MAX_REJECTIONS:
         raise ValueError("Invalid rejection history")

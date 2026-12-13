@@ -464,6 +464,7 @@ def _review_memory(store, target="memory", **kwargs):
 
 
 def test_review_reuses_pinned_effect_and_respects_rejection(hermes_home):
+    from pathlib import Path
     from approval import write_approval as wa
     from hermes_cli.write_approval_commands import handle_pending_subcommand as command
     from tools.memory_tool import MemoryStore
@@ -487,6 +488,8 @@ def test_review_reuses_pinned_effect_and_respects_rejection(hermes_home):
     assert entry in preview and "Run checks locally. Never push." in preview
     assert "patchs" not in preview
     command("memory", ["reject", first["pending_id"]])
+    history = Path(hermes_home) / "pending" / "memory-rejections.json"
+    history.write_bytes(b"\xef\xbb\xbf" + history.read_bytes())
     assert not _review_memory(store, operations=batch).get("staged")
     assert wa.pending_count("memory") == 0
     assert _review_memory(store, target="user", operations=batch)["proposal_staged"]
