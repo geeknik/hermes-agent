@@ -16,7 +16,7 @@ Ground answers and documents in cited, verifiable sources.
 |---|---|
 | Source | Bundled (installed by default) |
 | Path | `skills/research/grounded-citations` |
-| Version | `1.2.0` |
+| Version | `1.2.1` |
 | Author | Hermes Agent + Teknium |
 | License | MIT |
 | Platforms | linux, macos, windows |
@@ -100,6 +100,13 @@ id within a ledger, so ids stay stable across many search/extract rounds.
 | Render only what a draft cites | `sources.py render --cited-in draft.md` |
 | Rewrite a draft's Sources block in place | `sources.py render --replace-in draft.md` |
 | Check a draft's citations | `sources.py verify draft.md [--strict] [--min-coverage 0.6] [--evidence]` |
+
+Register HTTP or HTTPS URLs with a host. Quote URLs containing parentheses
+or shell metacharacters. `add` rejects the entire batch if any URL is invalid.
+`ingest` skips invalid entries in mixed tool output.
+
+`render --only` accepts comma-separated IDs and ascending ranges from 1 to
+9999, such as `1,3,5-7`. Invalid selections leave the draft untouched.
 
 ## Procedure
 

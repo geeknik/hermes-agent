@@ -257,6 +257,49 @@ def test_cli_add_render_verify_roundtrip(sources_mod, tmp_path: Path, capsys) ->
     assert sources_mod.main(args + ["verify", str(draft)]) == 0
 
 
+@pytest.mark.parametrize("url", [
+    "https://en.wikipedia.org/wiki/Mercury_(planet)",
+    "https://example.org/a_(b_(c))?q=(d)&v=2",
+    "https://[2001:db8::1]/article",
+    "https://example.org/O'Brien_(author)",
+])
+def test_verify_preserves_url_delimiters(sources_mod, ledger, tmp_path, url):
+    sources = sources_mod.add_sources(ledger, [url], title="Reference")
+    block = sources_mod.render_sources(sources)
+    for listing in (block, f"Sources:\n[1] [Reference]({url})"):
+        draft = f"This claim has a citation.[1]\n\n{listing}"
+        assert _verify(sources_mod, ledger, tmp_path, draft)[0] == 0
+        changed = draft.replace(url, url + "/different")
+        assert _verify(sources_mod, ledger, tmp_path, changed)[0] == 1
+
+
+@pytest.mark.parametrize("bad", ["javascript:void(0)", "file:///notes", "https://", "http://[", "https://bad host"])
+def test_invalid_add_is_atomic_and_ingest_skips_invalid(sources_mod, ledger, bad, capsys):
+    good = "https://example.org/"
+    assert sources_mod.main(["--ledger", str(ledger), "add", good, bad]) == 2
+    assert "HTTP" in capsys.readouterr().err
+    assert not ledger.exists()
+    assert sources_mod.urls_from_json([{"url": bad}, {"url": good}]) == [(good, "")]
+
+
+@pytest.mark.parametrize("spec", ["1-x", "2-1", "0", "1,,2", "", "1-10000"])
+def test_invalid_only_preserves_draft(sources_mod, ledger, tmp_path, spec, capsys):
+    _seed(sources_mod, ledger)
+    draft = tmp_path / "draft.md"
+    draft.write_text("Claim.[1]", encoding="utf-8")
+    args = ["--ledger", str(ledger), "render", "--only", spec, "--replace-in", str(draft)]
+    assert sources_mod.main(args) == 2
+    assert "--only" in capsys.readouterr().err
+    assert draft.read_text(encoding="utf-8") == "Claim.[1]"
+
+
+def test_only_accepts_ranges_and_individual_ids(sources_mod, ledger, capsys):
+    _seed(sources_mod, ledger)
+    assert sources_mod.main(["--ledger", str(ledger), "render", "--only", "2 - 3, 2"]) == 0
+    block = capsys.readouterr().out
+    assert "[1]" not in block and block.count("[2]") == block.count("[3]") == 1
+
+
 def test_cli_reset_empties_the_ledger(sources_mod, tmp_path: Path, capsys) -> None:
     ledger = tmp_path / "r.json"
     args = ["--ledger", str(ledger)]

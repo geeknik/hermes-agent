@@ -39,6 +39,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any, Iterable
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _hermes_home import get_hermes_home
@@ -51,7 +52,7 @@ SCHEMA_VERSION = 1
 _CITE_RE = re.compile(r"\[(\d{1,4})\](?![(:])")
 _SOURCES_HEADER_RE = re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*\*)?sources:?(?:\*\*)?\s*$", re.IGNORECASE)
 _SOURCE_LINE_RE = re.compile(r"^\s*\[(\d{1,4})\]\s*[-–:]?\s*(\S+)")
-_URL_IN_TEXT_RE = re.compile(r"https?://[^\s\"'<>)\]}]+")
+_URL_IN_TEXT_RE = re.compile(r"""(?ai:https?)://[^\s"<>\\\x00-\x1f\x7f]+""")
 _FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
 # Explicit declaration that a claim comes from model knowledge, not a source.
 _UNVERIFIED_RE = re.compile(r"\[unverified\]", re.IGNORECASE)
@@ -156,6 +157,20 @@ def _by_url(sources: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {s["url"]: s for s in sources}
 
 
+class InvalidSourceURL(ValueError):
+    """A source cannot be registered as a web URL."""
+
+
+def _is_web_url(url: str) -> bool:
+    if not _URL_IN_TEXT_RE.fullmatch(url):
+        return False
+    try:
+        parts = urlsplit(url)
+        return bool(parts.hostname) and parts.port != 0
+    except ValueError:
+        return False
+
+
 def add_sources(
     path: Path,
     urls: Iterable[str],
@@ -163,7 +178,9 @@ def add_sources(
     accessed: str | None = None,
 ) -> list[dict[str, Any]]:
     """Register urls, returning their ledger entries (existing or new)."""
-    urls = [u for u in (str(u).strip() for u in urls) if u]
+    urls = [u.strip() for u in urls]
+    if not all(_is_web_url(u) for u in urls):
+        raise InvalidSourceURL("expected an HTTP or HTTPS URL with a host")
     if not urls:
         return []
     with _LedgerLock(path):
@@ -208,7 +225,7 @@ def urls_from_json(payload: Any) -> list[tuple[str, str]]:
     def walk(node: Any) -> None:
         if isinstance(node, dict):
             url = node.get("url") or node.get("link") or node.get("source_url")
-            if isinstance(url, str) and url.startswith(("http://", "https://")):
+            if isinstance(url, str) and _is_web_url(url):
                 key = normalize_url(url)
                 if key not in seen:
                     seen.add(key)
@@ -332,6 +349,24 @@ def render_sources(
 # ---------------------------------------------------------------------------
 
 
+def _source_url(line: str, fallback: str) -> str:
+    """Keep nested URL delimiters but stop at a surrounding Markdown closer."""
+    if _URL_IN_TEXT_RE.fullmatch(fallback):
+        return fallback  # The renderer emits a bare URL, without any wrapper.
+    match = _URL_IN_TEXT_RE.search(line)
+    if not match:
+        return fallback
+    url = match.group()
+    closers = {"(": ")", "[": "]", "{": "}"}
+    stack = []
+    for i, char in enumerate(url):
+        if char in closers:
+            stack.append(closers[char])
+        elif char in ")]}" and (not stack or stack.pop() != char):
+            return url[:i]
+    return url
+
+
 def _split_draft(text: str) -> tuple[str, dict[int, str]]:
     """Split a draft into (prose, sources_block_map).
 
@@ -349,8 +384,7 @@ def _split_draft(text: str) -> tuple[str, dict[int, str]]:
         for line in lines[header_idx + 1:]:
             m = _SOURCE_LINE_RE.match(line)
             if m:
-                url_match = _URL_IN_TEXT_RE.search(line)
-                listed[int(m.group(1))] = url_match.group(0) if url_match else m.group(2)
+                listed[int(m.group(1))] = _source_url(line, m.group(2))
         body_lines = lines[:header_idx]
     else:
         body_lines = lines
@@ -502,17 +536,25 @@ def verify_draft(
 
 
 def _parse_only(spec: str | None) -> set[int] | None:
-    if not spec:
+    if spec is None:
         return None
+    # Match the four-digit citation grammar. Merge overlaps before expanding
+    # so repeated ranges cannot multiply the work.
+    ranges = []
+    for chunk in spec.split(","):
+        match = re.fullmatch(r"\s*([1-9][0-9]{0,3})(?:\s*-\s*([1-9][0-9]{0,3}))?\s*", chunk)
+        if not match:
+            raise ValueError("expected comma-separated IDs or ranges from 1 to 9999")
+        lo = int(match[1])
+        hi = int(match[2] or match[1])
+        if hi < lo:
+            raise ValueError("range end precedes start")
+        ranges.append((lo, hi))
     out: set[int] = set()
-    for chunk in spec.replace(" ", "").split(","):
-        if not chunk:
-            continue
-        if "-" in chunk:
-            lo, _, hi = chunk.partition("-")
-            out.update(range(int(lo), int(hi) + 1))
-        else:
-            out.add(int(chunk))
+    last = 0
+    for lo, hi in sorted(ranges):
+        out.update(range(max(last + 1, lo), hi + 1))
+        last = max(last, hi)
     return out
 
 
@@ -579,7 +621,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "add":
         title = args.title if len(args.urls) == 1 else None
-        entries = add_sources(path, args.urls, title=title, accessed=args.accessed)
+        try:
+            entries = add_sources(path, args.urls, title=title, accessed=args.accessed)
+        except InvalidSourceURL as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         if args.json:
             print(json.dumps(entries, indent=2, ensure_ascii=False))
         else:
@@ -630,7 +676,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "render":
-        only = _parse_only(args.only)
+        try:
+            only = _parse_only(args.only)
+        except ValueError as exc:
+            print(f"error: --only: {exc}", file=sys.stderr)
+            return 2
         draft_for_ids = args.replace_in or args.cited_in
         if draft_for_ids:
             draft = Path(draft_for_ids).read_text(encoding="utf-8")
