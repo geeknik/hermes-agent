@@ -550,8 +550,9 @@ def test_stale_batch_releases_unchanged_entries_without_discarding_review(hermes
     assert wa.get_pending("memory", key) is not None
 
 
-def test_prune_stale_confirms_exact_background_selection_and_audits(hermes_home):
-    from approval import write_approval as wa
+@pytest.mark.parametrize("with_bom", [False, True])
+def test_prune_stale_confirms_exact_background_selection_and_audits(hermes_home, with_bom):
+    from approval import memory_review, write_approval as wa
     from gateway.session_commands import command_verdict
     from hermes_cli.write_approval_commands import handle_pending_subcommand as command
     from tools.memory_tool import MemoryStore
@@ -583,6 +584,9 @@ def test_prune_stale_confirms_exact_background_selection_and_audits(hermes_home)
     result = command("memory", args)
     assert result and "Pruned 1" in result
     assert {r["id"] for r in wa.list_pending("memory")} == {foreground["id"], active}
+    if with_bom:
+        audit = memory_review._audit_path()
+        audit.write_bytes(b"\xef\xbb\xbf" + audit.read_bytes())
     history = command("memory", ["prune-stale", "history"])
     assert history and key in history and "pruned" in history and "private" not in history
     assert store.memory_entries == ["Run private local tests."]

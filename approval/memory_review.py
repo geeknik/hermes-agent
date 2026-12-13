@@ -325,7 +325,7 @@ def prune_history() -> list[dict]:
         return []
     if not path.is_file() or path.stat().st_size > 65536:
         raise ValueError("Invalid prune history")
-    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows = json.loads(path.read_text(encoding="utf-8-sig"))
     if not isinstance(rows, list) or len(rows) > _AUDIT_LIMIT:
         raise ValueError("Invalid prune history")
     now = int(time.time())

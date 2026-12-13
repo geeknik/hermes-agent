@@ -558,6 +558,21 @@ def _parse_only(spec: str | None) -> set[int] | None:
     return out
 
 
+def _run_add(path: Path, args: argparse.Namespace) -> int:
+    title = args.title if len(args.urls) == 1 else None
+    try:
+        entries = add_sources(path, args.urls, title=title, accessed=args.accessed)
+    except InvalidSourceURL as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(entries, indent=2, ensure_ascii=False))
+    else:
+        for e in entries:
+            print(f"[{e['id']}] {e['url']}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="sources.py", description="Citation ledger for grounded answers and documents."
@@ -620,18 +635,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "add":
-        title = args.title if len(args.urls) == 1 else None
-        try:
-            entries = add_sources(path, args.urls, title=title, accessed=args.accessed)
-        except InvalidSourceURL as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
-        if args.json:
-            print(json.dumps(entries, indent=2, ensure_ascii=False))
-        else:
-            for e in entries:
-                print(f"[{e['id']}] {e['url']}")
-        return 0
+        return _run_add(path, args)
 
     if args.cmd == "ingest":
         raw = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
