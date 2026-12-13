@@ -380,15 +380,21 @@ def test_stamp_text(report_pdf: Path, workdir: Path):
     assert "STAMPMARK77" not in data["pages"][1]  # only page 1 stamped
 
 
-def test_stamp_text_rotated_opacity(report_pdf: Path, workdir: Path):
+@pytest.mark.parametrize("under", [False, True])
+def test_stamp_text_rotated_opacity(report_pdf: Path, workdir: Path, under: bool):
     out = workdir / "stamp_rot.pdf"
     run("pdf_stamp.py", str(report_pdf), "-o", str(out),
         "--text", "DRAFT", "--x", "150", "--y", "400", "--font-size", "60",
-        "--rotation", "45", "--opacity", "0.3")
+        "--rotation", "45", "--opacity", "0.3", *(["--under"] if under else []))
     # Rotated glyphs confuse pdfplumber's line grouping; verify via pypdf.
     from pypdf import PdfReader
-    text = PdfReader(str(out)).pages[0].extract_text()
-    assert "DRAFT" in text
+    pages = PdfReader(str(out)).pages
+    assert len(pages) == 2
+    for page, original in zip(pages, ("UNIQUEMARK42", "Appendix")):
+        text = page.extract_text()
+        assert text.count("DRAFT") == 1
+        assert original in text
+        assert (text.index("DRAFT") < text.index(original)) == under
 
 
 def test_stamp_image(report_pdf: Path, sample_image: Path, workdir: Path):
