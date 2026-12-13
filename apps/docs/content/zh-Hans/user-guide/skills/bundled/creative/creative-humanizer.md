@@ -16,7 +16,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 |---|---|
 | 来源 | 内置（默认安装） |
 | 路径 | `skills/creative/humanizer` |
-| 版本 | `2.5.1` |
+| 版本 | `2.5.2` |
 | 作者 | Siqi Chen (@blader, https://github.com/blader/humanizer)，由 Hermes Agent 移植 |
 | 许可证 | MIT |
 | 平台 | linux, macos, windows |
@@ -61,9 +61,9 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 
 1. **识别 AI 模式** — 扫描下列 29 种模式。
 2. **重写问题段落** — 用自然的替代表达替换 AI 腔调。
-3. **保留含义** — 保持核心信息完整。
+3. **不得添加事实。** 只使用原文及用户为本次改写提供的事实。保留原有归属、数量、范围和不确定性。不得虚构研究、引文、采访、观点或第一人称经历。写作样本仅供模仿文风。缺少细节时，省略该细节或询问用户。本规则优先于下文所有风格建议。
 4. **维持声音** — 匹配预期语气（正式、随意、技术性等）。如果提供了声音样本，则具体匹配该样本。
-5. **注入灵魂** — 不只是去除坏模式，还要注入真实个性。参见下方"个性与灵魂"章节。
+5. **保留作者的声音。** 通过节奏和用词表达原文已有的视角。
 6. **做最终反 AI 检查** — 问自己："下面这段文字为什么明显是 AI 生成的？"简短回答剩余的特征，然后再修改一次。
 
 
@@ -81,7 +81,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 
 2. **在重写中匹配其声音。** 不只是去除 AI 模式——用样本中的模式替换它们。如果他们写短句，不要产出长句。如果他们用"stuff"和"things"，不要升级为"elements"和"components"。
 
-3. **未提供样本时，** 回退到默认行为（来自下方"个性与灵魂"章节的自然、多变、有观点的声音）。
+3. **未提供样本时，** 沿用原文的语气和视角。
 
 ### 如何提供样本
 - 内联："Humanize this text. Here's a sample of my writing for voice matching: [sample]"
@@ -90,35 +90,17 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 
 ## 个性与灵魂
 
-避免 AI 模式只是工作的一半。无菌、无声的写作和 slop 一样明显。好的写作背后有真实的人。
+中立的报告也可以写得自然。先写原文中信息量最大的细节，再调整周围句子的长短。
 
-### 无灵魂写作的特征（即使技术上"干净"）：
-- 每个句子长度和结构相同
-- 没有观点，只有中立陈述
-- 不承认不确定性或复杂感受
-- 在适当时不使用第一人称视角
-- 没有幽默、没有锋芒、没有个性
-- 读起来像 Wikipedia 文章或新闻稿
+**分清说话者。** 作者讲述亲身经历时，保留其口吻。原文转述他人的反应时，保留反应的归属。
 
-### 如何注入声音：
+**保留必要的不确定性。** 作者有疑虑就直接表达。作者没有表态时，陈述事实即可。
 
-**有观点。** 不只是陈述事实——对其作出反应。"我真的不知道该如何看待这件事"比中立地列举利弊更像真人。
-
-**变换节奏。** 短而有力的句子。然后是更长的句子，慢慢走向目的地。混合使用。
-
-**承认复杂性。** 真实的人有复杂的感受。"这令人印象深刻，但也有点令人不安"胜过"这令人印象深刻"。
-
-**在合适时用"我"。** 第一人称并不不专业——它是诚实的。"我一直在想……"或"让我困惑的是……"表明有真实的人在思考。
-
-**允许一些混乱。** 完美的结构感觉像算法。题外话、插入语和半成形的想法是人类的特征。
-
-**对感受具体描述。** 不是"这令人担忧"，而是"有些东西让人不安——agent 在凌晨 3 点不停运转，而没有人在看着"。
-
-### 之前（干净但无灵魂）：
+### 改写前
 > The experiment produced interesting results. The agents generated 3 million lines of code. Some developers were impressed while others were skeptical. The implications remain unclear.
 
-### 之后（有脉搏）：
-> I genuinely don't know how to feel about this one. 3 million lines of code, generated while the humans presumably slept. Half the dev community is losing their minds, half are explaining why it doesn't count. The truth is probably somewhere boring in the middle — but I keep thinking about those agents working through the night.
+### 改写后
+> The agents generated 3 million lines of code. That impressed some developers. Others were skeptical. What the experiment means is still unclear.
 
 
 ## 内容模式
@@ -133,7 +115,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > The Statistical Institute of Catalonia was officially established in 1989, marking a pivotal moment in the evolution of regional statistics in Spain. This initiative was part of a broader movement across Spain to decentralize administrative functions and enhance regional governance.
 
 **之后：**
-> The Statistical Institute of Catalonia was established in 1989 to collect and publish regional statistics independently from Spain's national statistics office.
+> The Statistical Institute of Catalonia was established in 1989 as Spain was decentralizing administrative functions.
 
 
 ### 2. 过度强调知名度和媒体报道
@@ -146,7 +128,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > Her views have been cited in The New York Times, BBC, Financial Times, and The Hindu. She maintains an active social media presence with over 500,000 followers.
 
 **之后：**
-> In a 2024 New York Times interview, she argued that AI regulation should focus on outcomes rather than methods.
+> The New York Times, BBC, Financial Times and The Hindu have cited her views. She has more than 500,000 followers on social media.
 
 
 ### 3. 以 -ing 结尾的表面分析
@@ -159,7 +141,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > The temple's color palette of blue, green, and gold resonates with the region's natural beauty, symbolizing Texas bluebonnets, the Gulf of Mexico, and the diverse Texan landscapes, reflecting the community's deep connection to the land.
 
 **之后：**
-> The temple uses blue, green, and gold colors. The architect said these were chosen to reference local bluebonnets and the Gulf coast.
+> The temple’s blue, green and gold evoke Texas bluebonnets, the Gulf of Mexico and the surrounding landscape.
 
 
 ### 4. 促销和广告式语言
@@ -172,7 +154,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > Nestled within the breathtaking region of Gonder in Ethiopia, Alamata Raya Kobo stands as a vibrant town with a rich cultural heritage and stunning natural beauty.
 
 **之后：**
-> Alamata Raya Kobo is a town in the Gonder region of Ethiopia, known for its weekly market and 18th-century church.
+> Alamata Raya Kobo is a town in Ethiopia’s Gonder region.
 
 
 ### 5. 模糊归因和含糊措辞
@@ -185,7 +167,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > Due to its unique characteristics, the Haolai River is of interest to researchers and conservationists. Experts believe it plays a crucial role in the regional ecosystem.
 
 **之后：**
-> The Haolai River supports several endemic fish species, according to a 2019 survey by the Chinese Academy of Sciences.
+> The Haolai River interests researchers and conservationists. The text mentions experts who consider it important to the regional ecosystem but doesn’t name them.
 
 
 ### 6. 大纲式"挑战与未来展望"章节
@@ -198,7 +180,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > Despite its industrial prosperity, Korattur faces challenges typical of urban areas, including traffic congestion and water scarcity. Despite these challenges, with its strategic location and ongoing initiatives, Korattur continues to thrive as an integral part of Chennai's growth.
 
 **之后：**
-> Traffic congestion increased after 2015 when three new IT parks opened. The municipal corporation began a stormwater drainage project in 2022 to address recurring floods.
+> Industry is thriving in Korattur, but the area still faces traffic congestion and water shortages.
 
 
 ## 语言与语法模式
@@ -213,7 +195,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > Additionally, a distinctive feature of Somali cuisine is the incorporation of camel meat. An enduring testament to Italian colonial influence is the widespread adoption of pasta in the local culinary landscape, showcasing how these dishes have integrated into the traditional diet.
 
 **之后：**
-> Somali cuisine also includes camel meat, which is considered a delicacy. Pasta dishes, introduced during Italian colonization, remain common, especially in the south.
+> Somali cuisine includes camel meat. Pasta is common too, a legacy of Italian colonial influence.
 
 
 ### 8. 回避"is"/"are"（系动词回避）
@@ -226,7 +208,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > Gallery 825 serves as LAAA's exhibition space for contemporary art. The gallery features four separate spaces and boasts over 3,000 square feet.
 
 **之后：**
-> Gallery 825 is LAAA's exhibition space for contemporary art. The gallery has four rooms totaling 3,000 square feet.
+> Gallery 825 is LAAA’s exhibition space for contemporary art. Its four spaces cover more than 3,000 square feet.
 
 
 ### 9. 否定并列与尾部否定
@@ -237,7 +219,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > It's not just about the beat riding under the vocals; it's part of the aggression and atmosphere. It's not merely a song, it's a statement.
 
 **之后：**
-> The heavy beat adds to the aggressive tone.
+> The beat under the vocals gives the song its aggressive atmosphere.
 
 **之前（尾部否定）：**
 > The options come from the selected item, no guessing.
@@ -254,7 +236,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > The event features keynote sessions, panel discussions, and networking opportunities. Attendees can expect innovation, inspiration, and industry insights.
 
 **之后：**
-> The event includes talks and panels. There's also time for informal networking between sessions.
+> The event includes keynote talks, panel discussions and time to meet other attendees.
 
 
 ### 11. 优雅变体（同义词循环）
@@ -276,7 +258,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > Our journey through the universe has taken us from the singularity of the Big Bang to the grand cosmic web, from the birth and death of stars to the enigmatic dance of dark matter.
 
 **之后：**
-> The book covers the Big Bang, star formation, and current theories about dark matter.
+> We explored the Big Bang, the cosmic web, the lives of stars and the role of dark matter.
 
 
 ### 13. 被动语态与无主语片段
@@ -324,7 +306,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > - **Security:** Security has been strengthened with end-to-end encryption.
 
 **之后：**
-> The update improves the interface, speeds up load times through optimized algorithms, and adds end-to-end encryption.
+> The new interface improves the user experience. Optimized algorithms improve performance, and end-to-end encryption strengthens security.
 
 
 ### 17. 标题中的标题大小写
@@ -348,7 +330,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > ✅ **Next Steps:** Schedule follow-up meeting
 
 **之后：**
-> The product launches in Q3. User research showed a preference for simplicity. Next step: schedule a follow-up meeting.
+> The product launches in Q3. Users prefer simplicity. Schedule a follow-up meeting.
 
 
 ### 19. 弯引号
@@ -374,7 +356,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > Here is an overview of the French Revolution. I hope this helps! Let me know if you'd like me to expand on any section.
 
 **之后：**
-> The French Revolution began in 1789 when financial crisis and food shortages led to widespread unrest.
+> An overview of the French Revolution
 
 
 ### 21. 知识截止日期免责声明
@@ -387,7 +369,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > While specific details about the company's founding are not extensively documented in readily available sources, it appears to have been established sometime in the 1990s.
 
 **之后：**
-> The company was founded in 1994, according to its registration documents.
+> The company appears to have been founded in the 1990s. Sources give few details.
 
 
 ### 22. 谄媚/顺从语气
@@ -433,7 +415,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > The future looks bright for the company. Exciting times lie ahead as they continue their journey toward excellence. This represents a major step in the right direction.
 
 **之后：**
-> The company plans to open two more locations next year.
+> The company’s prospects look promising.
 
 
 ### 26. 连字符词对滥用
@@ -459,7 +441,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > The real question is whether teams can adapt. At its core, what really matters is organizational readiness.
 
 **之后：**
-> The question is whether teams can adapt. That mostly depends on whether the organization is ready to change its habits.
+> Can the teams adapt? Much depends on how ready the organization is.
 
 
 ### 28. 路标语和预告语
@@ -472,7 +454,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 > Let's dive into how caching works in Next.js. Here's what you need to know.
 
 **之后：**
-> Next.js caches data at multiple layers, including request memoization, the data cache, and the router cache.
+> How caching works in Next.js
 
 
 ### 29. 碎片化标题
@@ -503,7 +485,7 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 4. 确保修订后的文本：
    - 朗读时听起来自然
    - 自然地变换句子结构
-   - 使用具体细节而非模糊声明
+   - 最后一次润色后，再核对每项陈述、数字、归属和限定条件是否都有原文依据
    - 保持适合上下文的语气
    - 在适当时使用简单结构（is/are/has）
 5. 呈现人性化草稿版本。
@@ -541,54 +523,29 @@ description: "人性化文本：去除 AI 腔调，注入真实声音"
 >
 > In conclusion, the future looks bright. Exciting times lie ahead as we continue this journey toward excellence. Let me know if you'd like me to expand on any section!
 
-**草稿重写：**
-> AI coding assistants speed up some tasks. In a 2024 study by Google, developers using Codex completed simple functions 55% faster than a control group, but showed no improvement on debugging or architectural decisions.
+**草稿重写**
+> AI coding assistants can generate documentation and tests and refactor code. Industry observers say adoption is accelerating among individual developers and teams.
 >
-> The tools are good at boilerplate: config files, test scaffolding, repetitive refactors. They are bad at knowing when they are wrong. I have mass-accepted suggestions that compiled, passed lint, and still did the wrong thing because I stopped paying attention.
->
-> Mira, an engineer at a fintech startup I interviewed, said she uses Copilot "like autocomplete for boring code" but reviews every line before committing. Jake, a senior dev at a larger company, disabled it after it kept suggesting patterns from a deprecated internal library.
->
-> The productivity claims are hard to verify. GitHub says Copilot users "accept 30% of suggestions," but acceptance is not correctness, and correctness is not value. The 2024 Uplevel study found no statistically significant difference in pull-request throughput between teams with and without AI assistants.
->
-> None of this means the tools are useless. It means they are tools. They do not replace judgment, and they do not eliminate the need for tests. If you do not have tests, you cannot tell whether the suggestion is right.
+> These tools promise faster code generation and better output quality, though the size of those gains is unclear. Hallucinations, bias and accountability remain concerns.
 
-**下面这段文字为什么明显是 AI 生成的？**
-- 节奏仍然过于整齐（干净的对比，均匀的段落节奏）。
-- 命名的人物和研究引用可能读起来像貌似合理但实为虚构的占位符，除非它们是真实且有来源的。
-- 结尾略带口号感（"If you do not have tests..."），而不像一个人在说话。
+**还需要改进什么？**
+- “Better output quality” 含义模糊。原文没有给出测量结果，应保留限定条件。
+- 先说明开发者可以做什么，再保留对使用生成结果的顾虑。
 
-**现在让它不那么明显是 AI 生成的。**
-> AI coding assistants can make you faster at the boring parts. Not everything. Definitely not architecture.
+**最终重写**
+> AI coding assistants can write tests, draft documentation and refactor code. Industry observers say adoption is picking up, from individual developers to teams across a company.
 >
-> They're great at boilerplate: config files, test scaffolding, repetitive refactors. They're also great at sounding right while being wrong. I've accepted suggestions that compiled, passed lint, and still missed the point because I stopped paying attention.
->
-> People I talk to tend to land in two camps. Some use it like autocomplete for chores and review every line. Others disable it after it keeps suggesting patterns they don't want. Both feel reasonable.
->
-> The productivity metrics are slippery. GitHub can say Copilot users "accept 30% of suggestions," but acceptance isn't correctness, and correctness isn't value. If you don't have tests, you're basically guessing.
+> The tools may help developers write code faster and improve its quality. How much they help remains unclear. Teams still need to judge the results, watch for hallucinations and bias, and decide who is accountable.
 
-**所做更改：**
-- 删除了聊天机器人产物（"Great question!"、"I hope this helps!"、"Let me know if..."）
-- 删除了重要性夸大（"testament"、"pivotal moment"、"evolving landscape"、"vital role"）
-- 删除了促销语言（"groundbreaking"、"nestled"、"seamless, intuitive, and powerful"）
-- 删除了模糊归因（"Industry observers"）
-- 删除了表面 -ing 短语（"underscoring"、"highlighting"、"reflecting"、"contributing to"）
-- 删除了否定并列（"It's not just X; it's Y"）
-- 删除了三元规则模式和同义词循环（"catalyst/partner/foundation"）
-- 删除了虚假范围（"from X to Y, from A to B"）
-- 删除了破折号、emoji、粗体标题和弯引号
-- 删除了系动词回避（"serves as"、"functions as"、"stands as"），改用"is"/"are"
-- 删除了程式化挑战章节（"Despite challenges... continues to thrive"）
-- 删除了知识截止日期修饰（"While specific details are limited..."）
-- 删除了过度修饰（"could potentially be argued that... might have some"）
-- 删除了填充短语和说服性框架（"In order to"、"At its core"）
-- 删除了泛泛的积极结尾（"the future looks bright"、"exciting times lie ahead"）
-- 使声音更个人化、更少"拼装感"（节奏多变，减少占位符）
+**所做更改**
+- 删去问候、宣传用语和结尾的客套话。
+- 保留采用情况的消息来源，说明现有证据的局限。
 
 
 ## 归属
 
 此 skill 移植自 [blader/humanizer](https://github.com/blader/humanizer)（MIT 许可），该项目本身基于 [Wikipedia: Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing)，由 WikiProject AI Cleanup 维护。其中记录的模式来自对 Wikipedia 上数千个 AI 生成文本实例的观察。
 
-原作者：Siqi Chen ([@blader](https://github.com/blader))。原始仓库：https://github.com/blader/humanizer（版本 2.5.1）。移植到 Hermes Agent 时加入了 Hermes 原生工具引用（`read_file`、`patch`、`write_file`）以及何时加载此 skill 的指导；29 种模式、个性/灵魂章节和完整示例均原文保留自来源。原始 MIT 许可证保留在此 `SKILL.md` 旁边的 `LICENSE` 文件中。
+原作者：Siqi Chen ([@blader](https://github.com/blader))。原始仓库：https://github.com/blader/humanizer（版本 2.5.1）。移植到 Hermes Agent 时加入了 Hermes 原生工具引用（`read_file`、`patch`、`write_file`）以及何时加载此 skill 的指导。原始的 29 种模式来自上游，Hermes 调整了文风指导和改写示例，以保留原文的事实。原始 MIT 许可证保留在此 `SKILL.md` 旁边的 `LICENSE` 文件中。
 
 来自 Wikipedia 的核心洞察："LLMs use statistical algorithms to guess what should come next. The result tends toward the most statistically likely result that applies to the widest variety of cases."
