@@ -16,12 +16,12 @@ Turn meeting notes into cited decisions, owners, tickets.
 |---|---|
 | Source | Bundled (installed by default) |
 | Path | `skills/productivity/meeting-action-items` |
-| Version | `0.1.0` |
+| Version | `0.1.1` |
 | Author | Ben Barclay (benbarclay), Hermes Agent |
 | License | MIT |
 | Platforms | linux, macos, windows |
 | Tags | `Meetings`, `Action-Items`, `Follow-Up`, `Productivity` |
-| Related skills | [`teams-meeting-pipeline`](../../bundled/productivity/productivity-teams-meeting-pipeline.md) |
+| Related skills | [`teams-meeting-pipeline`](../../bundled/productivity/productivity-teams-meeting-pipeline.md), [`github`](../../bundled/software-development/software-development-github.md) |
 
 ## Reference: full SKILL.md
 
@@ -78,7 +78,7 @@ Done when every action has supported fields or visible unresolved values.
 
 ### 4. Reconcile existing records
 
-Load the user's tracker connector (Notion, `github-issues`, or whichever system owns the work). Search for matching open items before creating anything — recurring meetings breed duplicate tickets. Preserve conflicts in owner/date/status for confirmation rather than silently overwriting. Done when proposed creates vs updates are distinguished.
+For GitHub Issues, load `github`. For Notion or another tracker, use its connector. Search for matching open items before creating anything — recurring meetings breed duplicate tickets. Preserve conflicts in owner/date/status for confirmation rather than silently overwriting. Done when proposed creates vs updates are distinguished.
 
 ### 5. Prepare the follow-up package
 

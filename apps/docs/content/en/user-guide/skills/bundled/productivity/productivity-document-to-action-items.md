@@ -16,7 +16,7 @@ Extract cited obligations, deadlines, tasks from documents.
 |---|---|
 | Source | Bundled (installed by default) |
 | Path | `skills/productivity/document-to-action-items` |
-| Version | `0.1.0` |
+| Version | `0.1.1` |
 | Author | Ben Barclay (benbarclay), Hermes Agent |
 | License | MIT |
 | Platforms | linux, macos, windows |
@@ -40,7 +40,7 @@ Turn documents into cited facts and proposed actions. Extraction is not legal ad
 - "Read these scanned forms and structure the data."
 - "Find risks, owners, and follow-ups in these attachments."
 
-Don't use for: plain text extraction with no downstream structuring (load `pdf` directly).
+For text extraction alone, load `pdf` for PDFs and scans or `microsoft-office` for Office files.
 
 ## Procedure
 
@@ -50,7 +50,7 @@ Use `read_file` for local files and `web_extract` for URLs to identify files, ve
 
 ### 2. Extract with provenance
 
-Load `pdf`, `pdf`, or `docx`. Extract text/tables while retaining file and page/section coordinates. For scans, record OCR confidence or visible quality issues. Done when every extracted field can cite its source location.
+Load `pdf` for PDFs and scans or `microsoft-office` for Word, Excel, and PowerPoint files. Extract text/tables while retaining file and page/section coordinates. For scans, record OCR confidence or visible quality issues. Done when every extracted field can cite its source location.
 
 ### 3. Classify evidence
 
@@ -81,7 +81,7 @@ Present structured facts, high-risk clauses, low-confidence fields, and proposed
 
 ### 7. Create and verify records
 
-Use the user's approved destination — Notion, a calendar, a spreadsheet via `xlsx`, or another task tracker. Attach document/page provenance and avoid copying unnecessary sensitive text. Read records back from the provider and verify owner/date/link. If a write times out ambiguously, search for the expected record before retrying. Done when every approved action is verified.
+Use the user's approved destination. For an Excel workbook, load `microsoft-office`. For Notion, a calendar, or another tracker, use its connector. Attach document/page provenance and avoid copying unnecessary sensitive text. Read records back from the provider and verify owner/date/link. If a write times out ambiguously, search for the expected record before retrying. Done when every approved action is verified.
 
 ## Pitfalls
 

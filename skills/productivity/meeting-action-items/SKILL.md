@@ -1,14 +1,14 @@
 ---
 name: meeting-action-items
 description: "Turn meeting notes into cited decisions, owners, tickets."
-version: 0.1.0
+version: 0.1.1
 author: Ben Barclay (benbarclay), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
 metadata:
   hermes:
     tags: [Meetings, Action-Items, Follow-Up, Productivity]
-    related_skills: [teams-meeting-pipeline]
+    related_skills: [teams-meeting-pipeline, github]
 ---
 
 # Meeting Action Items
@@ -60,7 +60,7 @@ Done when every action has supported fields or visible unresolved values.
 
 ### 4. Reconcile existing records
 
-Load the user's tracker connector (Notion, `github-issues`, or whichever system owns the work). Search for matching open items before creating anything — recurring meetings breed duplicate tickets. Preserve conflicts in owner/date/status for confirmation rather than silently overwriting. Done when proposed creates vs updates are distinguished.
+For GitHub Issues, load `github`. For Notion or another tracker, use its connector. Search for matching open items before creating anything — recurring meetings breed duplicate tickets. Preserve conflicts in owner/date/status for confirmation rather than silently overwriting. Done when proposed creates vs updates are distinguished.
 
 ### 5. Prepare the follow-up package
 
