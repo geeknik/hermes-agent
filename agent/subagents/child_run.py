@@ -26,6 +26,7 @@ from agent.subagents.registry import (
 from agent.subagents.results import (
     _extract_output_tail, _looks_like_error_output, _stringify_tool_content, _summarize_tool_arguments,
 )
+from agent.subagents.skills import with_task_skills
 from tools.terminal_tool import set_approval_callback
 
 logger = logging.getLogger("agent.subagents.spawn")  # log-record parity with the origin module
@@ -1070,7 +1071,6 @@ class _ChildRun:
         from agent.subagents.progress import child_task_message
         _brief = child_task_message(self.goal, getattr(child, "_delegate_context", None))
         task_text = self.goal if resume else _brief
-        user_message: Any = _build_child_goal_message(task_text, _images, child) if _images else task_text
 
         def _run_with_thread_capture():
             worker_thread_holder["t"] = threading.current_thread()
@@ -1078,6 +1078,10 @@ class _ChildRun:
             from agent.subagents.routes import child_profile_scope
             # A profile-routed child converses as that profile (config, secrets, skills, terminal policy).
             with child_profile_scope(child), delegated_child_context(str(getattr(child, "session_id", "") or "")):
+                text = task_text
+                if not resume and "_delegate_skills" in vars(child):
+                    text = with_task_skills(child, text, self.child_task_id)
+                user_message = _build_child_goal_message(text, _images, child) if _images else text
                 return child.run_conversation(
                     user_message=user_message, task_id=self.child_task_id, stream_callback=self.relay_text, **resume,
                 )
