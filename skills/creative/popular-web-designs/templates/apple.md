@@ -10,7 +10,7 @@
 > ```html
 > <!-- No CDN needed — uses system fonts -->
 > ```
-> Use `write_file` to create HTML, serve via `generative-widgets` skill (cloudflared tunnel).
+> Save the HTML with `write_file` and follow `claude-design` for a local preview.
 > Verify visual accuracy with `browser_exec` (`capture_screenshot()`) after generating.
 
 ## 1. Visual Theme & Atmosphere
