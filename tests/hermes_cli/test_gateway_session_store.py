@@ -233,6 +233,26 @@ def test_reader_opens_once_the_gateway_created_state_db(store, tmp_path, monkeyp
     assert db.get_session("x") is None and db._reader is not None
 
 
+def test_agent_observes_prompt_refresh_through_gateway_reader(store, tmp_path, monkeypatch):
+    from agent.prompt_refresh import stored_prompt_refresh_epoch
+    from persistence.conversation.sessions import NewSession
+    from persistence_assembly import open_persistence, profile_scope
+
+    db, client = store
+    monkeypatch.setattr("hermes_constants.get_hermes_home", lambda: tmp_path)
+    with open_persistence(profile_scope(home=tmp_path)) as writer:
+        writer.sessions.create(NewSession("local-old", "cli", system_prompt="before"))
+        agent = types.SimpleNamespace(session_id="local-old", _session_db=db)
+        try:
+            row = db.get_session("local-old")
+            assert stored_prompt_refresh_epoch(agent, row) == 0
+            epoch = writer.sessions.request_prompt_refresh("local-old")
+            assert stored_prompt_refresh_epoch(agent, row) == epoch > 0
+            assert not client.calls
+        finally:
+            db.close_reader()
+
+
 def test_banner_session_label_is_mains_eight_characters_for_a_canonical_id():
     from hermes_cli.gateway_session_store import session_label
     assert session_label("local-ab12cd34" + "0" * 56) == "ab12cd34"
