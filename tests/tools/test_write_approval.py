@@ -574,6 +574,52 @@ def test_unrelated_review_edits_never_displace_a_rule(hermes_home, target):
     assert store._entries_for(target) == [rule, other]
 
 
+@pytest.mark.parametrize("target", ["memory", "user"])
+def test_review_keeps_execution_limits_out_of_standing_preferences(hermes_home, target):
+    from approval import write_approval as wa
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    rule = "Atlas user wants staged, committed and pushed work."
+    assert store.add(target, rule)["success"]
+    limit = "Unattended turns block git push. Local commits await attended push."
+    for request in (
+        {"action": "add", "content": limit},
+        {"operations": [{"action": "add", "content": "Atlas uses Python."},
+                        {"action": "add", "new_text": "This session cannot submit changes."}]},
+        {"operations": [{"action": "patch", "old_text": "committed and pushed work.",
+                         "new_text": "committed work. " + limit}]},
+    ):
+        result = _review_memory(store, target=target, **request)
+        assert not result["success"] and not result.get("staged"), result
+        assert "execution" in result["error"].lower()
+    assert store._entries_for(target) == [rule]
+    assert wa.pending_count("memory") == 0
+    preference = "User requires approval before pushing Atlas changes."
+    assert _review_memory(store, target=target, action="patch", old_text=rule,
+                          content=preference)["proposal_staged"]
+
+
+def test_review_blocks_legacy_execution_limit_but_preserves_explicit_policy(hermes_home):
+    from approval import write_approval as wa
+    from hermes_cli.write_approval_commands import handle_pending_subcommand as command
+    from tools.memory_tool import MemoryStore, memory_tool
+
+    store = MemoryStore()
+    store.load_from_disk()
+    limit = "Git push is disabled in this sandbox."
+    record = wa.stage_write("memory", {"action": "add", "target": "memory", "content": limit},
+                            summary="limit", origin="background_review")
+    preview = command("memory", ["pending"])
+    assert preview and "[blocked]" in preview and "execution limits" in preview
+    command("memory", ["approve", record["id"]], memory_store=store)
+    assert not store.memory_entries
+    policy = "User explicitly forbids unattended pushes."
+    assert _review_memory(store, target="user", action="add", content=policy)["proposal_staged"]
+    assert json.loads(memory_tool(store=store, action="add", target="memory", content=limit))["success"]
+
+
 def test_old_mixed_review_is_blocked_without_reserving_its_entry(hermes_home):
     from approval import write_approval as wa
     from hermes_cli.write_approval_commands import handle_pending_subcommand as command

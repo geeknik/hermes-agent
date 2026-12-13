@@ -191,9 +191,12 @@ def _background_delete_gate(store, action, operations, target="memory", content=
     payload = ({"action": "batch", "target": target, "operations": operations}
                if operations is not None else
                {"action": action, "target": target, "content": content, "old_text": old_text})
-    if target != "user" and not destructive_ops(payload):
-        return None
     try:
+        if target != "user" and not destructive_ops(payload):
+            if reason := memory_review.background_error(payload):
+                FAILURE_CLASS.set("gate_refused")
+                return tool_error(reason, success=False)
+            return None
         if (unmatched := _pin_matched_entries(store, payload)) is not None:
             return unmatched
         result = memory_review.stage(payload, f"Background review ({payload['action']} on {target})")

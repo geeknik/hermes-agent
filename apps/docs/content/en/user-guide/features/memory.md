@@ -384,7 +384,15 @@ a shared subject word in every original and revised entry, including intermediat
 edits. It ignores common wording such as “user expects”. This can miss a change
 of meaning or reject a paraphrase. Review each change before approving it.
 
-Older proposals that fail this check appear as `[blocked]`. You can reject them
+Hermes also checks background additions and edits for temporary execution
+limits. For example, “Unattended turns block git push” describes what the
+agent can do during a particular run. The restriction applies during that run
+and leaves the user's standing push preference unchanged. Hermes looks for
+context and restriction wording in the same sentence. This English wording
+check can miss paraphrases and flag legitimate rules. You can still record
+an explicit preference in a foreground conversation.
+
+Older proposals that fail either check appear as `[blocked]`. You can reject them
 and review fresh proposals separately. They cannot be approved or prevent a
 new proposal for the same entry. Foreground edits keep their usual approval rules.
 

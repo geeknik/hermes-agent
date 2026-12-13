@@ -55,7 +55,7 @@ def _fmt_pending_list(subsystem: str) -> str:
             if status == "stale":
                 lines.append("      Source entry changed or disappeared. Reject this proposal and review fresh changes.")
             elif status == "blocked":
-                lines.append("      Reject this proposal and review the topics separately.")
+                lines.append(f"      {memory_review.background_error(r['payload'])} Reject this proposal.")
             elif review := memory_review.review(r):
                 lines.append(f"      {review.notice}")
                 if review.confirmation:
@@ -123,7 +123,7 @@ def _memory_refusal(records: list[dict], args: list[str]) -> str | None:
     if memory_review.stale_ids(records):
         return "A source entry changed since it was staged. Nothing applied. See [stale] in /memory pending."
     if memory_review.blocked_ids(records):
-        return "Blocked memory proposal. Nothing applied. Review the topics separately in /memory pending."
+        return "Blocked memory proposal. Nothing applied. See [blocked] in /memory pending."
     if args[0].lower() == "all":
         if memory_review.overlapping(records):
             return "Overlapping memory proposals. Nothing applied. Review /memory pending and decide by ID."
