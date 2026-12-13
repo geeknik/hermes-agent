@@ -406,7 +406,17 @@ context and restriction wording in the same sentence. This English wording
 check can miss paraphrases and flag legitimate rules. You can still record
 an explicit preference in a foreground conversation.
 
-Older proposals that fail either check appear as `[blocked]`. You can reject them
+Background reviews skip edits that only delete words while keeping the rest
+in order. This protects details such as which packages worked in a tested
+environment. Make intentional cuts in a foreground conversation.
+
+For runtime observations, name the environment in the same clause as the
+observation. For example, “In the build container, python3 on PATH is 3.14.10.”
+Keep requirements such as exact versions for both preflight and execution.
+Hermes checks common English runtime phrases and requirement words. It cannot
+verify the installed versions or detect every change in meaning.
+
+Older proposals that fail these checks appear as `[blocked]`. You can reject them
 and review fresh proposals separately. They cannot be approved or prevent a
 new proposal for the same entry. Foreground edits keep their usual approval rules.
 

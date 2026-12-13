@@ -645,6 +645,70 @@ def test_unrelated_review_edits_never_displace_a_rule(hermes_home, target):
 
 
 @pytest.mark.parametrize("target", ["memory", "user"])
+def test_review_skips_cosmetic_trimming_but_allows_corrections(hermes_home, target):
+    from approval import write_approval as wa
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    entry = "Ledger reproduced exactly (stdlib-only packages work with Python 3.12)."
+    assert store.add(target, entry)["success"]
+    result = _review_memory(store, target=target, operations=[
+        {"action": "patch", "old_text": entry.removeprefix("Ledger "), "new_text": "reproduced exactly."},
+    ])
+    assert not result["success"] and "shorten" in result["error"]
+    assert wa.pending_count("memory") == 0
+    assert store._entries_for(target) == [entry]
+    assert _review_memory(store, target=target, action="patch", old_text="3.12",
+                          content="3.13")["proposal_staged"]
+
+
+def test_review_scopes_runtime_observations_and_keeps_manifest_requirements(hermes_home):
+    from approval import write_approval as wa
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    requirement = "Frozen manifests pin an exact runtime string for preflight and execution."
+    entry = "Python: default python3 is 3.14.9. " + requirement
+    assert store.add("memory", entry)["success"]
+    ambiguous = "Python: `python3` on PATH is Hermes's venv (3.14.9, pip+numpy added); /usr/bin/python3 is 3.14.10."
+    scoped = "In the Atlas build container, python3 on PATH is 3.14.10."
+    for request in (
+        {"action": "add", "content": ambiguous},
+        {"operations": [{"action": "patch", "old_text": entry, "new_text": ambiguous + " " + requirement}]},
+        {"action": "patch", "old_text": entry, "content": scoped + " Manifests pin an exact runtime string."},
+    ):
+        result = _review_memory(store, **request)
+        assert not result["success"] and "runtime" in result["error"]
+    assert wa.pending_count("memory") == 0
+    assert store.memory_entries == [entry]
+    assert _review_memory(store, action="patch", old_text=entry,
+                          content=scoped + " " + requirement)["proposal_staged"]
+
+
+def test_legacy_trim_is_blocked_without_preventing_foreground_edit(hermes_home):
+    from approval import write_approval as wa
+    from hermes_cli.write_approval_commands import handle_pending_subcommand as command
+    from tools.memory_tool import MemoryStore, memory_tool
+
+    store = MemoryStore()
+    store.load_from_disk()
+    entry = "Build Atlas with the pinned runtime."
+    assert store.add("memory", entry)["success"]
+    patch = {"target": "memory", "action": "patch", "old_text": entry, "content": "Build Atlas."}
+    record = wa.stage_write("memory", dict(patch, matched_entry=entry),
+                            summary="trim", origin="background_review")
+    preview = command("memory", ["pending"])
+    assert preview and "[blocked]" in preview and "shorten" in preview
+    command("memory", ["approve", record["id"]], memory_store=store)
+    assert store.memory_entries == [entry]
+    result = memory_tool(store=store, action="patch", target="memory", old_text=entry, content=patch["content"])
+    assert json.loads(result)["success"]
+    assert store.memory_entries == ["Build Atlas."]
+
+
+@pytest.mark.parametrize("target", ["memory", "user"])
 def test_review_keeps_execution_limits_out_of_standing_preferences(hermes_home, target):
     from approval import write_approval as wa
     from tools.memory_tool import MemoryStore

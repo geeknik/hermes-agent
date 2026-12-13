@@ -85,17 +85,62 @@ def _execution_limit(text: str) -> bool:
                for sentence in re.split(r"[.!?;\n]", text))
 
 
+def _only_shortens(before: str, after: str) -> bool:
+    """A subsequence adds no words, even if punctuation around the cut changed."""
+    original = re.findall(r"\w+", before.casefold())
+    revised = re.findall(r"\w+", after.casefold())
+    remaining = iter(original)
+    return len(revised) < len(original) and all(word in remaining for word in revised)
+
+
+_RUNTIME = re.compile(r"\b(?:python\d*|node(?:js)?|ruby|java|pip\d*|npm|venv)\b", re.IGNORECASE)
+_OBSERVATION = re.compile(
+    r"\b(?:default (?:python\d*|node|ruby|java|interpreter)|on (?:the )?path|"
+    r"resolves? to|points? to|installed|available|is v?\d+\.\d+)\b", re.IGNORECASE)
+_SCOPE = re.compile(
+    r"\b(?:container|docker|gateway|login shell|interactive shell|cli session|ci runner|"
+    r"system python|host [\w.-]+)\b|/(?:[\w.-]+/)*bin/[\w.-]+", re.IGNORECASE)
+_REQUIREMENT = re.compile(r"\b(?:preflight|execution|exact|must|never|required|pins?|pinned)\b")
+
+
+def _unscoped_observations(text: str) -> set[str]:
+    # A separate clause naming a system binary cannot qualify a PATH observation.
+    clauses = re.split(r"[;\n]|[.!?](?=\s|$)", text.replace("`", ""))
+    return {clause.strip() for clause in clauses if _RUNTIME.search(clause)
+            and _OBSERVATION.search(clause) and not _SCOPE.search(clause)}
+
+
+def _revision_error(change: Edit) -> str | None:
+    before, after = change.before or "", change.after
+    if not after:
+        return None
+    if _only_shortens(before, after):
+        return "Do not shorten existing memories just to save space. Leave the entry unchanged."
+    if _unscoped_observations(after) - _unscoped_observations(before):
+        return "Name the runtime context for each observation, such as the login shell or gateway."
+    if _RUNTIME.search(before) or "runtime" in before.casefold():
+        requirements = set(_REQUIREMENT.findall(before.casefold()))
+        if requirements.difference(_REQUIREMENT.findall(after.casefold())):
+            return "Preserve existing runtime requirements, including preflight and execution constraints."
+    return None
+
+
 def background_error(payload: dict) -> str | None:
     """Check complete results, including partial patches and direct additions."""
     changes = edits(payload)
     if any(op.after and _execution_limit(op.after) for op in changes):
         return ("Leave temporary execution limits out of memory. Preserve standing user "
                 "instructions and do not infer preferences from blocked actions.")
+    if _verbatim_merge(changes):
+        return None
+    for change in changes:
+        if error := _revision_error(change):
+            return error
     return _cohesion_error(changes)
 
 
 def _cohesion_error(changes: list[Edit]) -> str | None:
-    if all(op.action == "add" for op in changes) or _verbatim_merge(changes):
+    if all(op.action == "add" for op in changes):
         return None
     if any(op.action == "add" for op in changes):
         return ("Keep additions separate from changes to existing entries. "
