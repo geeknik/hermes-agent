@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recover a blocked / paywalled / WAF'd page from third-party copies.
+"""Find authorized copies of a public page using third-party services.
 
 Ladder (cheapest first):
   1. Wayback Machine "available" API  -> dated snapshot   (provenance: snapshot)
@@ -11,16 +11,18 @@ redirect-stub detection (meta-refresh/JS pointing back at the original host),
 and interstitial-title rejection. Fake 200s are the norm in this space.
 
 Stdlib only. Usage:
-    python3 recover_page.py URL [--json] [--out FILE] [--timeout N]
+    python3 recover_page.py --public-url URL [--json] [--out FILE] [--timeout N]
 
 Exit codes: 0 recovered, 1 nothing worked, 2 bad invocation.
 """
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import re
+import socket
 import sys
 import time
 import urllib.error
@@ -184,7 +186,41 @@ def try_jina(url: str, timeout: int) -> dict | None:
 ROUTES = (try_wayback, try_archive_today, try_jina)
 
 
-def recover(url: str, timeout: int = 25) -> dict | None:
+class DisclosureRefused(ValueError):
+    """The supplied URL cannot be shared with recovery services."""
+
+
+# Accept only canonical ASCII DNS names and simple paths. Rewriting a signed
+# or parameterized link could silently select a different resource.
+_PUBLIC_LINK = re.compile(
+    r"https?://(?P<host>(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"[A-Za-z]{2,63})(?:/[A-Za-z0-9._~/-]*)?"
+)
+_LOCAL_SUFFIXES = (".local", ".localhost", ".lan", ".internal", ".home", ".arpa",
+                   ".corp", ".onion", ".test", ".invalid", ".example")
+
+
+def _check_public_url(url: str) -> None:
+    match = _PUBLIC_LINK.fullmatch(url) if len(url) <= 2048 else None
+    if not match:
+        raise DisclosureRefused
+    host = match["host"].lower()
+    if len(host) > 253 or host.endswith(_LOCAL_SUFFIXES):
+        raise DisclosureRefused
+    try:
+        # Absolute name prevents the resolver appending local search domains.
+        records = socket.getaddrinfo(host + ".", None, type=socket.SOCK_STREAM)
+        addresses = {ipaddress.ip_address(record[4][0]) for record in records}
+    except (OSError, ValueError):
+        raise DisclosureRefused from None
+    if not addresses or any(not ip.is_global or ip.is_multicast for ip in addresses):
+        raise DisclosureRefused
+
+
+def recover(url: str, timeout: int = 25, *, public_url: bool = False) -> dict | None:
+    if public_url is not True:
+        raise DisclosureRefused
+    _check_public_url(url)
     for route_fn in ROUTES:
         result = route_fn(url, timeout)
         if result:
@@ -194,22 +230,29 @@ def recover(url: str, timeout: int = 25) -> dict | None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Recover a blocked / paywalled / WAF'd page from third-party copies."
+        allow_abbrev=False,
+        description="Find authorized copies of a public page using third-party services."
     )
     ap.add_argument("url")
+    ap.add_argument(
+        "--public-url", action="store_true",
+        help="confirm the entire URL is public and may be shared with archives and Jina",
+    )
     ap.add_argument("--json", action="store_true", help="print metadata as JSON")
     ap.add_argument("--out", help="write recovered body to this file")
     ap.add_argument("--timeout", type=int, default=25)
     args = ap.parse_args()
 
-    if not args.url.startswith(("http://", "https://")):
-        print("error: URL must start with http:// or https://", file=sys.stderr)
+    try:
+        result = recover(args.url, args.timeout, public_url=args.public_url)
+    except DisclosureRefused:
+        print("Recovery refused. Only share a verified public HTTP(S) URL with "
+              "a plain path and --public-url.", file=sys.stderr)
         return 2
 
-    result = recover(args.url, args.timeout)
     if not result:
         msg = {"recovered": False, "url": args.url,
-               "hint": "No archive copy found. Try the API-first pivot or the browser tool."}
+               "hint": "No usable copy found. Check for a publisher-provided public source."}
         print(json.dumps(msg, indent=2) if args.json else msg["hint"], file=sys.stderr)
         return 1
 
