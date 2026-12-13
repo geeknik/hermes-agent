@@ -156,6 +156,30 @@ def test_handle_approve_all(hermes_home):
     assert wa.pending_count("memory") == 0
     assert len(store.user_entries) == 2
 
+
+def test_bulk_approval_checks_each_target_before_any_write(hermes_home):
+    from approval import write_approval as wa
+    from hermes_cli.write_approval_commands import handle_pending_subcommand as command
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    entry = "Use the project formatter."
+    for target in ("memory", "user"):
+        assert store.add(target, entry)["success"]
+    wa.stage_write("memory", {"action": "add", "target": "memory", "content": "Run tests."},
+                   summary="addition", origin="foreground")
+    wa.stage_write("memory", {"action": "remove", "target": "user", "old_text": entry,
+                              "matched_entry": entry}, summary="removal", origin="foreground")
+    assert store.remove("user", entry)["success"]
+
+    result = command("memory", ["approve", "all"], memory_store=store)
+    assert result and "[stale]" in result
+    store.load_from_disk()
+    assert store.memory_entries == [entry]
+    assert wa.pending_count("memory") == 2
+
+
 def test_handle_approve_surfaces_overwritten_entry(hermes_home):
     """#117952: on the /memory approve surface a partial-entry replace must show the
     approver the FULL entry it overwrote — the store's replaced_entries field used to be
@@ -235,10 +259,11 @@ def test_approve_refuses_staged_remove_whose_entry_changed(hermes_home, shape):
     from tools.memory_tool import load_on_disk_store, memory_tool
     from approval import write_approval as wa
     store, pid = _review_stages_remove(shape)
+    confirmation = _confirmation(pid)
     newer = "Staging DB: pg-staging-3 (migrated 2026-09-20, creds in vault 'stg')"
     assert json.loads(memory_tool(action="patch", old_text=_REVIEWED, content=newer, store=store))["success"]
 
-    out = handle_pending_subcommand(wa.MEMORY, _confirmation(pid), memory_store=load_on_disk_store())
+    out = handle_pending_subcommand(wa.MEMORY, confirmation, memory_store=load_on_disk_store())
 
     assert load_on_disk_store().memory_entries == [_KEPT, newer], out
     assert out is not None
@@ -247,6 +272,7 @@ def test_approve_refuses_staged_remove_whose_entry_changed(hermes_home, shape):
     # The pending list shows the whole entry the write targets, not just its search string.
     pending = handle_pending_subcommand(wa.MEMORY, ["pending"])
     assert pending and _REVIEWED in pending
+    assert "[stale]" in pending and f"/memory approve {pid}" not in pending
 
 
 @pytest.mark.parametrize("shape", ["single", "batch"])
@@ -495,6 +521,33 @@ def test_review_reuses_pinned_effect_and_respects_rejection(hermes_home):
     assert _review_memory(store, target="user", operations=batch)["proposal_staged"]
     assert _review_memory(store, action="patch", old_text="tests", content="lint")["proposal_staged"]
     assert store.memory_entries == [entry]
+
+
+def test_stale_batch_releases_unchanged_entries_without_discarding_review(hermes_home):
+    from approval import write_approval as wa
+    from hermes_cli.write_approval_commands import handle_pending_subcommand as command
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    for entry in ("Run unit tests.", "Run integration tests."):
+        assert store.add("memory", entry)["success"]
+    batch = _review_memory(store, operations=[
+        {"action": "patch", "old_text": "unit", "content": "local"},
+        {"action": "patch", "old_text": "integration", "content": "remote"},
+    ])
+    key = batch["pending_id"]
+    assert store.patch("memory", "unit", "fast")["success"]
+    fresh = _review_memory(store, action="patch", old_text="integration", content="full")
+    assert fresh["proposal_staged"]
+    preview = command("memory", ["pending"])
+    assert preview and "[overlap]" not in preview
+    assert "1 active, 1 stale" in preview
+    assert preview.index(fresh["pending_id"]) < preview.index(f"{key} [auto] [stale]")
+    assert wa.pending_count("memory") == 2
+    command("memory", _confirmation(fresh["pending_id"]), memory_store=store)
+    assert store.memory_entries == ["Run fast tests.", "Run full tests."]
+    assert wa.get_pending("memory", key) is not None
 
 
 def test_existing_competing_reviews_cannot_be_bulk_approved(hermes_home):

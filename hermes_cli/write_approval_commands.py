@@ -22,16 +22,25 @@ def _fmt_pending_list(subsystem: str) -> str:
     if not records:
         return f"No pending {subsystem} writes."
     lines = [f"Pending {subsystem} writes ({len(records)}):"]
-    conflicts = memory_review.overlapping(records) if subsystem == wa.MEMORY else set()
+    stale = memory_review.stale_ids(records) if subsystem == wa.MEMORY else set()
+    active = [r for r in records if r["id"] not in stale]
+    conflicts = memory_review.overlapping(active) if subsystem == wa.MEMORY else set()
+    if stale:
+        lines[0] = f"Pending memory writes ({len(active)} active, {len(stale)} stale):"
+        records = active + [r for r in records if r["id"] in stale]
     for r in records:
         origin = r.get("origin", "foreground")
         tag = " [auto]" if origin == "background_review" else ""
-        if r["id"] in conflicts:
+        if r["id"] in stale:
+            tag += " [stale]"
+        elif r["id"] in conflicts:
             tag += " [overlap]"
         lines.append(f"  {r['id']}{tag}  {r.get('summary', '')}")
         if subsystem == wa.MEMORY:
             lines.extend(f"      {line}" for line in _matched_entries(r["payload"]))
-            if review := memory_review.review(r):
+            if r["id"] in stale:
+                lines.append("      Source entry changed or disappeared. Reject this proposal and review fresh changes.")
+            elif review := memory_review.review(r):
                 lines.append(f"      {review.notice}")
                 if review.confirmation:
                     lines.append(f"      /memory approve {r['id']} --confirm-change {review.confirmation}")
@@ -95,6 +104,8 @@ def _usage(subsystem: str) -> str:
 
 def _memory_refusal(records: list[dict], args: list[str]) -> str | None:
     """Check the entire selection before applying even the first write."""
+    if memory_review.stale_ids(records):
+        return "A source entry changed since it was staged. Nothing applied. See [stale] in /memory pending."
     if args[0].lower() == "all":
         if memory_review.overlapping(records):
             return "Overlapping memory proposals. Nothing applied. Review /memory pending and decide by ID."

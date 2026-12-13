@@ -92,6 +92,47 @@ def _pins(payload: dict) -> set[tuple[str, str]]:
     return {(payload["target"], op.before) for op in edits(payload) if op.before}
 
 
+def _stale(changes: list[Edit], entries: list[str]) -> bool:
+    """Replay in order. A later pin can refer to text produced within this batch."""
+    working = entries.copy()
+    for edit in changes:
+        if edit.action == "add":
+            if edit.after and edit.after not in working:
+                working.append(edit.after)
+            continue
+        if not edit.before:
+            return False  # Unpinned legacy edits have their own refusal.
+        if edit.before not in working:
+            return True
+        working.remove(edit.before)
+        if edit.after is not None:
+            working.append(edit.after)
+    return False
+
+
+def stale_ids(records: list[dict]) -> set[str]:
+    """Compare against disk once per target, independently of the caller's cached prompt.
+
+    Use the whole file so a note hidden by checkout scope is not mistaken for a
+    deletion. Approval still checks scope and pins under the store's write lock.
+    """
+    snapshots: dict[str, list[str] | None] = {}
+    stale = set()
+    for record in records:
+        payload = record["payload"]
+        changes = edits(payload)
+        target = payload["target"]
+        if not any(edit.before for edit in changes):
+            continue
+        if target not in snapshots:
+            raw, ok = MemoryStore._read_raw_checked(MemoryStore._path_for(target))
+            snapshots[target] = list(dict.fromkeys(MemoryStore._parse_entries(raw))) if ok else None
+        entries = snapshots[target]
+        if entries is not None and _stale(changes, entries):
+            stale.add(record["id"])
+    return stale
+
+
 def overlapping(records: list[dict]) -> set[str]:
     owners = {}
     conflicts = set()
@@ -147,7 +188,11 @@ def stage(payload: dict, summary: str) -> dict:
         if digest in _recent(path):
             return {"success": False, "error": "Recently rejected memory proposal. Leave memory unchanged."}
         pins = _pins(payload)
-        for record in wa.list_pending(wa.MEMORY):
+        records = wa.list_pending(wa.MEMORY)
+        stale = stale_ids(records)
+        for record in records:
+            if record["id"] in stale:
+                continue
             pending = record["payload"]
             if digest == _fingerprint(pending):
                 return {"success": True, "staged": True, "pending_id": record["id"],

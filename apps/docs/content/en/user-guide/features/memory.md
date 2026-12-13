@@ -396,8 +396,13 @@ reach the gate unless you name one in `auxiliary.background_review.extra_tools`
 
 A staged `patch` or `remove` (the background review stages these even with the
 gate off) records the full entry it targets, and `/memory pending` shows it.
-Approval applies to exactly that entry: if it changed after the write was staged,
-the write is refused and stays pending for you to reject. A `replace`/`patch`/`remove`
+If a source entry changes or disappears, Hermes marks the entire proposal
+`[stale]` and hides its approval command. It stays visible until you reject it.
+A stale batch no longer blocks new proposals for its other entries.
+`/memory approve all` stops before applying anything if the queue contains
+a stale proposal. You can still approve a current proposal by ID.
+
+A `replace`/`patch`/`remove`
 staged before this pinning existed has no verifiable target and is refused too:
 reject it and recreate the change. `/memory approve` lists the full text of
 every entry it overwrote or removed.
