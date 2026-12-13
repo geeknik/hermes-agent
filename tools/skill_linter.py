@@ -181,6 +181,20 @@ def _check_frontmatter(frontmatter: dict[str, Any], skill_dir: Optional[Path]) -
                         f"expected a subset of {sorted(valid)}.")
 
 
+def _reference_paths(body: str) -> Iterator[str]:
+    # Include pattern characters so a glob or placeholder cannot look like a
+    # shorter literal path. Paired Markdown emphasis belongs to the prose.
+    pattern = r"(\*{0,3})((?:references|templates|assets)/[\w./*?{<\[-]+)"
+    for match in re.finditer(pattern, body):
+        emphasis, token = match.groups()
+        path = token.rstrip(".?").removesuffix(emphasis).rstrip(".?")
+        if path.endswith("/") or "..." in path.split("/"):
+            continue
+        if any(marker in path for marker in "*?{<["):
+            continue
+        yield path
+
+
 def _check_body(body: str, skill_dir: Optional[Path]) -> Iterator[LintFinding]:
     if len(body) > _BODY_SOFT_BUDGET_CHARS:
         yield _warn("oversized-body",
@@ -209,12 +223,7 @@ def _check_body(body: str, skill_dir: Optional[Path]) -> Iterator[LintFinding]:
         return
     # Dangling links. Only references/, templates/, assets/ are reliably skill-owned;
     # `scripts/` is excluded because dev skills legitimately cite repo-root scripts.
-    seen: set[str] = set()
-    for match in re.finditer(r"(references|templates|assets)/[\w./-]+", body):
-        rel = match.group(0)
-        if rel in seen or "*" in rel or rel.endswith("/"):  # dupes, placeholders, globs
-            continue
-        seen.add(rel)
+    for rel in dict.fromkeys(_reference_paths(body)):
         if not (skill_dir / rel).exists():
             yield _warn("dangling-reference", f"body references '{rel}' but that file "
                         f"does not exist in the skill directory.")

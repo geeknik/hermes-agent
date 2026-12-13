@@ -128,6 +128,38 @@ def test_present_reference_link_not_flagged(tmp_path):
     assert "dangling-reference" not in _rules(findings)
 
 
+def test_reference_punctuation_preserves_concrete_links(tmp_path):
+    skill_dir = tmp_path / "my-skill"
+    (skill_dir / "references").mkdir(parents=True)
+    (skill_dir / "references" / "v1.2.md").touch()
+    content = CLEAN + """
+See references/v1.2.md. Read templates/nested/missing.md.
+Also see [the template](./templates/nested/missing.md#usage).
+**assets/logo.svg** is required. Did you read references/notes.md?
+"""
+    warnings = [f.message for f in lint_content(content, skill_dir=skill_dir)
+                if f.rule == "dangling-reference"]
+    assert len(warnings) == 3
+    assert "'templates/nested/missing.md'" in warnings[0]
+    assert "'assets/logo.svg'" in warnings[1]
+    assert "'references/notes.md'" in warnings[2]
+
+
+def test_reference_patterns_are_not_literal_files(tmp_path):
+    skill_dir = tmp_path / "my-skill"
+    skill_dir.mkdir()
+    content = CLEAN + """
+Examples: references/..., references/.../notes.md, references/NN-ref-{slug}.md,
+templates/card-<name>.html, assets/logo-*.svg, references/chapter-?.md,
+assets/icon-[12].png, references/subdir/**/*.md.
+See references/actual.md.
+"""
+    warnings = [f.message for f in lint_content(content, skill_dir=skill_dir)
+                if f.rule == "dangling-reference"]
+    assert len(warnings) == 1
+    assert "'references/actual.md'" in warnings[0]
+
+
 def test_posix_primitive_without_platforms_warns(tmp_path):
     skill_dir = tmp_path / "my-skill"
     (skill_dir / "scripts").mkdir(parents=True)
