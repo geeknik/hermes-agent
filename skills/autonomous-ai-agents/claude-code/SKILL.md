@@ -1,7 +1,7 @@
 ---
 name: claude-code
 description: "Delegate coding to Claude Code CLI (features, PRs)."
-version: 2.2.1
+version: 2.2.2
 author: Hermes Agent + Teknium
 license: MIT
 platforms: [linux, macos, windows]
@@ -32,10 +32,10 @@ Hermes interacts with Claude Code in two fundamentally different ways. Choose ba
 
 ### Mode 1: Print Mode (`-p`) — Non-Interactive (PREFERRED for most tasks)
 
-Print mode runs a one-shot task, returns the result, and exits. No PTY needed. No interactive prompts. This is the cleanest integration path.
+Print mode runs one task without a PTY. **Use `-p` only in a trusted workspace.** It skips the workspace trust prompt. Inspect project settings (especially hooks in `.claude/settings.json`) and MCP configuration first. Hooks can execute local commands.
 
 ```
-terminal(command="claude -p 'Add error handling to all API calls in src/' --allowedTools 'Read,Edit' --max-turns 10", workdir="/path/to/project", timeout=120)
+terminal(command="claude -p 'Add error handling to all API calls in src/' --tools 'Read,Edit' --allowedTools 'Read,Edit' --max-turns 10", workdir="/path/to/project", timeout=120)
 ```
 
 **When to use print mode:**
@@ -45,7 +45,7 @@ terminal(command="claude -p 'Add error handling to all API calls in src/' --allo
 - Piped input processing (`cat file | claude -p "analyze this"`)
 - Any task where you don't need multi-turn conversation
 
-**Print mode skips ALL interactive dialogs** — no workspace trust prompt, no permission confirmations. This makes it ideal for automation.
+Tool permission rules still apply. Preapprove only the actions authorized for this task.
 
 ### Mode 2: Interactive PTY via tmux — Multi-Turn Sessions
 
@@ -58,18 +58,8 @@ terminal(command="tmux new-session -d -s claude-work -x 140 -y 40")
 # Launch Claude Code inside it
 terminal(command="tmux send-keys -t claude-work 'cd /path/to/project && claude' Enter")
 
-# Wait for startup, then send your task
-# (after ~3-5 seconds for the welcome screen)
-terminal(command="sleep 5 && tmux send-keys -t claude-work 'Refactor the auth module to use JWT tokens' Enter")
-
-# Monitor progress by capturing the pane
-terminal(command="sleep 15 && tmux capture-pane -t claude-work -p -S -50")
-
-# Send follow-up tasks
-terminal(command="tmux send-keys -t claude-work 'Now add unit tests for the new JWT code' Enter")
-
-# Exit when done
-terminal(command="tmux send-keys -t claude-work '/exit' Enter")
+# Inspect startup before sending any task.
+terminal(command="tmux capture-pane -t claude-work -p -S -50")
 ```
 
 **When to use interactive mode:**
@@ -80,50 +70,16 @@ terminal(command="tmux send-keys -t claude-work '/exit' Enter")
 
 ## PTY Dialog Handling (CRITICAL for Interactive Mode)
 
-Claude Code presents up to two confirmation dialogs on first launch. You MUST handle these via tmux send-keys:
+Read the current pane before every input. Send a task or `/exit` only at the chat prompt. Never use a timer or assume Enter means approval.
 
-### Dialog 1: Workspace Trust (first visit to a directory)
-```
-❯ 1. Yes, I trust this folder    ← DEFAULT (just press Enter)
-  2. No, exit
-```
-**Handling:** `tmux send-keys -t <session> Enter` — default selection is correct.
-
-### Dialog 2: Individual Permission Prompts (normal flow)
-
-Each tool use that needs approval (file write, shell command, network) shows a prompt. Answer that one prompt — this is different from disabling prompts for the whole run:
-```
-# Read the prompt before answering it
-terminal(command="tmux capture-pane -t <session> -p -S -30")
-# Allow this one action (Enter = default "Yes"); Esc declines it
-terminal(command="tmux send-keys -t <session> Enter")
-```
-Never send a blind `Enter` on a timer to approve prompts you have not read — that is the bypass flag with extra steps.
-
-A narrower opt-in than the full bypass is `--permission-mode acceptEdits`: file edits in the working directory are accepted, shell and other tool calls still prompt. Use it only in a dedicated worktree after reviewing the task.
-
-### Robust Dialog Handling Pattern
-```
-# Default launch — keep permission prompts enabled
-terminal(command="tmux send-keys -t claude-work 'claude \"your task\"' Enter")
-
-# Handle trust dialog (Enter for default "Yes")
-terminal(command="sleep 4 && tmux send-keys -t claude-work Enter")
-
-# Now wait for Claude to work
-terminal(command="sleep 15 && tmux capture-pane -t claude-work -p -S -60")
-```
-
-**Note:** After the first trust acceptance for a directory, the trust dialog won't appear again.
+- For workspace trust, verify the directory, project hooks and MCP servers. Proceed only with explicit authorization for that workspace.
+- For a tool prompt, check the exact action and target against the user's authorization. If the prompt changes or authorization is unclear, stop and ask.
 
 ### Opt-in: --dangerously-skip-permissions (isolated environments only)
 
 This disables permission prompts for the whole run — grants filesystem, shell, and network access with no prompts. Use it only when bypass was explicitly requested, and only with the whole Claude Code process inside an isolation boundary — a container, a VM, or the [sandbox runtime](https://code.claude.com/docs/en/sandbox-environments#sandbox-runtime) — run as a non-root user, where you know which files, network and credentials the session can reach. A git worktree (including `claude -w`) isolates file edits only; it is not a filesystem, network or credential sandbox. Neither is the built-in Bash sandbox (`/sandbox`) on its own: file tools, MCP servers and hooks still run on the host. Even in a container, whatever is mounted or stored there — including Claude Code's own login in `~/.claude` — stays reachable.
-```
-❯ 1. No, exit                    ← DEFAULT (safe choice)
-  2. Yes, I accept
-```
-To accept: `tmux send-keys -t <session> Down && sleep 0.3 && tmux send-keys -t <session> Enter`
+
+Never automate acceptance of the bypass warning.
 
 ## CLI Subcommands
 
@@ -232,7 +188,7 @@ terminal(command="claude -p 'Try a different approach' --resume <id> --fork-sess
 
 ### Bare Mode for CI/Scripting
 ```
-terminal(command="claude --bare -p 'Run all tests and report failures' --allowedTools 'Read,Bash' --max-turns 10", workdir="/project", timeout=180)
+terminal(command="claude --bare -p 'Run all tests and report failures' --tools 'Read,Bash' --allowedTools 'Read,Bash(pytest)' --max-turns 10", workdir="/project", timeout=180)
 ```
 
 `--bare` skips hooks, plugins, MCP discovery, and CLAUDE.md loading. Fastest startup. Requires `ANTHROPIC_API_KEY` (skips OAuth).
@@ -286,7 +242,7 @@ Automatically falls back to the specified model when the default is overloaded (
 | `--dangerously-skip-permissions` | Opt-in only: disables ALL permission prompts (file writes, bash, network). Container, VM or sandbox runtime only; a worktree is not a sandbox — see "Opt-in" above |
 | `--allow-dangerously-skip-permissions` | Enable bypass as an *option* without enabling it by default |
 | `--permission-mode <mode>` | `default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` (`bypassPermissions` is the same bypass as `--dangerously-skip-permissions` — same rule, see "Opt-in" above) |
-| `--allowedTools <tools...>` | Whitelist specific tools (comma or space-separated) |
+| `--allowedTools <tools...>` | Allow matching tool calls without prompting. Other tools can still be available. |
 | `--disallowedTools <tools...>` | Blacklist specific tools |
 | `--tools <tools...>` | Override built-in tool set (`""` = none, `"default"` = all, or tool names) |
 
@@ -486,9 +442,8 @@ terminal(command="cd /path/to/repo && git diff main...feature-branch | claude -p
 ```
 terminal(command="tmux new-session -d -s review -x 140 -y 40")
 terminal(command="tmux send-keys -t review 'cd /path/to/repo && claude -w pr-review' Enter")
-terminal(command="sleep 5 && tmux send-keys -t review Enter")  # Trust dialog
-terminal(command="sleep 2 && tmux send-keys -t review 'Review all changes vs main. Check for bugs, security issues, race conditions, and missing tests.' Enter")
-terminal(command="sleep 30 && tmux capture-pane -t review -p -S -60")
+# Check for dialogs. Once at the chat prompt, request a review against main.
+terminal(command="tmux capture-pane -t review -p -S -60")
 ```
 
 ### PR Review from Number
@@ -511,7 +466,7 @@ Run multiple independent Claude tasks simultaneously:
 terminal(command="tmux new-session -d -s task1 -x 140 -y 40 && tmux send-keys -t task1 'cd ~/project && claude -p \"Fix the auth bug in src/auth.py\" --allowedTools \"Read,Edit\" --max-turns 10' Enter")
 
 # Task 2: Write tests
-terminal(command="tmux new-session -d -s task2 -x 140 -y 40 && tmux send-keys -t task2 'cd ~/project && claude -p \"Write integration tests for the API endpoints\" --allowedTools \"Read,Write,Bash\" --max-turns 15' Enter")
+terminal(command="tmux new-session -d -s task2 -x 140 -y 40 && tmux send-keys -t task2 'cd ~/project && claude -p \"Write integration tests for the API endpoints\" --allowedTools \"Read,Write\" --max-turns 15' Enter")
 
 # Task 3: Update docs
 terminal(command="tmux new-session -d -s task3 -x 140 -y 40 && tmux send-keys -t task3 'cd ~/project && claude -p \"Update README.md with the new API endpoints\" --allowedTools \"Read,Edit\" --max-turns 5' Enter")
@@ -594,27 +549,27 @@ Claude can orchestrate multiple agents: "Use @db-expert to optimize queries, the
 
 ## Hooks — Automation on Events
 
-Configure in `.claude/settings.json` (project) or `~/.claude/settings.json` (global):
+Command [hooks](https://code.claude.com/docs/en/hooks) receive JSON on stdin. For `PostToolUse` the matcher selects tool names. This project setting (`.claude/settings.json`) uses `jq` to check the path as data and remind Claude to run checks after Python edits. It never runs the path as a command.
 
 ```json
 {
   "hooks": {
-    "PostToolUse": [{
-      "matcher": "Write(*.py)",
-      "hooks": [{"type": "command", "command": "ruff check --fix $CLAUDE_FILE_PATHS"}]
-    }],
-    "PreToolUse": [{
-      "matcher": "Bash",
-      "hooks": [{"type": "command", "command": "if echo \"$CLAUDE_TOOL_INPUT\" | grep -q 'rm -rf'; then echo 'Blocked!' && exit 2; fi"}]
-    }],
-    "Stop": [{
-      "hooks": [{"type": "command", "command": "echo 'Claude finished a response' >> ~/.hermes/cache/scratch/claude-activity.log"}]
-    }]
+    "PostToolUse": [
+      {
+        "matcher": "^(Write|Edit)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -c 'select(.tool_input.file_path? | strings | endswith(\".py\")) | {hookSpecificOutput:{hookEventName:\"PostToolUse\",additionalContext:\"Run the project Python checks.\"}}'"
+          }
+        ]
+      }
+    ]
   }
 }
 ```
 
-### All 8 Hook Types
+### Selected hook events
 | Hook | When it fires | Common use |
 |------|--------------|------------|
 | `UserPromptSubmit` | Before Claude processes a user prompt | Input validation, logging |
@@ -626,44 +581,22 @@ Configure in `.claude/settings.json` (project) or `~/.claude/settings.json` (glo
 | `PreCompact` | Before context memory is cleared | Backup session transcripts |
 | `SessionStart` | When a session begins | Load dev context (e.g., `git status`) |
 
-### Hook Environment Variables
-| Variable | Content |
-|----------|---------|
-| `CLAUDE_PROJECT_DIR` | Current project path |
-| `CLAUDE_FILE_PATHS` | Files being modified |
-| `CLAUDE_TOOL_INPUT` | Tool parameters as JSON |
-
-### Security Hook Examples
-```json
-{
-  "PreToolUse": [{
-    "matcher": "Bash",
-    "hooks": [{"type": "command", "command": "if echo \"$CLAUDE_TOOL_INPUT\" | grep -qE 'rm -rf|git push.*--force|:(){ :|:& };:'; then echo 'Dangerous command blocked!' && exit 2; fi"}]
-  }]
-}
-```
+For a blocking policy, use permission rules or a `PreToolUse` hook (exit 2 to block). A `PostToolUse` reminder runs after the action. Avoid logging raw hook input or relying on shell keyword filters.
 
 ## MCP Integration
 
-Add external tool servers for databases, APIs, and services:
+Before installing an MCP server, verify the exact registry name and publisher against official project documentation, check maintenance status, review the source and pin an approved version. Avoid automatic downloads. Substitute the absolute path of an already verified executable below.
 
 ```
-# GitHub integration
-terminal(command="claude mcp add -s user github -- npx @modelcontextprotocol/server-github", timeout=30)
-
-# PostgreSQL queries
-terminal(command="claude mcp add -s local postgres -- npx @anthropic-ai/server-postgres --connection-string postgresql://localhost/mydb", timeout=30)
-
-# Puppeteer for web testing
-terminal(command="claude mcp add puppeteer -- npx @anthropic-ai/server-puppeteer", timeout=30)
+terminal(command="claude mcp add --scope local example -- /path/to/verified/server", timeout=30)
 ```
 
 ### MCP Scopes
 | Flag | Scope | Storage |
 |------|-------|---------|
 | `-s user` | Global (all projects) | `~/.claude.json` |
-| `-s local` | This project (personal) | `.claude/settings.local.json` (gitignored) |
-| `-s project` | This project (team-shared) | `.claude/settings.json` (git-tracked) |
+| `-s local` | This project (personal) | `~/.claude.json` under the project key |
+| `-s project` | This project (team-shared) | `.mcp.json` in the project root |
 
 ### MCP in Print/CI Mode
 ```
@@ -717,7 +650,7 @@ Use `/context` in interactive mode to see a colored grid of context usage. Key t
 2. **Use `--max-budget-usd`** for cost caps. Note: minimum ~$0.05 for system prompt cache creation.
 3. **Use `--effort low`** for simple tasks (faster, cheaper). `high` or `max` for complex reasoning.
 4. **Use `--bare`** for CI/scripting to skip plugin/hook discovery overhead.
-5. **Use `--allowedTools`** to restrict to only what's needed (e.g., `Read` only for reviews).
+5. Use `--tools Read` for reviews that need only the Read built-in.
 6. **Use `/compact`** in interactive sessions when context gets large.
 7. **Pipe input** instead of having Claude read files when you just need analysis of known content.
 8. **Use `--model haiku`** for simple tasks (cheaper) and `--model opus` for complex multi-step work.
@@ -728,13 +661,13 @@ Use `/context` in interactive mode to see a colored grid of context usage. Key t
 ## Pitfalls & Gotchas
 
 1. **Interactive mode REQUIRES tmux** — Claude Code is a full TUI app. Using `pty=true` alone in Hermes terminal works but tmux gives you `capture-pane` for monitoring and `send-keys` for input, which is essential for orchestration.
-2. **The `--dangerously-skip-permissions` warning dialog defaults to "No, exit"** — that default is the safe answer; only send Down then Enter when you deliberately opted into the bypass in an isolated environment. Print mode (`-p`) skips the dialog entirely.
+2. Leave permission prompts enabled unless the isolation and authorization requirements above are met.
 3. **`--max-budget-usd` minimum is ~$0.05** — system prompt cache creation alone costs this much. Setting lower will error immediately.
 4. **`--max-turns` is print-mode only** — ignored in interactive sessions.
 5. **Claude may use `python` instead of `python`** — on systems without a `python` symlink, Claude's bash commands will fail on first try but it self-corrects.
 6. **Session resumption requires same directory** — `--continue` finds the most recent session for the current working directory.
 7. **`--json-schema` needs enough `--max-turns`** — Claude must read files before producing structured output, which takes multiple turns.
-8. **Trust dialog only appears once per directory** — first-time only, then cached.
+8. Review changes to project settings even when trust is cached.
 9. **Background tmux sessions persist** — always clean up with `tmux kill-session -t <name>` when done.
 10. **Slash commands (like `/commit`) only work in interactive mode** — in `-p` mode, describe the task in natural language instead.
 11. **`--bare` skips OAuth** — requires `ANTHROPIC_API_KEY` env var or an `apiKeyHelper` in settings.
@@ -751,4 +684,4 @@ Use `/context` in interactive mode to see a colored grid of context usage. Key t
 7. **Clean up tmux sessions** — kill them when done to avoid resource leaks
 8. **Report results to user** — after completion, summarize what Claude did and what changed
 9. **Don't kill slow sessions** — Claude may be doing multi-step work; check progress instead
-10. **Use `--allowedTools`** — restrict capabilities to what the task actually needs
+10. Limit built-ins with `--tools`. Use `--allowedTools` only for preapproved actions.

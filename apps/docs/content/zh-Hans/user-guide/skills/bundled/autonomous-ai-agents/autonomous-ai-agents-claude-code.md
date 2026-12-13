@@ -16,7 +16,7 @@ description: "将编码任务委托给 Claude Code CLI（功能、PR）"
 |---|---|
 | 来源 | 内置（默认安装） |
 | 路径 | `skills/autonomous-ai-agents/claude-code` |
-| 版本 | `2.2.0` |
+| 版本 | `2.2.2` |
 | 作者 | Hermes Agent + Teknium |
 | 许可证 | MIT |
 | 平台 | linux, macos, windows |
@@ -50,10 +50,10 @@ Hermes 以两种根本不同的方式与 Claude Code 交互。请根据任务选
 
 ### 模式一：Print 模式（`-p`）— 非交互式（大多数任务的首选）
 
-Print 模式运行一次性任务，返回结果后退出。无需 PTY（伪终端），无交互式提示。这是最简洁的集成方式。
+Print 模式无需 PTY 即可执行一次性任务。**仅在可信工作区使用 `-p`。** 它会跳过工作区信任提示。先检查项目设置（尤其是 `.claude/settings.json` 中的 Hook）和 MCP 配置。Hook 可以执行本地命令。
 
 ```
-terminal(command="claude -p 'Add error handling to all API calls in src/' --allowedTools 'Read,Edit' --max-turns 10", workdir="/path/to/project", timeout=120)
+terminal(command="claude -p 'Add error handling to all API calls in src/' --tools 'Read,Edit' --allowedTools 'Read,Edit' --max-turns 10", workdir="/path/to/project", timeout=120)
 ```
 
 **何时使用 print 模式：**
@@ -63,7 +63,7 @@ terminal(command="claude -p 'Add error handling to all API calls in src/' --allo
 - 管道输入处理（`cat file | claude -p "analyze this"`）
 - 任何不需要多轮对话的任务
 
-**Print 模式跳过所有交互式对话框** — 无工作区信任提示，无权限确认。这使其非常适合自动化场景。
+工具权限规则仍然生效。仅预先批准本次任务已获授权的操作。
 
 ### 模式二：通过 tmux 的交互式 PTY — 多轮会话
 
@@ -76,18 +76,8 @@ terminal(command="tmux new-session -d -s claude-work -x 140 -y 40")
 # 在其中启动 Claude Code
 terminal(command="tmux send-keys -t claude-work 'cd /path/to/project && claude' Enter")
 
-# 等待启动，然后发送任务
-# （等待约 3-5 秒显示欢迎界面）
-terminal(command="sleep 5 && tmux send-keys -t claude-work 'Refactor the auth module to use JWT tokens' Enter")
-
-# 通过捕获面板监控进度
-terminal(command="sleep 15 && tmux capture-pane -t claude-work -p -S -50")
-
-# 发送后续任务
-terminal(command="tmux send-keys -t claude-work 'Now add unit tests for the new JWT code' Enter")
-
-# 完成后退出
-terminal(command="tmux send-keys -t claude-work '/exit' Enter")
+# 发送任务前先检查启动画面。
+terminal(command="tmux capture-pane -t claude-work -p -S -50")
 ```
 
 **何时使用交互模式：**
@@ -98,41 +88,14 @@ terminal(command="tmux send-keys -t claude-work '/exit' Enter")
 
 ## PTY 对话框处理（交互模式的关键）
 
-Claude Code 在首次启动时最多会显示两个确认对话框。**必须**通过 tmux send-keys 处理这些对话框。
+每次输入前先读取当前面板。仅在聊天提示符处发送任务或 `/exit`。不要定时按键或假设回车代表批准。
 
-### 对话框一：工作区信任（首次访问某目录时）
-```
-❯ 1. Yes, I trust this folder    ← 默认（直接按 Enter）
-  2. No, exit
-```
-**处理方式：** `tmux send-keys -t <session> Enter` — 默认选项正确。
+- 工作区信任提示出现时，核对目录、项目 Hook 和 MCP 服务器。仅在用户明确授权信任该工作区后继续。
+- 对工具权限提示，核对具体操作和目标是否在授权范围内。提示发生变化或授权不明确时，停下来询问用户。
 
-### 对话框二：绕过权限警告（仅在使用 --dangerously-skip-permissions 时）
-```
-❯ 1. No, exit                    ← 默认（错误选项！）
-  2. Yes, I accept
-```
-**处理方式：** 必须先向下导航，再按 Enter：
-```
-tmux send-keys -t <session> Down && sleep 0.3 && tmux send-keys -t <session> Enter
-```
+### 仅在隔离环境中按明确要求绕过权限
 
-### 健壮的对话框处理模式
-```
-# 使用权限绕过启动
-terminal(command="tmux send-keys -t claude-work 'claude --dangerously-skip-permissions \"your task\"' Enter")
-
-# 处理信任对话框（按 Enter 选择默认的"Yes"）
-terminal(command="sleep 4 && tmux send-keys -t claude-work Enter")
-
-# 处理权限对话框（按 Down 再按 Enter 选择"Yes, I accept"）
-terminal(command="sleep 3 && tmux send-keys -t claude-work Down && sleep 0.3 && tmux send-keys -t claude-work Enter")
-
-# 等待 Claude 工作
-terminal(command="sleep 15 && tmux capture-pane -t claude-work -p -S -60")
-```
-
-**注意：** 某个目录首次接受信任后，信任对话框不会再次出现。只有权限对话框会在每次使用 `--dangerously-skip-permissions` 时重复出现。
+`--dangerously-skip-permissions` 与 `bypassPermissions` 都会关闭权限提示。只有用户明确要求且整个进程以非 root 身份在容器、虚拟机或沙箱运行时中隔离，确认文件、网络和凭据访问范围后才能使用。工作树和内置 Bash 沙箱都不能隔离整个进程。不要自动接受警告。
 
 ## CLI 子命令
 
@@ -241,7 +204,7 @@ terminal(command="claude -p 'Try a different approach' --resume <id> --fork-sess
 
 ### CI/脚本的精简模式
 ```
-terminal(command="claude --bare -p 'Run all tests and report failures' --allowedTools 'Read,Bash' --max-turns 10", workdir="/project", timeout=180)
+terminal(command="claude --bare -p 'Run all tests and report failures' --tools 'Read,Bash' --allowedTools 'Read,Bash(pytest)' --max-turns 10", workdir="/project", timeout=180)
 ```
 
 `--bare` 跳过 hook、插件、MCP 发现和 CLAUDE.md 加载。启动最快。需要 `ANTHROPIC_API_KEY`（跳过 OAuth）。
@@ -295,7 +258,7 @@ terminal(command="claude -p 'task' --fallback-model haiku --max-turns 5", timeou
 | `--dangerously-skip-permissions` | 自动批准所有工具使用（文件写入、bash、网络等） |
 | `--allow-dangerously-skip-permissions` | 将绕过作为*选项*启用，但不默认启用 |
 | `--permission-mode <mode>` | `default`、`acceptEdits`、`plan`、`auto`、`dontAsk`、`bypassPermissions` |
-| `--allowedTools <tools...>` | 白名单特定工具（逗号或空格分隔） |
+| `--allowedTools <tools...>` | 匹配的工具调用无需确认。其他工具仍可能可用。 |
 | `--disallowedTools <tools...>` | 黑名单特定工具 |
 | `--tools <tools...>` | 覆盖内置工具集（`""` = 无，`"default"` = 全部，或工具名称） |
 
@@ -495,9 +458,8 @@ terminal(command="cd /path/to/repo && git diff main...feature-branch | claude -p
 ```
 terminal(command="tmux new-session -d -s review -x 140 -y 40")
 terminal(command="tmux send-keys -t review 'cd /path/to/repo && claude -w pr-review' Enter")
-terminal(command="sleep 5 && tmux send-keys -t review Enter")  # 信任对话框
-terminal(command="sleep 2 && tmux send-keys -t review 'Review all changes vs main. Check for bugs, security issues, race conditions, and missing tests.' Enter")
-terminal(command="sleep 30 && tmux capture-pane -t review -p -S -60")
+# 先检查对话框。进入聊天提示符后再请求对照 main 审查变更。
+terminal(command="tmux capture-pane -t review -p -S -60")
 ```
 
 ### 通过 PR 编号审查
@@ -520,7 +482,7 @@ terminal(command="claude -w feature-x --tmux", workdir="/path/to/repo")
 terminal(command="tmux new-session -d -s task1 -x 140 -y 40 && tmux send-keys -t task1 'cd ~/project && claude -p \"Fix the auth bug in src/auth.py\" --allowedTools \"Read,Edit\" --max-turns 10' Enter")
 
 # 任务二：编写测试
-terminal(command="tmux new-session -d -s task2 -x 140 -y 40 && tmux send-keys -t task2 'cd ~/project && claude -p \"Write integration tests for the API endpoints\" --allowedTools \"Read,Write,Bash\" --max-turns 15' Enter")
+terminal(command="tmux new-session -d -s task2 -x 140 -y 40 && tmux send-keys -t task2 'cd ~/project && claude -p \"Write integration tests for the API endpoints\" --allowedTools \"Read,Write\" --max-turns 15' Enter")
 
 # 任务三：更新文档
 terminal(command="tmux new-session -d -s task3 -x 140 -y 40 && tmux send-keys -t task3 'cd ~/project && claude -p \"Update README.md with the new API endpoints\" --allowedTools \"Read,Edit\" --max-turns 5' Enter")
@@ -603,27 +565,27 @@ Claude 可以编排多个 agent："Use @db-expert to optimize queries, then @sec
 
 ## Hook — 事件触发自动化
 
-在 `.claude/settings.json`（项目）或 `~/.claude/settings.json`（全局）中配置：
+命令 [Hook](https://code.claude.com/docs/en/hooks) 从标准输入读取 JSON。`PostToolUse` 的匹配器匹配工具名称。以下项目配置（`.claude/settings.json`）用 `jq` 检查路径，在编辑 Python 文件后提醒 Claude 运行检查。路径只作为数据处理。
 
 ```json
 {
   "hooks": {
-    "PostToolUse": [{
-      "matcher": "Write(*.py)",
-      "hooks": [{"type": "command", "command": "ruff check --fix $CLAUDE_FILE_PATHS"}]
-    }],
-    "PreToolUse": [{
-      "matcher": "Bash",
-      "hooks": [{"type": "command", "command": "if echo \"$CLAUDE_TOOL_INPUT\" | grep -q 'rm -rf'; then echo 'Blocked!' && exit 2; fi"}]
-    }],
-    "Stop": [{
-      "hooks": [{"type": "command", "command": "echo 'Claude finished a response' >> /tmp/claude-activity.log"}]
-    }]
+    "PostToolUse": [
+      {
+        "matcher": "^(Write|Edit)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -c 'select(.tool_input.file_path? | strings | endswith(\".py\")) | {hookSpecificOutput:{hookEventName:\"PostToolUse\",additionalContext:\"Run the project Python checks.\"}}'"
+          }
+        ]
+      }
+    ]
   }
 }
 ```
 
-### 全部 8 种 Hook 类型
+### 常用 Hook
 | Hook | 触发时机 | 常见用途 |
 |------|--------------|------------|
 | `UserPromptSubmit` | Claude 处理用户 prompt 之前 | 输入验证、日志记录 |
@@ -635,44 +597,22 @@ Claude 可以编排多个 agent："Use @db-expert to optimize queries, then @sec
 | `PreCompact` | 上下文记忆被清除之前 | 备份会话转录 |
 | `SessionStart` | 会话开始时 | 加载开发上下文（例如 `git status`） |
 
-### Hook 环境变量
-| 变量 | 内容 |
-|----------|---------|
-| `CLAUDE_PROJECT_DIR` | 当前项目路径 |
-| `CLAUDE_FILE_PATHS` | 正在修改的文件 |
-| `CLAUDE_TOOL_INPUT` | 工具参数（JSON 格式） |
-
-### 安全 Hook 示例
-```json
-{
-  "PreToolUse": [{
-    "matcher": "Bash",
-    "hooks": [{"type": "command", "command": "if echo \"$CLAUDE_TOOL_INPUT\" | grep -qE 'rm -rf|git push.*--force|:(){ :|:& };:'; then echo 'Dangerous command blocked!' && exit 2; fi"}]
-  }]
-}
-```
+如需阻止操作，请使用权限规则或 `PreToolUse` Hook（退出码 2 表示阻止）。`PostToolUse` 提醒在操作完成后才运行。避免记录原始输入或依赖 shell 关键词过滤。
 
 ## MCP 集成
 
-为数据库、API 和服务添加外部工具服务器：
+安装 MCP 服务器前，请根据官方文档核对注册表中的包名和发布者，检查维护状态，审查源码并固定已批准的版本。避免自动下载。在下方填入已验证的本地可执行文件的绝对路径。
 
 ```
-# GitHub 集成
-terminal(command="claude mcp add -s user github -- npx @modelcontextprotocol/server-github", timeout=30)
-
-# PostgreSQL 查询
-terminal(command="claude mcp add -s local postgres -- npx @anthropic-ai/server-postgres --connection-string postgresql://localhost/mydb", timeout=30)
-
-# Puppeteer 用于 Web 测试
-terminal(command="claude mcp add puppeteer -- npx @anthropic-ai/server-puppeteer", timeout=30)
+terminal(command="claude mcp add --scope local example -- /path/to/verified/server", timeout=30)
 ```
 
 ### MCP 作用域
 | 标志 | 作用域 | 存储位置 |
 |------|-------|---------|
 | `-s user` | 全局（所有项目） | `~/.claude.json` |
-| `-s local` | 此项目（个人） | `.claude/settings.local.json`（已 gitignore） |
-| `-s project` | 此项目（团队共享） | `.claude/settings.json`（git 跟踪） |
+| `-s local` | 此项目（个人） | `~/.claude.json` 中的项目条目 |
+| `-s project` | 此项目（团队共享） | 项目根目录中的 `.mcp.json` |
 
 ### Print/CI 模式中的 MCP
 ```
@@ -726,7 +666,7 @@ terminal(command="tmux capture-pane -t dev -p -S -10")
 2. **使用 `--max-budget-usd`** 设置成本上限。注意：系统 prompt 缓存创建的最低成本约为 $0.05。
 3. **简单任务使用 `--effort low`**（更快、更便宜）。复杂推理使用 `high` 或 `max`。
 4. **CI/脚本使用 `--bare`** 以跳过插件/hook 发现开销。
-5. **使用 `--allowedTools`** 限制为任务实际需要的工具（例如仅审查时使用 `Read`）。
+5. 仅需读取文件的审查使用 `--tools Read` 限制内置工具。
 6. **在交互会话中使用 `/compact`** 当上下文变大时。
 7. **使用管道输入** 而非让 Claude 读取文件，当您只需要分析已知内容时。
 8. **简单任务使用 `--model haiku`**（更便宜），复杂多步骤工作使用 `--model opus`。
@@ -737,13 +677,13 @@ terminal(command="tmux capture-pane -t dev -p -S -10")
 ## 陷阱与注意事项
 
 1. **交互模式需要 tmux** — Claude Code 是完整的 TUI 应用。在 Hermes 终端中单独使用 `pty=true` 可以工作，但 tmux 提供了 `capture-pane` 用于监控和 `send-keys` 用于输入，这对编排至关重要。
-2. **`--dangerously-skip-permissions` 对话框默认为"No, exit"** — 必须按 Down 再按 Enter 才能接受。Print 模式（`-p`）完全跳过此步骤。
+2. 除非满足上述隔离和授权条件，否则保留权限提示。
 3. **`--max-budget-usd` 最低约为 $0.05** — 仅系统 prompt 缓存创建就需要这么多。设置更低会立即报错。
 4. **`--max-turns` 仅限 print 模式** — 在交互会话中被忽略。
 5. **Claude 可能使用 `python` 而非 `python3`** — 在没有 `python` 符号链接的系统上，Claude 的 bash 命令首次会失败，但它会自我纠正。
 6. **会话恢复需要相同目录** — `--continue` 查找当前工作目录中最近的会话。
 7. **`--json-schema` 需要足够的 `--max-turns`** — Claude 必须先读取文件才能生成结构化输出，这需要多轮次。
-8. **信任对话框每个目录只出现一次** — 仅首次出现，之后缓存。
+8. 即使信任已缓存，也要审查项目设置的变更。
 9. **后台 tmux 会话会持续存在** — 完成后始终使用 `tmux kill-session -t <name>` 清理。
 10. **斜杠命令（如 `/commit`）仅在交互模式下有效** — 在 `-p` 模式中，用自然语言描述任务。
 11. **`--bare` 跳过 OAuth** — 需要 `ANTHROPIC_API_KEY` 环境变量或设置中的 `apiKeyHelper`。
@@ -760,4 +700,4 @@ terminal(command="tmux capture-pane -t dev -p -S -10")
 7. **清理 tmux 会话** — 完成后关闭它们以避免资源泄漏
 8. **向用户报告结果** — 完成后总结 Claude 做了什么以及发生了什么变化
 9. **不要终止慢速会话** — Claude 可能正在进行多步骤工作；检查进度而非直接终止
-10. **使用 `--allowedTools`** — 将能力限制为任务实际需要的工具
+10. 用 `--tools` 限制内置工具。仅对预先批准的操作使用 `--allowedTools`。
