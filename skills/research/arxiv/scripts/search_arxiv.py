@@ -10,6 +10,8 @@ Usage:
     python search_arxiv.py --id 2402.03300
     python search_arxiv.py --id 2402.03300,2401.12345
 """
+import argparse
+import re
 import sys
 import urllib.request
 import urllib.parse
@@ -21,11 +23,22 @@ except ImportError:  # a bare Python: stdlib, which never fetches external entit
 
 NS = {'a': 'http://www.w3.org/2005/Atom'}
 
+SORT_FIELDS = {
+    "relevance": "relevance",
+    "date": "submittedDate",
+    "updated": "lastUpdatedDate",
+    "submittedDate": "submittedDate",
+    "lastUpdatedDate": "lastUpdatedDate",
+}
+
+
 def search(query=None, author=None, category=None, ids=None, max_results=5, sort="relevance"):
+    if sort not in SORT_FIELDS:
+        raise ValueError("Unknown arXiv sort field")
     params = {}
     
     if ids:
-        params['id_list'] = ids
+        params['id_list'] = urllib.parse.quote(ids, safe='/,')
     else:
         parts = []
         if query:
@@ -33,7 +46,7 @@ def search(query=None, author=None, category=None, ids=None, max_results=5, sort
         if author:
             parts.append(f'au:{urllib.parse.quote(author)}')
         if category:
-            parts.append(f'cat:{category}')
+            parts.append(f'cat:{urllib.parse.quote(category)}')
         if not parts:
             print("Error: provide a query, --author, --category, or --id")
             sys.exit(1)
@@ -41,8 +54,7 @@ def search(query=None, author=None, category=None, ids=None, max_results=5, sort
     
     params['max_results'] = str(max_results)
     
-    sort_map = {"relevance": "relevance", "date": "submittedDate", "updated": "lastUpdatedDate"}
-    params['sortBy'] = sort_map.get(sort, sort)
+    params['sortBy'] = SORT_FIELDS[sort]
     params['sortOrder'] = 'descending'
     
     url = "https://export.arxiv.org/api/query?" + "&".join(f"{k}={v}" for k, v in params.items())
@@ -66,16 +78,15 @@ def search(query=None, author=None, category=None, ids=None, max_results=5, sort
         title = entry.find('a:title', NS).text.strip().replace('\n', ' ')
         raw_id = entry.find('a:id', NS).text.strip()
         full_id = raw_id.split('/abs/')[-1] if '/abs/' in raw_id else raw_id
-        arxiv_id = full_id.split('v')[0]  # base ID for links
+        arxiv_id = re.sub(r"v[0-9]+$", "", full_id)
         published = entry.find('a:published', NS).text[:10]
         updated = entry.find('a:updated', NS).text[:10]
         authors = ', '.join(a.find('a:name', NS).text for a in entry.findall('a:author', NS))
         summary = entry.find('a:summary', NS).text.strip().replace('\n', ' ')
         cats = ', '.join(c.get('term') for c in entry.findall('a:category', NS))
         
-        version = full_id[len(arxiv_id):] if full_id != arxiv_id else ""
         print(f"{i+1}. {title}")
-        print(f"   ID: {arxiv_id}{version} | Published: {published} | Updated: {updated}")
+        print(f"   ID: {full_id} | Published: {published} | Updated: {updated}")
         print(f"   Authors: {authors}")
         print(f"   Categories: {cats}")
         print(f"   Abstract: {summary[:300]}{'...' if len(summary) > 300 else ''}")
@@ -84,35 +95,19 @@ def search(query=None, author=None, category=None, ids=None, max_results=5, sort
 
 
 if __name__ == "__main__":
-    args = sys.argv[1:]
-    if not args or args[0] in {"-h", "--help"}:
-        print(__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
+    )
+    parser.add_argument("query", nargs="*")
+    parser.add_argument("--author")
+    parser.add_argument("--category")
+    parser.add_argument("--id", dest="ids")
+    parser.add_argument("--max", dest="max_results", type=int, default=5)
+    parser.add_argument("--sort", choices=SORT_FIELDS, default="relevance")
+    if len(sys.argv) == 1:
+        parser.print_help()
         sys.exit(0)
-    
-    query = None
-    author = None
-    category = None
-    ids = None
-    max_results = 5
-    sort = "relevance"
-    
-    i = 0
-    positional = []
-    while i < len(args):
-        if args[i] == "--max" and i + 1 < len(args):
-            max_results = int(args[i + 1]); i += 2
-        elif args[i] == "--sort" and i + 1 < len(args):
-            sort = args[i + 1]; i += 2
-        elif args[i] == "--author" and i + 1 < len(args):
-            author = args[i + 1]; i += 2
-        elif args[i] == "--category" and i + 1 < len(args):
-            category = args[i + 1]; i += 2
-        elif args[i] == "--id" and i + 1 < len(args):
-            ids = args[i + 1]; i += 2
-        else:
-            positional.append(args[i]); i += 1
-    
-    if positional:
-        query = " ".join(positional)
-    
-    search(query=query, author=author, category=category, ids=ids, max_results=max_results, sort=sort)
+    args = parser.parse_intermixed_args()
+    search(query=" ".join(args.query), author=args.author, category=args.category,
+           ids=args.ids, max_results=args.max_results, sort=args.sort)

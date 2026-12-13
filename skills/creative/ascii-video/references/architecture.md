@@ -88,14 +88,30 @@ Don't hardcode a single font. Choose fonts to match the project's mood. Monospac
 **Font detection at init**: probe available fonts and fall back gracefully:
 
 ```python
+import os
 import platform
+import subprocess
+
 
 def find_font(preferences):
-    """Try fonts in order, return first that exists."""
-    for name, path in preferences:
-        if os.path.exists(path):
+    """Try preferred files first, then ask Fontconfig on Linux."""
+    for _, path in preferences:
+        if os.path.isfile(path):
             return path
-    raise FileNotFoundError(f"No monospace font found. Tried: {[p for _,p in preferences]}")
+    if platform.system() == "Linux":
+        try:
+            match = subprocess.run(
+                ["fc-match", "-f", "%{file}", "monospace"],
+                capture_output=True, check=True, timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass  # Fontconfig is optional on minimal Linux installations.
+        else:
+            path = os.fsdecode(match.stdout).strip()
+            if os.path.isabs(path) and os.path.isfile(path):
+                return path
+    raise FileNotFoundError("Install a monospace font or supply its file path in the preferences.")
+
 
 FONT_PREFS_MACOS = [
     ("Menlo", "/System/Library/Fonts/Menlo.ttc"),

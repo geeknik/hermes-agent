@@ -263,10 +263,10 @@ for c in all_chars:
 | Platform | Common Paths |
 |----------|-------------|
 | macOS | `/System/Library/Fonts/Menlo.ttc`, `/System/Library/Fonts/Monaco.ttf` |
-| Linux | `/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf` |
+| Linux | Run `fc-match -f '%{file}\n' monospace` to locate the default monospace font |
 | Windows | `C:\Windows\Fonts\consola.ttf` (Consolas) |
 
-Always probe multiple paths and fall back gracefully. See `architecture.md` § Font Selection.
+Check preferred files first. On Linux, the Fontconfig fallback also works with Fedora’s font directories. If Fontconfig is unavailable, supply the full path to an installed monospace font. See `architecture.md` § Font Selection.
 
 ---
 
