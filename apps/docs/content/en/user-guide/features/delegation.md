@@ -112,6 +112,22 @@ delegate_task(
 
 The subagent's first message is your context followed by the goal. Its system prompt instructs it to complete the task and provide a structured summary of what it did, what it found, any files modified, and any issues encountered.
 
+### Preloading skills for a subagent
+
+When a task depends on a specific procedure, add `skills` to that task. For example, if the child's profile has a skill named `reports`, the parent can request it like this.
+
+```python
+delegate_task(tasks=[{
+    "goal": "Check each subtotal against the source table",
+    "context": "Use the files in the quarterly-report directory.",
+    "skills": ["reports"]
+}])
+```
+
+The child receives the skill bodies in list order after its goal on the first turn. Continuing the child keeps its conversation history without inserting the skills again. Other children receive only their own requested skills.
+
+Use up to five distinct, bare, on-disk skill names per task. Paths and plugin namespaces are unsupported. The child needs access to `skill_view`. If a skill is disabled, missing, or empty, or the combined bodies exceed 24,000 characters, that child stops before its model call. Siblings can still run. Preloading skips shell expansion and dependency installation.
+
 ### Forwarding Images to a Subagent
 
 Text context is not enough when the task is inherently visual — a screenshot the user sent, a design mock, a rendered chart. Each task accepts an optional `images` list (up to 8 entries; local file paths, `http(s)` URLs or `data:image/...` URLs):

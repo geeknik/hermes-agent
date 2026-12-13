@@ -4,10 +4,12 @@ model-sent call and the registration. ``agent.subagents.spawn.delegate_task`` do
 from typing import Any
 
 from agent.subagents import config as delegate_tool_config
+from agent.subagents.skills import MAX_TASK_SKILLS
 from agent.subagents.spawn import delegate_task
 from agent.subagents.config import _get_max_concurrent_children, _get_max_spawn_depth, _get_orchestrator_enabled
 from tools.delegate_tool_tasks import _MAX_TASK_IMAGES
 from tools.registry import registry
+from tools.skill_linter import _BODY_SOFT_BUDGET_CHARS
 
 
 def check_delegate_requirements() -> bool:
@@ -150,6 +152,13 @@ DELEGATE_TASK_SCHEMA: dict[str, Any] = {
                             "string",
                             "Background THIS child needs: file paths, error messages, constraints. Each child "
                             "sees only its own context — repeat shared background in every task that needs it.",
+                        ),
+                        "skills": _p(
+                            "array",
+                            "Distinct bare skill names to preload on this child's first turn. Unavailable skills "
+                            f"or combined bodies over {_BODY_SOFT_BUDGET_CHARS:,} characters stop this child.",
+                            items={"type": "string"},
+                            maxItems=MAX_TASK_SKILLS,
                         ),
                         "output_schema": _p(
                             "object",

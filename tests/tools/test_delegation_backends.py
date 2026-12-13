@@ -108,6 +108,44 @@ def _parent(session_id="root"):
                                  _safe_print=lambda line: None)
 
 
+def test_registered_task_preloads_skill_on_child_first_turn(tmp_path, monkeypatch):
+    from agent.subagents import spawn
+    from tools.delegate_task_tool import oneshot_delegate_function
+    from tools.registry import registry
+
+    home, manager = _home(tmp_path, monkeypatch, {})
+    messages = []
+
+    def converse(user_message, **kwargs):
+        messages.append(user_message)
+        return {"final_response": "checked", "completed": True, "messages": []}
+
+    def build(**kwargs):
+        return types.SimpleNamespace(
+            model="child", valid_tool_names={"skill_view"}, run_conversation=converse,
+            _delegate_context=kwargs["context"], tool_progress_callback=None,
+        )
+
+    try:
+        skill = home / "skills" / "reports" / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text("---\nname: reports\ndescription: Test guidance\n---\nVerify each subtotal.", encoding="utf-8")
+        monkeypatch.setattr(spawn, "_build_child_preserving_parent_tools", build)
+        parent = _parent()
+        definition = oneshot_delegate_function(_definition())
+        parent.tools = [{"type": "function", "function": definition}]
+        task = {"goal": "Check the report", "skills": ["reports"]}
+        result = json.loads(registry.dispatch("delegate_task", {"tasks": [task]}, parent_agent=parent))
+        assert result["results"][0]["status"] == "completed", result
+        (first,) = messages
+        assert task["goal"] in first and first.count("Verify each subtotal.") == 1
+        field = _task_props(definition)["skills"]
+        assert field["type"] == "array" and field["items"]["type"] == "string"
+        assert field["maxItems"] == 5
+    finally:
+        manager.unload()
+
+
 def test_selected_plugin_backend_extends_schema_and_routes_each_task(tmp_path, monkeypatch, recorded):
     _, manager = _home(tmp_path, monkeypatch, {"backend": "probe-options", "backends": {"probe-options": {"options": OPTIONS}}})
     try:
@@ -293,7 +331,8 @@ def test_plugin_parameters_never_redefine_core_or_route_fields(tmp_path, monkeyp
             return "greedy"
 
         def task_parameters(self, config):
-            return {"goal": {"type": "string"}, "model": {"type": "string"}, "api_key": {"type": "string"},
+            return {"skills": {"type": "string"}, "goal": {"type": "string"},
+                    "model": {"type": "string"}, "api_key": {"type": "string"},
                     "tier": {"type": "string", "enum": ["a", "b"]}}
 
         def route_task(self, task, config):

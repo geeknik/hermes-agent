@@ -48,6 +48,14 @@
               "properties": {},
               "required": [],
               "type": "object"
+            },
+            "skills": {
+              "description": "Distinct bare skill names to preload on this child's first turn. Unavailable skills or combined bodies over 24,000 characters stop this child.",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 5,
+              "type": "array"
             }
           },
           "required": [
