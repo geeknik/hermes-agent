@@ -8,7 +8,10 @@ dropped socket does: no ``end_session``, no ``session.interrupt``; the owner's o
 (``ws_orphan_reap``) ends the idle row later without stopping delegations. User exits are unchanged
 (tests/hermes_cli/test_gateway_session_end_ownership.py).
 """
+import os
+import queue
 import signal
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -89,3 +92,38 @@ def test_hangup_in_cli_local_mode_still_interrupts_and_ends_the_session(_hook, c
         interrupt = _hang_up(cli_mod, cli, "SIGHUP")
     interrupt.assert_called_once_with(cli.agent, signal.SIGHUP)
     cli._session_db.end_session.assert_called_once_with("local-session", "cli_close")
+
+
+def test_unsignalled_pty_hangup_waits_for_idle_and_disconnects_viewer(cli_mod, monkeypatch):
+    cli = cli_mod.HermesCLI()
+    cli._session_db = MagicMock(spec=GatewaySessionStore)
+    cli._app = MagicMock()
+    cli._sync_program_status = cli._sync_program_resume = MagicMock()
+    cli._tui_idle_tick = MagicMock()
+    cli._pending_input = MagicMock()
+    cli._app.is_done = False
+    master, slave = os.openpty()
+    with os.fdopen(master, "rb") as peer, os.fdopen(slave, "rb") as terminal:
+        monkeypatch.setattr(sys, "stdin", terminal)
+        states = iter(["connected", "working", "queued", "idle", "stop"])
+
+        def wait_for_input(timeout):
+            state = next(states, "stop")
+            cli._agent_running = state == "working"
+            cli._pending_input.empty.return_value = state != "queued"
+            if state == "working":
+                peer.close()
+            cli._should_exit = state == "stop"
+            raise queue.Empty
+
+        cli._pending_input.get.side_effect = wait_for_input
+        with patch.object(cli_mod, "_arm_exit_watchdog_on_shutdown_signal") as watchdog:
+            cli._tui_process_loop()
+    assert cli._pending_input.get.call_count == 4
+    assert cli._tui_idle_tick.call_count == 2
+    watchdog.assert_called_once()
+    assert cli._viewer_disconnected and cli._detach_on_exit
+    cli._app.loop.call_soon_threadsafe.assert_called_once()
+    cli._app.loop.call_soon_threadsafe.call_args.args[0]()
+    cli._app.exit.assert_called_once()
+    cli._session_db.end_session.assert_not_called()

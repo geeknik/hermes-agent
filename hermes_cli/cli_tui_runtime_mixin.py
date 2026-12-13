@@ -9,6 +9,7 @@ import errno
 import logging
 import os
 import queue
+import select
 import shutil
 import sys
 import threading
@@ -25,12 +26,37 @@ from rich.markup import escape as _escape
 logger = logging.getLogger("cli")
 
 
+def _terminal_hangup_probe():
+    """Watch the original interactive input only. A detached tmux pane still has a PTY master."""
+    stream = sys.stdin
+    if stream is None or not hasattr(select, "poll"):
+        return None
+    try:
+        if not stream.isatty():
+            return None
+        poller = select.poll()
+        poller.register(stream, 0)  # HUP is always reported. Never read or consume keystrokes.
+    except (OSError, ValueError, TypeError):
+        return None
+
+    def hung_up() -> bool:
+        if stream is not sys.stdin or stream.closed:
+            return False
+        try:
+            return any(events & select.POLLHUP for _, events in poller.poll(0))
+        except OSError:
+            return False
+
+    return hung_up
+
+
 class CLITuiRuntimeMixin:
     """Classic-TUI run loop phases: input processing, after-turn bookkeeping, startup banner/prewarm/maintenance, prompt_toolkit application build, signal handlers and shutdown."""
 
     def _tui_process_loop(self):
         """REPL worker thread: drain ``_pending_input``, run idle housekeeping, dispatch each input."""
         held = None
+        hung_up = _terminal_hangup_probe()
         self._program_resume_interactive = True
         self._sync_program_status()
         self._sync_program_resume()
@@ -45,6 +71,8 @@ class CLITuiRuntimeMixin:
                     user_input = self._pending_input.get(timeout=0.1)
                 except queue.Empty:
                     if not self._agent_running:
+                        if hung_up and hung_up() and self._exit_disconnected_prompt():
+                            return
                         self._tui_idle_tick()
                     continue
                 from hermes_cli.gateway_queue import OwnQueueHold
@@ -57,6 +85,33 @@ class CLITuiRuntimeMixin:
                     logger.warning("process_loop EIO — freezing UI paints (#81521): %s", e)
                     continue
                 logger.warning("process_loop unhandled error (msg may be lost): %s", e)
+
+    def _exit_disconnected_prompt(self) -> bool:
+        """Only the idle input worker can retire its own client after a missed SIGHUP."""
+        from cli import _arm_exit_watchdog_on_shutdown_signal
+        from hermes_cli.cli_shutdown import _is_gateway_viewer
+
+        app = getattr(self, "_app", None)
+        pending = getattr(self, "_pending_input", None)
+        if self._should_exit or self._agent_running or pending is None or not pending.empty():
+            return False
+        if app is None or not app.is_running:
+            return False
+        loop = app.loop
+        if loop is None:
+            return False
+        if _is_gateway_viewer(self):
+            self._viewer_disconnected = self._detach_on_exit = True
+        _arm_exit_watchdog_on_shutdown_signal()
+        logger.info("Idle CLI terminal hung up, disconnecting")
+
+        # The usual shutdown persists work and releases the lease after the prompt unwinds.
+        def exit_prompt() -> None:
+            if app.is_running and not app.is_done:
+                app.exit()
+
+        loop.call_soon_threadsafe(exit_prompt)
+        return True
 
     def _tui_hold_step(self, hold):
         """One step of holding a local input behind this viewer's own ``/queue`` admission (#134889 N5):

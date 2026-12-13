@@ -53,7 +53,8 @@ def test_resolve_max_concurrent_sessions_values():
 
 
 
-def test_cross_process_acquire_claims_only_one_last_slot(tmp_path, monkeypatch):
+@pytest.mark.parametrize("same_session", [False, True], ids=["last-slot", "concurrent-resume"])
+def test_cross_process_acquire_claims_only_one_last_slot(tmp_path, monkeypatch, same_session):
     home = tmp_path / ".hermes"
     monkeypatch.setenv("HERMES_HOME", str(home))
     repo_root = Path(__file__).resolve().parents[2]
@@ -84,11 +85,12 @@ def test_cross_process_acquire_claims_only_one_last_slot(tmp_path, monkeypatch):
         "if idx == delayed_worker:\n"
         "    time.sleep(2.5)\n"
         "lease, message = try_acquire_active_session(\n"
-        "    session_id=f'process-{idx}',\n"
+        "    session_id=os.environ.get('RESUME_ID', f'process-{idx}'),\n"
         "    surface='cli',\n"
-        "    config={'max_concurrent_sessions': 1},\n"
+        "    config={} if 'RESUME_ID' in os.environ else {'max_concurrent_sessions': 1},\n"
         ")\n"
         "if lease is None:\n"
+        "    if 'RESUME_ID' in os.environ: assert 'PID ' in message and 'retry' in message\n"
         "    (results_dir / idx).write_text('BLOCK', encoding='utf-8')\n"
         "    print('BLOCK', flush=True)\n"
         "else:\n"
@@ -105,6 +107,10 @@ def test_cross_process_acquire_claims_only_one_last_slot(tmp_path, monkeypatch):
     try:
         for index in range(6):
             worker_env = env.copy()
+            if same_session:
+                worker_env["RESUME_ID"] = "shared-chat"
+            else:
+                worker_env.pop("RESUME_ID", None)
             worker_env["WORKER_INDEX"] = str(index)
             worker_env["WORKER_COUNT"] = "6"
             worker_env["DELAYED_WORKER_INDEX"] = "5"

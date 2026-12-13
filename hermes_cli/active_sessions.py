@@ -161,7 +161,11 @@ def session_owner_details(session_id: str, entry: dict[str, Any]) -> str:
     surface = str(entry.get("surface") or "another surface")
     started = _optional_float(entry.get("started_at"))
     age = f" {format_age(time.time() - started)} ago" if started else ""
-    return f"Details: session {session_id} opened by {surface}{age}."
+    details = f"Details: session {session_id} opened by {surface}{age}."
+    pid = _registry_pid(entry.get("pid"))
+    if surface == "cli" and pid > 0:
+        details += f" CLI PID {pid} still holds this chat. Check other terminals or tmux, then retry after it exits."
+    return details
 
 
 # ``metadata[AUTHORITY_LEASE_KEY] == 1``: written by a tui_gateway host that re-checks the gateway's
