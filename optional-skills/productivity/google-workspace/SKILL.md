@@ -1,7 +1,7 @@
 ---
 name: google-workspace
 description: "Gmail, Calendar, Drive, Docs, Sheets via gws CLI or Python."
-version: 1.2.0
+version: 1.2.1
 author: Nous Research
 license: MIT
 platforms: [linux, macos, windows]
@@ -236,8 +236,9 @@ $GAPI drive get FILE_ID
 $GAPI drive upload /path/to/report.pdf
 $GAPI drive upload /path/to/image.png --name "Logo.png" --parent FOLDER_ID
 
-# Download (binary files download as-is; Google-native files export to a
-# sensible default — Docs→pdf, Sheets→csv, Slides→pdf, Drawings→png)
+# Downloads use only the sanitized filename in the current directory.
+# Choose a new path with --output. Existing files are never overwritten.
+# Docs and Slides export as PDF, Sheets as CSV and Drawings as PNG.
 $GAPI drive download FILE_ID
 $GAPI drive download DOC_ID --output ~/doc.pdf
 $GAPI drive download DOC_ID --export-mime text/plain --output ~/doc.txt

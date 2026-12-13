@@ -289,3 +289,67 @@ def test_docs_append_carries_tab_id_and_refuses_ambiguous_writes(api_module, mon
         api_module.docs_append(types.SimpleNamespace(doc_id="doc1", text="more", tab=None))
     err = json.loads(capsys.readouterr().err)
     assert "tabs" in err and len(err["tabs"]) == 3
+
+
+@pytest.fixture
+def drive_download(api_module, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    service = MagicMock()
+    monkeypatch.setattr(api_module, "build_service", lambda *_: service)
+    http = types.ModuleType("googleapiclient.http")
+
+    class Download:
+        def __init__(self, stream, request):
+            self.stream = stream
+
+        def next_chunk(self):
+            self.stream.write(b"downloaded")
+            return None, True
+
+    http.MediaIoBaseDownload = Download
+    monkeypatch.setitem(sys.modules, "googleapiclient.http", http)
+
+    def run(name, *options, mime="text/plain"):
+        service.files().get().execute.return_value = {"name": name, "mimeType": mime}
+        monkeypatch.setattr(sys, "argv", ["google_api.py", "drive", "download", "id", *options])
+        api_module.main()
+
+    return run
+
+
+@pytest.mark.parametrize("name", ["folder/report", r"folder\report", "report"])
+def test_drive_export_uses_only_filename(drive_download, tmp_path, capsys, name):
+    drive_download(name, mime="application/vnd.google-apps.document")
+    assert (tmp_path / "report.pdf").read_bytes() == b"downloaded"
+    assert not (tmp_path / "folder").exists()
+    result = json.loads(capsys.readouterr().out)
+    assert result["name"] == name
+    assert Path(result["path"]) == tmp_path / "report.pdf"
+
+
+@pytest.mark.parametrize("options", [(), ("--output", "chosen/file.txt")])
+def test_drive_download_preserves_existing_files(drive_download, tmp_path, capsys, options):
+    target = tmp_path / (options[-1] if options else "file.txt")
+    target.parent.mkdir(exist_ok=True)
+    target.write_bytes(b"original")
+    with pytest.raises(SystemExit) as exc:
+        drive_download("file.txt", *options)
+    assert exc.value.code == 1
+    assert target.read_bytes() == b"original"
+    assert "exists" in json.loads(capsys.readouterr().err)["error"]
+
+
+@pytest.mark.parametrize("name", ["", ".", "..", "NUL.txt", "folder/"])
+def test_drive_invalid_default_requires_explicit_output(drive_download, tmp_path, capsys, name):
+    with pytest.raises(SystemExit) as exc:
+        drive_download(name)
+    assert exc.value.code == 1
+    assert "--output" in json.loads(capsys.readouterr().err)["error"]
+    drive_download(name, "--output", "chosen/report.txt")
+    assert (tmp_path / "chosen/report.txt").read_bytes() == b"downloaded"
+
+
+def test_drive_absolute_name_is_local(drive_download, tmp_path):
+    drive_download(str(tmp_path / "other" / "notes.txt"))
+    assert (tmp_path / "notes.txt").read_bytes() == b"downloaded"
+    assert not (tmp_path / "other").exists()

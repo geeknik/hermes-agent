@@ -24,6 +24,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -701,10 +702,20 @@ def drive_upload(args):
     }, indent=2, ensure_ascii=False))
 
 
+def _drive_download_name(name: str) -> str:
+    """Use one portable filename regardless of the local path separator."""
+    leaf = name.replace("\\", "/").rsplit("/", 1)[-1] if isinstance(name, str) else ""
+    leaf = re.sub(r'[<>:"|?*\x00-\x1f\x7f]', "_", leaf).strip().rstrip(". ")
+    device = leaf.partition(".")[0].rstrip().upper()
+    if not leaf or re.fullmatch(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]", device):
+        print(json.dumps({"error": "Invalid Drive filename. Specify --output."}), file=sys.stderr)
+        sys.exit(1)
+    return leaf
+
+
 def drive_download(args):
     """Download a Drive file to a local path. Google-native files (Docs/Sheets/Slides)
     must be exported; binary files are downloaded as-is."""
-    import io
     from googleapiclient.http import MediaIoBaseDownload
 
     service = build_service("drive", "v3")
@@ -722,7 +733,7 @@ def drive_download(args):
         "application/vnd.google-apps.drawing": ("image/png", ".png"),
     }
 
-    out_path = Path(args.output).expanduser() if args.output else Path.cwd() / name
+    out_path = Path(args.output).expanduser() if args.output else Path.cwd() / _drive_download_name(name)
 
     if mime in native_export_map:
         export_mime = args.export_mime or native_export_map[mime][0]
@@ -733,13 +744,19 @@ def drive_download(args):
     else:
         request = service.files().get_media(fileId=args.file_id)
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    fh = io.FileIO(str(out_path), "wb")
-    downloader = MediaIoBaseDownload(fh, request)
-    done = False
-    while not done:
-        _, done = downloader.next_chunk()
-    fh.close()
+    if args.output:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        # Exclusive creation also refuses dangling symlinks without a check/open race.
+        stream = out_path.open("xb")
+    except FileExistsError:
+        print(json.dumps({"error": "Destination already exists. Specify a new --output."}), file=sys.stderr)
+        sys.exit(1)
+    with stream:
+        downloader = MediaIoBaseDownload(stream, request)
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
 
     print(json.dumps({
         "status": "downloaded",
@@ -1236,7 +1253,7 @@ def main():
 
     p = drv_sub.add_parser("download")
     p.add_argument("file_id")
-    p.add_argument("--output", default="", help="Local output path (defaults to ./<name> in cwd)")
+    p.add_argument("--output", default="", help="New local file (default: sanitized filename in cwd). Never overwrites.")
     p.add_argument("--export-mime", default="", help="Export MIME for Google-native files (overrides defaults: pdf for Docs/Slides, csv for Sheets, png for Drawings)")
     p.set_defaults(func=drive_download)
 
