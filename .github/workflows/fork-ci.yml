@@ -1,0 +1,57 @@
+name: Fork CI
+
+on:
+  push:
+    branches: [main]
+    paths: &python-paths
+      - '**/*.py'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'ruff.toml'
+      - 'pm/**'
+      - 'scripts/run_tests.sh'
+      - '.github/actions/setup-pm/**'
+      - '.github/workflows/fork-ci.yml'
+  pull_request:
+    branches: [main]
+    paths: *python-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    if: github.repository == 'geeknik/hermes-agent'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare locked Python test environment
+        uses: ./.github/actions/setup-pm
+        with:
+          test-environment: 'true'
+          cache: 'false'
+          cache-python: 'false'
+      - name: Lint Python
+        run: ruff check --no-cache --config ruff.toml .
+      - name: Test memory, gateway, curator and experience ledger
+        env:
+          HERMES_TEST_FILE_RETRIES: '0'
+        run: |
+          bash scripts/run_tests.sh -j 2 \
+            tests/tools/test_write_approval.py \
+            tests/tools/test_memory_tool.py \
+            tests/tools/test_memory_project_scope.py \
+            tests/tools/test_memory_history.py \
+            tests/agent/test_background_review_memory_scope.py \
+            tests/gateway/test_session_memory_review.py \
+            tests/agent/test_curator_revision.py \
+            tests/agent/test_curator_metrics.py \
+            tests/plugins/test_experience_ledger.py
