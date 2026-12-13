@@ -91,7 +91,7 @@ def test_revision_waits_for_reference_conflict_and_near_miss_regression(tmp_path
         data = json.loads(raw)
         if instruction.startswith("Validate evidence for proposed skill rules"):
             return _reply({"rules": [
-                {"id": rule_id, "prior_rules": [], "observations": [o["id"] for o in data["observations"]]}
+                {"id": rule_id, "scope": "reusable", "prior_rules": [], "observations": [o["id"] for o in data["observations"]]}
                 for rule_id in data["proposed_rules"]
             ]})
         if instruction.startswith("Check the proposed skill"):
@@ -163,6 +163,9 @@ def test_revision_waits_for_reference_conflict_and_near_miss_regression(tmp_path
     (audit,) = (root / "history").glob("*.json")
     record = json.loads(audit.read_text(encoding="utf-8"))
     assert record["status"] == "applied"
+    assert {row["id"]: row["scope"] for row in record["rule_evidence"]} == {
+        "R5": "reusable", "R6": "reusable",
+    }
     disposition = next(row for row in record["dispositions"] if row["id"] == "R2")
     assert disposition["status"] == "retired" and disposition["replacement_ids"] == ["R5"]
     assert next(row for row in record["dispositions"] if row["id"] == "R4")["replacement_ids"] == ["R6"]
@@ -176,6 +179,65 @@ def test_revision_waits_for_reference_conflict_and_near_miss_regression(tmp_path
     monkeypatch.setattr(curator, "_run_llm_review", review_edited_reference)
     curator.run_curator_review(synchronous=True, consolidate=False)
     assert "reporting: no change" in curator.load_state()["last_run_summary"]
+
+
+@pytest.mark.parametrize(("target", "scope", "reason"), [
+    ("body", "study-specific", "study-specific"),
+    ("reference", "study-specific", "study-specific"),
+    ("body", "uncertain", "uncertain"),
+    ("body", None, "incomplete provenance check"),
+    ("body", True, "incomplete provenance check"),
+])
+def test_curator_requires_transfer_beyond_the_study(tmp_path, monkeypatch, target, scope, reason):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.setattr(curator, "_load_config", dict)
+    skill = tmp_path / "skills" / "reporting" / "SKILL.md"
+    reference = skill.parent / _REFERENCE
+    reference.parent.mkdir(parents=True)
+    original = _PREFIX + "\n\n".join((_TRIGGER, _OLD_RULE, _STATE)) + "\n"
+    skill.write_text(original, encoding="utf-8")
+    reference.write_text("Use the source table.", encoding="utf-8")
+    skill_usage.mark_agent_created("reporting")
+    lesson = "Use only the western cohort and exclude the pilot wave from every summary."
+    for session in ("first", "second"):
+        assert _capture(lesson, session, "user", lesson)
+
+    def model(prompt, *, read_only):
+        assert read_only
+        instruction, raw = prompt.split("\n\n", 1)
+        data = json.loads(raw)
+        if instruction.startswith("Validate evidence"):
+            assert data["skill"] == "reporting" and data["description"] == "Prepare local reports."
+            (key,) = data["proposed_rules"]
+            observed = [o["id"] for o in data["observations"]]
+            assert len(observed) == 2
+            row = {"id": key, "observations": observed, "prior_rules": []}
+            if target == "reference":
+                row.update(observations=[], prior_rules=["R4"])
+            if scope is not None:
+                row["scope"] = scope
+            return _reply({"rules": [row]})
+        assert "body_rules" in data, "scope must be checked before later gates"
+        body_change = target == "body"
+        plan = [
+            {"id": "R1", "action": "kept", "target": 1, "reason": "Keep trigger."},
+            {"id": "R2", "action": "superseded" if body_change else "kept", "target": 2, "reason": "Counts."},
+            {"id": "R3", "action": "retired", "target": None, "reason": "Remove date."},
+        ]
+        if not body_change:
+            plan.append({"id": "R4", "action": "superseded", "target": 1, "reason": "Change table."})
+        return _reply({
+            "body": _TRIGGER + "\n\n" + (lesson if body_change else _OLD_RULE),
+            "references": {} if body_change else {_REFERENCE: lesson},
+            "dispositions": plan,
+        })
+
+    monkeypatch.setattr(curator, "_run_llm_review", model)
+    curator.run_curator_review(synchronous=True, consolidate=False)
+    assert reason in curator.load_state()["last_run_summary"]
+    assert skill.read_text(encoding="utf-8") == original
+    assert reference.read_text(encoding="utf-8") == "Use the source table."
+    assert len(curator_revision._inbox()) == 2
 
 
 def test_curator_rejects_new_state_in_an_already_flagged_body(tmp_path, monkeypatch):
@@ -195,7 +257,7 @@ def test_curator_rejects_new_state_in_an_already_flagged_body(tmp_path, monkeypa
         data = json.loads(raw)
         if instruction.startswith("Validate evidence"):
             return _reply({"rules": [
-                {"id": rule_id, "prior_rules": ["R3"], "observations": []}
+                {"id": rule_id, "scope": "reusable", "prior_rules": ["R3"], "observations": []}
                 for rule_id in data["proposed_rules"]
             ]})
         if instruction.startswith("Check the proposed skill"):
@@ -278,7 +340,7 @@ def test_curator_preserves_provisional_evidence_and_protects_user_rules(tmp_path
             direct = [row for row in observations if row["user_stated"] and row["lesson"] == proposal]
             select = direct if len(direct) >= 2 else observations
             return _reply({"rules": [
-                {"id": key, "prior_rules": [], "observations": [row["id"] for row in select]}
+                {"id": key, "scope": "reusable", "prior_rules": [], "observations": [row["id"] for row in select]}
                 for key in data["proposed_rules"]
             ]})
         if instruction.startswith("Check the proposed skill"):
@@ -362,7 +424,7 @@ def test_curator_approval_replays_only_the_frozen_revision(tmp_path, monkeypatch
         data = json.loads(raw)
         if instruction.startswith("Validate evidence"):
             return _reply({"rules": [
-                {"id": key, "prior_rules": ["R4" if text == revised_reference else "R2"], "observations": []}
+                {"id": key, "scope": "reusable", "prior_rules": ["R4" if text == revised_reference else "R2"], "observations": []}
                 for key, text in data["proposed_rules"].items()
             ]})
         if instruction.startswith("Check the proposed skill"):

@@ -170,7 +170,7 @@ def test_curator_moves_only_optional_rules_with_distinct_bypass_evidence(tmp_pat
         data = json.loads(raw)
         if instruction.startswith("Validate evidence"):
             return {"final": json.dumps({"rules": [
-                {"id": rule_id, "prior_rules": ["R3"], "observations": []}
+                {"id": rule_id, "scope": "reusable", "prior_rules": ["R3"], "observations": []}
                 for rule_id in data["proposed_rules"]
             ]})}
         if instruction.startswith("Check the proposed skill"):

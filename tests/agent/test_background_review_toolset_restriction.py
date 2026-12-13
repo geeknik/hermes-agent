@@ -192,7 +192,7 @@ def test_capture_and_curator_rewrite_require_complete_dispositions(tmp_path, mon
         if prompt.startswith("Validate evidence for proposed skill rules"):
             data = json.loads(prompt.split("\n\n", 1)[1])
             return {"final": json.dumps({"rules": [
-                {"id": rule_id, "prior_rules": [], "observations": [o["id"] for o in data["observations"]]}
+                {"id": rule_id, "scope": "reusable", "prior_rules": [], "observations": [o["id"] for o in data["observations"]]}
                 for rule_id in data["proposed_rules"]
             ]})}
         if prompt.startswith("Check the proposed skill"):
