@@ -372,6 +372,20 @@ Review staged writes from the CLI or any messaging platform:
 /memory approval on         # turn the gate on (or 'off') and persist it
 ```
 
+Use `/memory prune-stale` to preview up to 50 stale background proposals by
+ID and target. Check their contents in `/memory pending`. Run the exact
+`/memory prune-stale --confirm <digest>` command shown in the preview to
+permanently discard that selection. Hermes checks the selection again under
+lock. If it changed, preview again. Repeat for larger queues.
+
+Pruning leaves saved memories, foreground requests, and active proposals
+alone. Unlike rejection, pruning allows a similar proposal to return.
+`/memory prune-stale history` shows up to 256 outcomes from the last 30 days
+for the current profile. The audit stores only proposal IDs, timestamps and
+status. A `requested` status means the outcome is unknown after an interruption.
+Check `/memory pending` before retrying. The next confirmed prune drops expired
+audit entries.
+
 Read the full before and after text in `/memory pending`. For a background
 profile change or a potentially lossy edit, use the exact
 `/memory approve <id> --confirm-change <digest>` command shown under the

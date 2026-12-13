@@ -79,6 +79,8 @@ def handle_pending_subcommand(
     if not args:
         return f"{_fmt_state(subsystem)}\n\n" + _fmt_pending_list(subsystem)
     sub, rest = args[0].lower(), args[1:]
+    if subsystem == wa.MEMORY and sub == "prune-stale":
+        return _prune_stale(rest)
     if subsystem == wa.MEMORY and sub in ("history", "rollback"):
         return _history(sub, rest, memory_store)
     if sub == "pending":
@@ -92,6 +94,33 @@ def handle_pending_subcommand(
     if sub in {"approval", "mode"}:  # 'mode' kept as a back-compat alias
         return _set_approval(subsystem, rest, set_mode_fn)
     return None  # not ours — caller handles
+
+
+def _prune_stale(args: list[str]) -> str:
+    try:
+        if not args:
+            entries, digest = memory_review.prune_preview()
+            if not entries:
+                return "No stale background memory proposals."
+            return "\n".join([f"Preview only. Remove {len(entries)} stale background proposal(s):",
+                              *entries, "To discard these proposals permanently, run",
+                              f"/memory prune-stale --confirm {digest}"])
+        if args == ["history"]:
+            lines = []
+            for row in reversed(memory_review.prune_history()):
+                date = datetime.fromtimestamp(row["time"], UTC).isoformat(timespec="seconds")
+                lines.append(f"{date}  {row['id']}  {row['status']}")
+            return "\n".join(lines) or "No recent memory pruning."
+        if len(args) == 2 and args[0] == "--confirm" and re.fullmatch("[a-f0-9]{16}", args[1]):
+            outcome = memory_review.prune_stale(args[1])
+            if outcome is None:
+                return "Preview no longer matches. Nothing removed. Run /memory prune-stale again."
+            removed, failed = outcome
+            return (f"Pruned {removed} stale background proposal(s). "
+                    f"{failed} failed. See /memory prune-stale history.")
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError, AttributeError):
+        return "Could not finish pruning. Check /memory pending and /memory prune-stale history."
+    return "Usage: /memory prune-stale [history | --confirm <digest>]"
 
 
 def _history(sub: str, args: list[str], store) -> str:

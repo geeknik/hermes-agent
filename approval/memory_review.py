@@ -244,6 +244,87 @@ def reject(key: str) -> bool:
         return wa.discard_pending(wa.MEMORY, key)
 
 
+_PRUNE_BATCH = 50
+_AUDIT_LIMIT = 256
+_AUDIT_WINDOW = 30 * 86400
+
+
+def _prune_selection() -> tuple[list[dict], str]:
+    records = [r for r in wa.list_pending(wa.MEMORY) if r.get("origin") == "background_review"]
+    # The first stale pin could precede a legacy operation with no pin.
+    records = [r for r in records if all(e.action == "add" or isinstance(e.before, str) and e.before
+                                         for e in edits(r["payload"]))]
+    stale = stale_ids(records)
+    selected = [r for r in records if r["id"] in stale][:_PRUNE_BATCH]
+    seen = set()
+    for record in selected:
+        key = record["id"]
+        if (not re.fullmatch("[a-f0-9]{8}", key) or key in seen
+                or record["payload"]["target"] not in ("memory", "user")
+                or record.get("subsystem") != wa.MEMORY or wa.get_pending(wa.MEMORY, key) != record):
+            raise ValueError("Invalid pending proposal")
+        seen.add(key)
+    data = json.dumps([str(get_hermes_home()), selected], sort_keys=True, allow_nan=False)
+    return selected, hashlib.sha256(data.encode()).hexdigest()[:16]
+
+
+def _audit_path() -> Path:
+    return get_hermes_home() / "pending" / "memory-prunes.json"
+
+
+def prune_history() -> list[dict]:
+    path = _audit_path()
+    if path.is_symlink():
+        raise ValueError("Invalid prune history")
+    if not path.exists():
+        return []
+    if not path.is_file() or path.stat().st_size > 65536:
+        raise ValueError("Invalid prune history")
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(rows, list) or len(rows) > _AUDIT_LIMIT:
+        raise ValueError("Invalid prune history")
+    now = int(time.time())
+    recent = []
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != {"id", "time", "status"}
+                or not re.fullmatch("[a-f0-9]{8}", row["id"]) or type(row["time"]) is not int
+                or row["status"] not in ("requested", "pruned", "failed")):
+            raise ValueError("Invalid prune record")
+        if now - row["time"] < _AUDIT_WINDOW:
+            recent.append(row)
+    return recent
+
+
+def prune_preview() -> tuple[list[str], str]:
+    records, digest = _prune_selection()
+    return [f"{r['id']} ({r['payload']['target']})" for r in records], digest
+
+
+def prune_stale(digest: str) -> tuple[int, int] | None:
+    """Serialize with review staging, rejection and both memory writers during revalidation."""
+    with (MemoryStore._file_lock(_history_path()),
+          MemoryStore._file_lock(MemoryStore._path_for("memory")),
+          MemoryStore._file_lock(MemoryStore._path_for("user"))):
+        records, current = _prune_selection()
+        if not records or current != digest:
+            return None
+        stamp = int(time.time())
+        batch = [{"id": r["id"], "time": stamp, "status": "requested"} for r in records]
+        history = (prune_history() + batch)[-_AUDIT_LIMIT:]
+        # Persist intent first. An interrupted cleanup must never claim an unverified outcome.
+        atomic_json_write(_audit_path(), history, mode=0o600, fsync_dir=True)
+        removed = 0
+        for record, row in zip(records, batch):
+            key = record["id"]
+            if wa.get_pending(wa.MEMORY, key) == record and wa.discard_pending(wa.MEMORY, key):
+                row["status"] = "pruned"
+                removed += 1
+            else:
+                row["status"] = "failed"
+        atomic_json_write(_audit_path(), history, mode=0o600, fsync_dir=True)
+        return removed, len(batch) - removed
+
+
 def stage(payload: dict, summary: str) -> dict:
     """Serialize check and publication across background reviewers and explicit rejections."""
     if reason := background_error(payload):

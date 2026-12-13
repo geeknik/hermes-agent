@@ -550,6 +550,76 @@ def test_stale_batch_releases_unchanged_entries_without_discarding_review(hermes
     assert wa.get_pending("memory", key) is not None
 
 
+def test_prune_stale_confirms_exact_background_selection_and_audits(hermes_home):
+    from approval import write_approval as wa
+    from gateway.session_commands import command_verdict
+    from hermes_cli.write_approval_commands import handle_pending_subcommand as command
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    original = "Run private unit tests."
+    assert store.add("memory", original)["success"]
+    key = _review_memory(store, action="remove", old_text=original)["pending_id"]
+    foreground = wa.stage_write("memory", {"action": "remove", "target": "memory",
+                                "old_text": original, "matched_entry": original},
+                                summary="manual", origin="foreground")
+    assert store.patch("memory", "unit", "local")["success"]
+    active = _review_memory(store, action="remove", old_text="local")["pending_id"]
+    preview = command("memory", ["prune-stale"])
+    assert preview and key in preview and foreground["id"] not in preview and active not in preview
+    args = preview.splitlines()[-1].split()[1:]
+    assert args[:2] == ["prune-stale", "--confirm"]
+    assert command_verdict("memory", "prune-stale") == "read"
+    assert command_verdict("memory", " ".join(args)) == "control"
+    assert command("skills", args) is None
+    assert wa.pending_count("memory") == 3
+    assert store.patch("memory", "local", "unit")["success"]
+    command("memory", args)
+    assert wa.pending_count("memory") == 3
+    assert store.patch("memory", "unit", "local")["success"]
+    command("memory", args + ["extra"])
+    assert wa.pending_count("memory") == 3
+    result = command("memory", args)
+    assert result and "Pruned 1" in result
+    assert {r["id"] for r in wa.list_pending("memory")} == {foreground["id"], active}
+    history = command("memory", ["prune-stale", "history"])
+    assert history and key in history and "pruned" in history and "private" not in history
+    assert store.memory_entries == ["Run private local tests."]
+
+
+@pytest.mark.parametrize("failure", ["requested", "pruned"])
+def test_prune_stale_audit_failure(hermes_home, monkeypatch, failure):
+    from approval import memory_review, write_approval as wa
+    from hermes_cli.write_approval_commands import handle_pending_subcommand as command
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    assert store.add("user", "Prefer concise replies.")["success"]
+    key = _review_memory(store, target="user", action="remove", old_text="concise")["pending_id"]
+    assert store.patch("user", "concise", "short")["success"]
+    preview = command("memory", ["prune-stale"])
+    assert preview and key in preview
+
+    write = memory_review.atomic_json_write
+
+    def fail_write(path, rows, **kwargs):
+        if rows[-1]["status"] == failure:
+            raise OSError("disk unavailable")
+        write(path, rows, **kwargs)
+
+    monkeypatch.setattr(memory_review, "atomic_json_write", fail_write)
+    result = command("memory", preview.splitlines()[-1].split()[1:])
+    assert result and "Could not" in result
+    if failure == "requested":
+        assert wa.get_pending("memory", key)
+    else:
+        assert wa.get_pending("memory", key) is None
+        history = command("memory", ["prune-stale", "history"])
+        assert history and key in history and "requested" in history
+
+
 @pytest.mark.parametrize("target", ["memory", "user"])
 def test_unrelated_review_edits_never_displace_a_rule(hermes_home, target):
     from approval import write_approval as wa
