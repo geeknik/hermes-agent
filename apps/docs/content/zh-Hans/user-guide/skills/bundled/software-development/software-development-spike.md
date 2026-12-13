@@ -16,12 +16,12 @@ description: "在构建前验证想法的一次性实验"
 |---|---|
 | 来源 | 内置（默认安装） |
 | 路径 | `skills/software-development/spike` |
-| 版本 | `1.0.0` |
+| 版本 | `1.0.1` |
 | 作者 | Hermes Agent（改编自 gsd-build/get-shit-done） |
 | 许可证 | MIT |
 | 平台 | linux, macos, windows |
 | 标签 | `spike`, `prototype`, `experiment`, `feasibility`, `throwaway`, `exploration`, `research`, `planning`, `mvp`, `proof-of-concept` |
-| 相关 skill | [`sketch`](/user-guide/skills/optional/creative/creative-sketch)、[`subagent-driven-development`](/user-guide/skills/optional/software-development/software-development-subagent-driven-development)、`plan`（现为内置 `/plan` 命令） |
+| 相关 skill | [`sketch`](/user-guide/skills/optional/creative/creative-sketch)、[`subagent-driven-development`](/user-guide/skills/optional/software-development/software-development-subagent-driven-development) |
 
 ## 参考：完整 SKILL.md
 
@@ -38,7 +38,7 @@ description: "在构建前验证想法的一次性实验"
 ## 何时不使用此 skill
 
 - 答案可以从文档或阅读代码中直接获得——做调研即可，不必构建
-- 工作属于生产路径——改用 `writing-plans` / `plan`
+- 对于生产环境的工作，建议使用内置的 `/plan` 命令起草实施计划。
 - 想法已经验证——直接跳到实现
 
 ## 如果用户安装了完整的 GSD 系统

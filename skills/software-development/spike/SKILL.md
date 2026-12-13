@@ -1,7 +1,7 @@
 ---
 name: spike
 description: "Throwaway experiments to validate an idea before build."
-version: 1.0.0
+version: 1.0.1
 author: Hermes Agent (adapted from gsd-build/get-shit-done)
 license: MIT
 platforms: [linux, macos, windows]
@@ -20,7 +20,7 @@ Load this when the user says things like "let me try this", "I want to see if X 
 ## When NOT to use this
 
 - The answer is knowable from docs or reading code — just do research, don't build
-- The work is production path — use the `plan` skill instead
+- For production work, suggest the built-in `/plan` command to draft an implementation plan.
 - The idea is already validated — jump straight to implementation
 
 ## If the user has the full GSD system installed
