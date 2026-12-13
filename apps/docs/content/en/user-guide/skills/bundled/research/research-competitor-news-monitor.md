@@ -16,7 +16,7 @@ Watch named companies for material news; cited digests.
 |---|---|
 | Source | Bundled (installed by default) |
 | Path | `skills/research/competitor-news-monitor` |
-| Version | `0.1.0` |
+| Version | `0.1.1` |
 | Author | Ben Barclay (benbarclay), Hermes Agent |
 | License | MIT |
 | Platforms | linux, macos, windows |
@@ -31,7 +31,7 @@ The following is the complete skill definition that Hermes loads when this skill
 
 # Competitor News Monitor
 
-Track a declared company set and report only material, new developments with primary-source evidence. This is not a generic page-diff watcher: it applies company-news categories, source hierarchy, event deduplication, and business significance. Setup runs once in the foreground; the recurring check runs as a `cronjob` tick (the `competitor-watch` automation blueprint scaffolds this).
+Track a declared company set and report only material, new developments with primary-source evidence. This is not a generic page-diff watcher: it applies company-news categories, source hierarchy, event deduplication, and business significance. Setup runs once in the foreground; the recurring check runs as a scheduled job (the `competitor-watch` automation blueprint scaffolds this).
 
 ## When to Use
 
@@ -60,13 +60,14 @@ For each company include, where available:
 5. reputable trade and financial press
 6. job postings as weak supporting evidence
 
-Use `rss-feeds` (optional) or `blogwatcher` (optional, stateful) for feeds, `reddit-reading` for community discussion, and `web_search`/`web_extract` for pages. Write the watch contract (watchlist, categories, materiality threshold, last cutoff) to a state file under `~/.hermes/competitor-watches/<watch-slug>.json`, then create the job:
+Use `rss-feeds` (optional) or `blogwatcher` (optional, stateful) for feeds, `reddit-reading` for community discussion, and `web_search`/`web_extract` for pages. Write the watch contract (watchlist, categories, materiality threshold, last cutoff) to a state file under `~/.hermes/competitor-watches/<watch-slug>.json`. Use the actual watch slug and the user’s chosen delivery destination when creating the job.
 
 ```
-cronjob(action="create",
-        schedule="every monday 9am",
-        prompt="Load the competitor-news-monitor skill and run the tick for the watch contract at ~/.hermes/competitor-watches/<watch-slug>.json.",
-        deliver=<user's destination>)
+cronjob_manage(action="create",
+               schedule="every monday 9am",
+               skills=["competitor-news-monitor"],
+               prompt="Run the tick for the watch contract at ~/.hermes/competitor-watches/<watch-slug>.json.",
+               deliver="<destination>")
 ```
 
 Done when each requested event category has at least one intended primary source or a documented gap, and the job exists.

@@ -1,7 +1,7 @@
 ---
 name: product-price-monitor
 description: "Watch product, flight, or listing prices; alert on target."
-version: 0.1.0
+version: 0.1.1
 author: Ben Barclay (benbarclay), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -13,7 +13,7 @@ metadata:
 
 # Product Price Monitor
 
-Monitor a concrete purchasable item and alert on a normalized all-in price or availability condition. Handle variants, taxes, fees, currencies, stock, cancellation terms, and duplicate alerts explicitly. Setup runs once in the foreground; the recurring check runs as a `cronjob` tick (the `price-watch` automation blueprint scaffolds this).
+Monitor a concrete purchasable item and alert on a normalized all-in price or availability condition. Handle variants, taxes, fees, currencies, stock, cancellation terms, and duplicate alerts explicitly. Setup runs once in the foreground; the recurring check runs as a scheduled job (the `price-watch` automation blueprint scaffolds this).
 
 ## When to Use
 
@@ -37,13 +37,14 @@ Specify currency, all-in vs pre-tax price, maximum price, availability/stock rul
 
 ### 3. Establish a live baseline, then schedule
 
-Fetch a bounded live result with `web_extract` or `browser_exec` and record retrieval time, source price, fees/taxes, availability, and terms. Do not schedule until one foreground fetch works. Write the watch contract (item, condition, baseline observation) to a state file under `~/.hermes/price-watches/<watch-slug>.json`, then create the job:
+Fetch a bounded live result with `web_extract` or `browser_exec` and record retrieval time, source price, fees/taxes, availability, and terms. Do not schedule until one foreground fetch works. Write the watch contract (item, condition, baseline observation) to a state file under `~/.hermes/price-watches/<watch-slug>.json`. Use the actual watch slug and the user’s chosen delivery destination when creating the job.
 
 ```
-cronjob(action="create",
-        schedule="every 6h",
-        prompt="Load the product-price-monitor skill and run the tick for the watch contract at ~/.hermes/price-watches/<watch-slug>.json.",
-        deliver=<user's destination>)
+cronjob_manage(action="create",
+               schedule="every 6h",
+               skills=["product-price-monitor"],
+               prompt="Run the tick for the watch contract at ~/.hermes/price-watches/<watch-slug>.json.",
+               deliver="<destination>")
 ```
 
 Pick a cadence that respects rate limits and site terms. Done when the baseline matches the exact item contract and the job exists.
