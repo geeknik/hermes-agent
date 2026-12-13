@@ -1004,7 +1004,7 @@ class TestBackgroundReviewDeleteGate:
         # Fail-closed: the original entry is untouched.
         assert "entry the fork must not rewrite" in store._entries_for("memory")
 
-    def test_batch_containing_remove_staged_whole_batch(self, store, tmp_path, monkeypatch):
+    def test_background_review_cannot_trade_one_entry_for_another(self, store, tmp_path, monkeypatch):
         monkeypatch.setenv("HERMES_HOME", str(tmp_path))
         store.add("memory", "rule one")
         token = set_current_write_origin("background_review")
@@ -1015,9 +1015,11 @@ class TestBackgroundReviewDeleteGate:
             ], store=store))
         finally:
             reset_current_write_origin(token)
-        assert result["staged"] is True
-        # Atomic: the batch is only a proposal — its add must not land either.
-        assert "fork consolidation" not in store._entries_for("memory")
+        from approval import write_approval as wa
+
+        assert not result["success"] and "separate" in result["error"]
+        assert wa.pending_count("memory") == 0
+        assert store._entries_for("memory") == ["rule one"]
 
     def test_add_still_allowed_in_background_review(self, store):
         token = set_current_write_origin("background_review")

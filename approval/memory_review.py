@@ -58,6 +58,53 @@ def _verbatim_merge(changes: list[Edit]) -> bool:
     return len(set(sources)) == len(changes) - 1 and "\n".join(sources) == changes[-1].after
 
 
+# Generic framing in profile notes is not evidence of a shared subject.
+_COMMON = frozenset("""
+    about after again always before during every expects from have into keep
+    must never only prefers requires should than that their them then they
+    this user users wants when where which will with without
+""".split())
+
+
+def _subjects(text: str) -> set[str]:
+    return {word for word in re.findall(r"[^\W_]+", text.casefold())
+            if len(word) >= 4 and word.isalpha() and word not in _COMMON}
+
+
+def _cohesion_error(payload: dict) -> str | None:
+    """Require one shared subject across the pinned sources and their results.
+
+    This is a conservative text check, not permission to apply an edit. Including
+    every intermediate result prevents a chain of edits from switching topics.
+    """
+    changes = edits(payload)
+    if all(op.action == "add" for op in changes) or _verbatim_merge(changes):
+        return None
+    if any(op.action == "add" for op in changes):
+        return ("Keep additions separate from changes to existing entries. "
+                "Never remove a memory to make room for a new fact.")
+    if any(not op.before for op in changes):
+        return None  # Unverified legacy edits have their own refusal.
+    texts = [text for op in changes for text in (op.before, op.after) if text]
+    if len(texts) > 1:
+        shared = _subjects(texts[0])
+        if len(changes) > 1:
+            # A container label may survive a short correction but cannot link separate edits.
+            shared.difference_update({"entry", "memory", "project", "repo", "work"})
+        for text in texts[1:]:
+            shared.intersection_update(_subjects(text))
+            if not shared:
+                return ("No common subject found. Keep independent topics separate. "
+                        "Preserve the subject of each entry or leave it unchanged.")
+    return None
+
+
+def blocked_ids(records: list[dict]) -> set[str]:
+    """Old reviews can predate the staging rules. Never revive them on approval."""
+    return {r["id"] for r in records
+            if r.get("origin") == "background_review" and _cohesion_error(r["payload"])}
+
+
 def review(record: dict) -> Review | None:
     """Bind explicit consent to the exact proposal shown in the pending list."""
     if record.get("origin") == "foreground":
@@ -182,6 +229,8 @@ def reject(key: str) -> bool:
 
 def stage(payload: dict, summary: str) -> dict:
     """Serialize check and publication across background reviewers and explicit rejections."""
+    if reason := _cohesion_error(payload):
+        return {"success": False, "error": reason + " Nothing staged."}
     path = _history_path()
     with MemoryStore._file_lock(path):
         digest = _fingerprint(payload)
@@ -189,9 +238,9 @@ def stage(payload: dict, summary: str) -> dict:
             return {"success": False, "error": "Recently rejected memory proposal. Leave memory unchanged."}
         pins = _pins(payload)
         records = wa.list_pending(wa.MEMORY)
-        stale = stale_ids(records)
+        inactive = stale_ids(records) | blocked_ids(records)
         for record in records:
-            if record["id"] in stale:
+            if record["id"] in inactive:
                 continue
             pending = record["payload"]
             if digest == _fingerprint(pending):

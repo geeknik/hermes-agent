@@ -17,29 +17,45 @@ def _fmt_state(subsystem: str) -> str:
     return f"{subsystem}.write_approval = {'on' if on else 'off'}"
 
 
+def _pending_order(subsystem: str, records: list[dict]) -> tuple[list[dict], str, dict[str, str]]:
+    """Place inactive proposals last and exclude them from overlap checks."""
+    if subsystem != wa.MEMORY:
+        return records, str(len(records)), {}
+    stale = memory_review.stale_ids(records)
+    blocked = memory_review.blocked_ids(records) - stale
+    inactive = stale | blocked
+    active = [r for r in records if r["id"] not in inactive]
+    tags = {key: "overlap" for key in memory_review.overlapping(active)}
+    tags.update(dict.fromkeys(stale, "stale"))
+    tags.update(dict.fromkeys(blocked, "blocked"))
+    counts = str(len(records))
+    if inactive:
+        counts = f"{len(active)} active, {len(stale)} stale"
+        if blocked:
+            counts += f", {len(blocked)} blocked"
+        records = active + [r for r in records if r["id"] in inactive]
+    return records, counts, tags
+
+
 def _fmt_pending_list(subsystem: str) -> str:
     records = wa.list_pending(subsystem)
     if not records:
         return f"No pending {subsystem} writes."
-    lines = [f"Pending {subsystem} writes ({len(records)}):"]
-    stale = memory_review.stale_ids(records) if subsystem == wa.MEMORY else set()
-    active = [r for r in records if r["id"] not in stale]
-    conflicts = memory_review.overlapping(active) if subsystem == wa.MEMORY else set()
-    if stale:
-        lines[0] = f"Pending memory writes ({len(active)} active, {len(stale)} stale):"
-        records = active + [r for r in records if r["id"] in stale]
+    records, counts, tags = _pending_order(subsystem, records)
+    lines = [f"Pending {subsystem} writes ({counts}):"]
     for r in records:
         origin = r.get("origin", "foreground")
         tag = " [auto]" if origin == "background_review" else ""
-        if r["id"] in stale:
-            tag += " [stale]"
-        elif r["id"] in conflicts:
-            tag += " [overlap]"
+        status = tags.get(r["id"])
+        if status:
+            tag += f" [{status}]"
         lines.append(f"  {r['id']}{tag}  {r.get('summary', '')}")
         if subsystem == wa.MEMORY:
             lines.extend(f"      {line}" for line in _matched_entries(r["payload"]))
-            if r["id"] in stale:
+            if status == "stale":
                 lines.append("      Source entry changed or disappeared. Reject this proposal and review fresh changes.")
+            elif status == "blocked":
+                lines.append("      Reject this proposal and review the topics separately.")
             elif review := memory_review.review(r):
                 lines.append(f"      {review.notice}")
                 if review.confirmation:
@@ -106,6 +122,8 @@ def _memory_refusal(records: list[dict], args: list[str]) -> str | None:
     """Check the entire selection before applying even the first write."""
     if memory_review.stale_ids(records):
         return "A source entry changed since it was staged. Nothing applied. See [stale] in /memory pending."
+    if memory_review.blocked_ids(records):
+        return "Blocked memory proposal. Nothing applied. Review the topics separately in /memory pending."
     if args[0].lower() == "all":
         if memory_review.overlapping(records):
             return "Overlapping memory proposals. Nothing applied. Review /memory pending and decide by ID."

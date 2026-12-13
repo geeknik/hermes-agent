@@ -241,7 +241,7 @@ def _review_stages_remove(shape):
         if shape == "single":
             raw = memory_tool(action="remove", old_text=op["old_text"], target="memory", store=store)
         else:
-            ops = [op, {"action": "add", "content": "Deploys via make ship"}]
+            ops = [op]
             raw = memory_tool(operations=ops, target="memory", store=store)
         staged = json.loads(raw)
     finally:
@@ -548,6 +548,59 @@ def test_stale_batch_releases_unchanged_entries_without_discarding_review(hermes
     command("memory", _confirmation(fresh["pending_id"]), memory_store=store)
     assert store.memory_entries == ["Run fast tests.", "Run full tests."]
     assert wa.get_pending("memory", key) is not None
+
+
+@pytest.mark.parametrize("target", ["memory", "user"])
+def test_unrelated_review_edits_never_displace_a_rule(hermes_home, target):
+    from approval import write_approval as wa
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    rule = "User expects meaningful commit messages."
+    other = "User expects calibrated benchmark scores."
+    for entry in (rule, other):
+        assert store.add(target, entry)["success"]
+    patch = {"action": "patch", "old_text": "meaningful", "new_text": "clear"}
+    for operations in (
+        [patch, {"action": "add", "content": "Validate numerical proofs."}],
+        [{"action": "add", "new_text": "Validate numerical proofs."}, {"action": "remove", "old_text": rule}],
+        [patch, {"action": "patch", "old_text": "calibrated", "content": "comparable"}],
+        [{"action": "patch", "old_text": rule, "content": "Validate numerical proofs."}],
+    ):
+        result = _review_memory(store, target=target, operations=operations)
+        assert not result["success"] and not result.get("staged"), result
+    assert wa.pending_count("memory") == 0
+    assert store._entries_for(target) == [rule, other]
+
+
+def test_old_mixed_review_is_blocked_without_reserving_its_entry(hermes_home):
+    from approval import write_approval as wa
+    from hermes_cli.write_approval_commands import handle_pending_subcommand as command
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    rule = "Write descriptive commit messages."
+    assert store.add("user", rule)["success"]
+    payload = {"action": "batch", "target": "user", "operations": [
+        {"action": "remove", "old_text": rule, "matched_entry": rule},
+        {"action": "add", "content": "Check proofs independently."},
+    ]}
+    record = wa.stage_write("memory", payload, summary="mixed", origin="background_review")
+    key = record["id"]
+    preview = command("memory", ["pending"])
+    assert preview and "[blocked]" in preview and f"/memory approve {key}" not in preview
+    # Even the exact command offered by a pre-upgrade client must fail.
+    from approval.memory_review import review
+    old_review = review(record)
+    assert old_review and old_review.confirmation
+    for args in (["apply", key], ["approve", key, "--confirm-change", old_review.confirmation], ["approve", "all"]):
+        command("memory", args, memory_store=store)
+        assert store.user_entries == [rule] and wa.pending_count("memory") == 1
+    result = _review_memory(store, target="user", action="patch", old_text="descriptive", content="clear")
+    assert result["proposal_staged"]
+    assert wa.get_pending("memory", key) == record
 
 
 def test_existing_competing_reviews_cannot_be_bulk_approved(hermes_home):

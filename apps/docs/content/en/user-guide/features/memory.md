@@ -378,6 +378,16 @@ profile change or a potentially lossy edit, use the exact
 proposal only if you intend the change. Editing the proposal invalidates that
 confirmation. Check permissions and project scope before approving.
 
+Background reviews must propose additions separately from edits and removals.
+The exception is a verbatim merge. For other consolidations, Hermes looks for
+a shared subject word in every original and revised entry, including intermediate
+edits. It ignores common wording such as “user expects”. This can miss a change
+of meaning or reject a paraphrase. Review each change before approving it.
+
+Older proposals that fail this check appear as `[blocked]`. You can reject them
+and review fresh proposals separately. They cannot be approved or prevent a
+new proposal for the same entry. Foreground edits keep their usual approval rules.
+
 A verbatim merge in `MEMORY.md` needs only `/memory approve <id>`. Hermes
 recognizes a batch that removes two or more distinct entries and adds their
 complete text in removal order, separated by newlines. This checks text only.
