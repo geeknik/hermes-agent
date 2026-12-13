@@ -92,7 +92,7 @@ def _first_word(arg):
 _READ_ARGUMENTS = {
     'skills': lambda arg: _first_word(arg) in {'', 'pending', 'diff'},
     'usage': lambda arg: not arg.strip(),
-    'memory': lambda arg: _first_word(arg) in {'', 'pending'},
+    'memory': lambda arg: _first_word(arg) in {'', 'pending', 'history'},
     'suggestions': lambda arg: not arg.strip(),
     'kanban': lambda arg: _first_token(arg) in _KANBAN_READS,
 }
@@ -105,7 +105,7 @@ _CONTROL_ARGUMENTS = {
     # `/model --runtime` is a setting (the codex runtime); every other /model form stays the client's picker.
     'model': lambda arg: _first_word(arg) == '--runtime',
     'skills': lambda arg: _first_word(arg) in {'approve', 'apply', 'reject', 'deny', 'drop', 'approval', 'mode'},
-    'memory': lambda arg: _first_word(arg) in {'approve', 'apply', 'reject', 'deny', 'drop', 'approval', 'mode'},
+    'memory': lambda arg: _first_word(arg) in {'approve', 'apply', 'reject', 'deny', 'drop', 'approval', 'mode', 'rollback'},
 }
 
 

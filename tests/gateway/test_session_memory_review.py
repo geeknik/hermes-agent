@@ -18,7 +18,8 @@ from tests.gateway.fixtures.local_recovery_probe import Model, child_env, daemon
 _WRITES = {verb: 'control' for verb in ('approve', 'apply', 'reject', 'deny', 'drop', 'approval', 'mode')}
 # Every review subcommand the classic CLI serves, by the reach it needs on a local session: a
 # listing is a read; an approve/reject or the approval switch is a control.
-_REVIEW_VERBS = {'memory': {'pending': 'read', **_WRITES}, 'skills': {'pending': 'read', 'diff': 'read', **_WRITES}}
+_REVIEW_VERBS = {'memory': {'pending': 'read', 'history': 'read', 'rollback': 'control', **_WRITES},
+                 'skills': {'pending': 'read', 'diff': 'read', **_WRITES}}
 
 
 @pytest.mark.parametrize('subsystem', ['memory', 'skills'])
@@ -95,9 +96,9 @@ def test_local_session_reviews_staged_memory_writes(tmp_path):
     home.mkdir(mode=0o700)
     user.mkdir()
     work.mkdir()
-    _stage(home, 'keepme01', 'MEMORY_REVIEW_APPROVED')
-    _stage(home, 'dropme02', 'MEMORY_REVIEW_REJECTED')
-    _stage(home, 'dropme03', 'MEMORY_REVIEW_REJECTED_ALL')
+    _stage(home, 'aabbcc01', 'MEMORY_REVIEW_APPROVED')
+    _stage(home, 'aabbcc02', 'MEMORY_REVIEW_REJECTED')
+    _stage(home, 'aabbcc03', 'MEMORY_REVIEW_REJECTED_ALL')
     peer = ThreadingHTTPServer(('127.0.0.1', 0), Model)
     peer.requests = []
     peer.blocked, peer.release = threading.Event(), threading.Event()
@@ -112,8 +113,8 @@ def test_local_session_reviews_staged_memory_writes(tmp_path):
     env.update(HOME=str(user), USERPROFILE=str(user), HERMES_HOME=str(home), PYTHONPATH=str(root),
                OPENAI_API_KEY='loopback-only', OPENAI_BASE_URL=url, PYTHONUNBUFFERED='1')
     out, config = {}, {}
-    commands = ('memory approve keepme01', 'memory reject dropme02', 'memory approval on',
-                'memory mode off', 'memory apply nope', 'memory deny nope', 'memory drop all')
+    commands = ('memory approve aabbcc01', 'memory reject aabbcc02', 'memory approval on',
+                'memory mode off', 'memory apply nope', 'memory deny nope', 'memory drop all', 'memory history')
 
     async def probe(desc):
         async with websocket(home, desc) as ws:
@@ -124,6 +125,11 @@ def test_local_session_reviews_staged_memory_writes(tmp_path):
                 out[command] = reply.get('result', {}).get('output') or reply.get('error', {}).get('message')
                 if command.startswith(('memory approval', 'memory mode')):
                     config[command] = (home / 'config.yaml').read_text()
+            assert any('MEMORY_REVIEW_APPROVED' in path.read_text() for path in home.rglob('MEMORY.md')), out
+            undo = out['memory history'].split('/memory rollback memory ')[-1].strip()
+            assert undo in out['memory approve aabbcc01']
+            reply = await rpc(ws, 'slash.exec', session_id=sid, command=f'memory rollback memory {undo}')
+            out['rollback'] = reply['result']['output']
     try:
         with daemon(root, home, env, barrier=False) as (proc, desc):
             asyncio.run(probe(desc))
@@ -134,9 +140,10 @@ def test_local_session_reviews_staged_memory_writes(tmp_path):
         peer.server_close()
         thread.join(timeout=5)
     assert all(reply != 'unsupported_command' for reply in out.values()), out
-    assert 'Approved 1 memory write' in out['memory approve keepme01'], out
-    assert any('MEMORY_REVIEW_APPROVED' in path.read_text() for path in home.rglob('MEMORY.md')), out
-    assert "Rejected pending memory write 'dropme02'" in out['memory reject dropme02'], out
+    assert 'Approved 1 memory write' in out['memory approve aabbcc01'], out
+    assert 'Rolled back' in out['rollback'], out
+    assert not any('MEMORY_REVIEW_APPROVED' in path.read_text() for path in home.rglob('MEMORY.md'))
+    assert "Rejected pending memory write 'aabbcc02'" in out['memory reject aabbcc02'], out
     assert 'write_approval: true' in config['memory approval on'], config
     assert 'write_approval: false' in config['memory mode off'], config
     assert "No pending memory write with id 'nope'" in out['memory deny nope'], out
