@@ -307,4 +307,3 @@ describe('Live voice: a side question while Hermes works', () => {
     expect(session.speak).not.toHaveBeenCalled()
   })
 })
-

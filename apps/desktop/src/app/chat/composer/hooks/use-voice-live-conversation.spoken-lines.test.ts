@@ -511,4 +511,3 @@ describe('Review: a filed exchange never drops request words', () => {
     expect(onSubmit.mock.calls.map(call => call[0])).toEqual(['Look up the weather in Tokyo right now'])
   })
 })
-

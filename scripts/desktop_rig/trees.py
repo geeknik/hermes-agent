@@ -174,4 +174,3 @@ def electron_binary(tree: Path) -> Path:
     if not binary.is_file():
         raise RuntimeError(f"Electron binary missing at {binary}: node-deps did not prepare it")
     return binary
-
