@@ -1,25 +1,43 @@
 """Shared attention command for interactive and standalone use."""
 
 import json
+import sqlite3
 
+from .preferences import ACTIONS, change, visible
 from .sources import collect
+
+_USAGE = "hermes attention [all|--json|dismiss ID|snooze ID|ignore ID|restore ID]"
 
 
 def render(args: list[str]) -> str:
-    if args not in ([], ["all"], ["--json"]):
-        return "Usage: hermes attention [all|--json]"
-    items = collect()
+    try:
+        if len(args) == 2 and args[0] in ACTIONS:
+            return change(collect(), *args)
+        if args not in ([], ["all"], ["--json"]):
+            return _USAGE
+        items = collect()
+        if args != ["all"]:
+            items = visible(items)
+    except (sqlite3.Error, OSError):
+        return "Reminder preferences unavailable. Use /attention all."
     if args == ["--json"]:
         return json.dumps([{"id": i.key, "message": i.message, "command": i.command} for i in items], indent=2)
     return "\n".join(f"{i.key}  {i.message}  →  {i.command}" for i in items) or "Nothing needs attention."
 
 
 def startup() -> str:
-    return ""
+    try:
+        items = visible(collect(), notify=True)
+    except (OSError, sqlite3.Error):
+        return ""
+    if not items:
+        return ""
+    extra = f" (+{len(items) - 1} more)" if len(items) > 1 else ""
+    return f"{items[0].message}{extra}  →  /attention"
 
 
 def build_parser(subparsers):
-    parser = subparsers.add_parser("attention", help="Review local maintenance and pending decisions")
+    parser = subparsers.add_parser("attention", help="Review local maintenance and pending decisions", usage=_USAGE)
     parser.add_argument("args", nargs="*")
     parser.add_argument("--json", action="store_true")
     parser.set_defaults(func=lambda args: print(render(["--json"] if args.json else args.args)))

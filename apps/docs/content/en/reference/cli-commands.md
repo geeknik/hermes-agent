@@ -90,6 +90,7 @@ The install also ships `hermes-agent`, a minimal runner that sends one query and
 | `hermes pairing` | Approve or revoke messaging pairing codes. |
 | `hermes skills` | Browse, install, publish, audit, and configure skills. |
 | `hermes bundles` | Group several skills under a single `/<name>` slash command. See [Skill Bundles](../user-guide/features/skills.md#skill-bundles). |
+| `hermes attention` | Review pending decisions and local maintenance reminders. |
 | `hermes curator` | Background skill maintenance — status, run, pause, pin. See [Curator](../user-guide/features/curator.md). |
 | `hermes journey` (aliases `learning`, `memory-graph`) | Timeline of learned skills + memories over time. |
 | `hermes memory` | Configure external memory provider. Plugin-specific subcommands (e.g. `hermes honcho`) register automatically when their provider is active. |
@@ -1588,6 +1589,20 @@ hermes bundles delete backend-dev
 ```
 
 In a chat session, `/bundles` lists installed bundles and `/<bundle-name>` loads one.
+
+## `hermes attention`
+
+Use `hermes attention` or `/attention` to see pending decisions and suggested commands.
+The report reads local evidence. It never approves proposals or runs the suggested commands.
+New interactive sessions briefly mention changed items. Sessions sharing a profile
+also share notification settings in `attention.sqlite3`. The file stores IDs,
+fingerprints and reminder preferences without proposal text.
+
+Use `all` to include hidden items and `--json` for a machine-readable list.
+Use the ID in the first column with `dismiss ID` to hide that version,
+`snooze ID` to hide a category for seven days, `ignore ID` to hide it indefinitely,
+or `restore ID` to reset it. For example, `hermes attention snooze unmanaged`
+postpones the reminder and leaves all skills unchanged.
 
 ## `hermes curator`
 
