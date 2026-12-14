@@ -4,6 +4,20 @@ from hermes_constants import get_hermes_home
 from plugins.experience_ledger import Turn, register
 from plugins.experience_ledger.ledger import database, record
 from plugins.experience_ledger import automation
+from plugins.experience_ledger.attention import attention
+
+
+def test_recommendation_requires_independent_sessions_and_no_active_change():
+    home = get_hermes_home()
+    for _ in range(3):
+        record(home, Turn("first", calls=3, errors=2), "completed", 1)
+    assert "tools" not in {row["id"] for row in attention()}
+    record(home, Turn("other", calls=3, errors=2), "interrupted", 1)
+    assert "tools" not in {row["id"] for row in attention()}
+    record(home, Turn("other", calls=3, errors=2), "completed", 1)
+    assert "tools" in {row["id"] for row in attention()}
+    with database(home) as conn:
+        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='hypotheses'").fetchone()
 
 
 def test_read_only_digest_and_threshold():

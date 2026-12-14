@@ -6,7 +6,7 @@ from contextlib import closing
 
 from hermes_constants import get_hermes_home
 
-from .ledger import _WEEK, _week
+from .ledger import _MIN_GROUPS, _MIN_TURNS, _WEEK, _week
 
 
 def _item(key: str, message: str, command: str = "weekly", weekly: bool = False) -> dict:
@@ -39,6 +39,16 @@ def _digest(current: dict, previous: dict):
     yield _item("coding", summary, weekly=True)
 
 
+def _recommend(conn: sqlite3.Connection, end: int):
+    counts = conn.execute(
+        "SELECT count(*), count(DISTINCT session_tag) FROM turns WHERE recorded > ? AND recorded <= ?"
+        " AND state != 'interrupted' AND errors >= 2", (end - _WEEK, end),
+    ).fetchone()
+    if counts[0] >= _MIN_TURNS and counts[1] >= _MIN_GROUPS:
+        yield _item("tools", "Repeated tool errors across session groups. Inspect examples before changing guidance",
+                    "patterns")
+
+
 def _advice(conn: sqlite3.Connection):
     tables = {row[0] for row in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('hypotheses','automation','lean_turns','skill_events')"
@@ -57,6 +67,7 @@ def _advice(conn: sqlite3.Connection):
             yield _item("plans", f"{pending} open coding experiments to inspect", "history")
     if {"lean_turns", "skill_events"} <= tables:
         end = int(time.time())
+        yield from _recommend(conn, end)
         yield from _digest(_week(conn, end, None), _week(conn, end - _WEEK, None))
 
 

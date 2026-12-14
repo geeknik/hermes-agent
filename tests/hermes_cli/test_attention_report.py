@@ -6,6 +6,22 @@ from hermes_cli.attention import render
 from hermes_constants import get_hermes_home
 
 
+def test_report_and_plugin_problems_use_only_counts():
+    home = get_hermes_home()
+    report = home / "logs" / "curator" / "20261212-010101"
+    report.mkdir(parents=True)
+    (home / "skills").mkdir(exist_ok=True)
+    (home / "skills" / ".curator_state").write_text(json.dumps({"last_report_path": str(report)}))
+    (report / "run.json").write_text(json.dumps({"curation_metrics": {"skills": [
+        {"skill": "private-skill", "body_chars": 24001, "open_conflicts": 1}]}}))
+    cache = home / "plugin-update-checks"
+    cache.mkdir(exist_ok=True)
+    (cache / "auto-apply.json").write_text('{"private-plugin":["failed","v2"]}')
+    output = render(["all"])
+    assert "unresolved questions" in output and "24,000" in output and "Plugin updates" in output
+    assert "private-" not in output
+
+
 def test_exclusion_removes_the_reminder_without_adoption():
     from tools import skill_usage
 

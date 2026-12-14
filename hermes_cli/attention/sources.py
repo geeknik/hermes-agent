@@ -24,12 +24,12 @@ def fingerprint(names: list[str]) -> str:
     return hashlib.sha256(json.dumps(sorted(names)).encode()).hexdigest()
 
 
-def _cached(path: Path) -> dict:
+def _cached(path: Path, limit: int = 262144) -> dict:
     if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
         return {}
     with path.open("rb") as stream:
-        data = stream.read(262145)
-    if len(data) > 262144:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
         raise ValueError("Oversized status file")
     record = json.loads(data)
     if not isinstance(record, dict):
@@ -60,7 +60,11 @@ def _skills():
 
     names = unmanaged()
     if names:
-        yield Item("unmanaged", f"{len(names)} local skills outside automatic maintenance. Preview enrollment",
+        usage = skill_usage.load_usage()
+        repeated = [name for name in names if type(usage.get(name, {}).get("use_count")) is int
+                    and usage[name]["use_count"] >= 3]
+        detail = f" ({len(repeated)} used at least three times)" if repeated else ""
+        yield Item("unmanaged", f"Local skills outside automatic maintenance: {len(names)}{detail}. Preview enrollment",
                    "hermes curator adopt --all-unmanaged --dry-run", fingerprint(names))
     stale = [row["name"] for row in skill_usage.curated_report()
              if row.get("state") == "stale" and not row.get("pinned")]
@@ -69,11 +73,32 @@ def _skills():
                    "hermes curator status", fingerprint(stale))
 
 
+def _report_issues(folder: str):
+    root = get_hermes_home() / "logs" / "curator"
+    path = Path(folder)
+    if (path.parent != root or root.is_symlink() or root.parent.is_symlink()
+            or not re.fullmatch(r"[0-9]{8}-[0-9]{6}(-[0-9]+)?", path.name)):
+        return
+    report = _cached(path / "run.json", 2_000_000)
+    rows = report.get("curation_metrics", {}).get("skills", [])
+    for key, field, limit, advice in (
+        ("conflicts", "open_conflicts", 0, "unresolved questions"),
+        ("oversized", "body_chars", 24000, "bodies over the 24,000-character budget"),
+    ):
+        affected = [r["skill"] for r in rows if isinstance(r, dict) and isinstance(r.get("skill"), str)
+                    and type(r.get(field)) is int and r[field] > limit]
+        if affected:
+            yield Item(key, f"Last curator report found {advice} in {len(affected)} skills. Check the report path",
+                       "hermes curator status", fingerprint(affected))
+
+
 def _curator():
     from agent import curator
 
     state = curator.load_state()
     if state.get("paused") or not curator.is_enabled():
+        yield Item("maintenance", "Automatic curation is paused or disabled. Check settings before enrolling skills",
+                   "hermes curator status")
         return
     last = state.get("last_run_at")
     if last and time.time() - datetime.fromisoformat(last).timestamp() > curator.get_interval_hours() * 3600:
@@ -81,6 +106,8 @@ def _curator():
     summary = state.get("last_run_summary") or ""
     if any(word in summary for word in ("failed", "invalid or unreadable", "character budget", "blocked")):
         yield Item("revision", "Curator reported a failed or blocked review", "hermes curator status")
+    if state.get("last_report_path"):
+        yield from _report_issues(state["last_report_path"])
 
 
 def _gateway():
@@ -97,6 +124,12 @@ def _updates():
 
     root = Path(get_project_root()).resolve()
     home = get_hermes_home().resolve()
+    outcomes = _cached(home / "plugin-update-checks" / "auto-apply.json")
+    failed = [name for name, outcome in outcomes.items() if isinstance(outcome, list) and len(outcome) == 2
+              and outcome[0] in ("failed", "needs_review", "needs_hermes")]
+    if failed:
+        yield Item("plugins", f"Plugin updates needing review at last check: {len(failed)}",
+                   "hermes plugins update --help", fingerprint(failed))
     cache = _cached(home / "source-checks" / f"{install_id(root)}.json")
     identity = cache.get("identity", {})
     status = cache.get("status", {})

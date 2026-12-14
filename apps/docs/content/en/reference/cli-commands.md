@@ -1611,6 +1611,14 @@ A rate increase of at least five percentage points triggers a review suggestion
 when both windows have at least 20 relevant calls or reads. Treat it as a lead
 to investigate. A change in workload can also change these rates.
 
+Hermes flags unmanaged skills after three lifetime loads in the enrollment summary.
+Inspect `hermes curator list-unmanaged` before adopting. Use `hermes curator exclude NAME`
+to keep an individual skill out of reminders and bulk adoption. The report also
+checks the last curator report for oversized bodies and unresolved questions,
+and shows cached update problems. The experience ledger suggests reviewing tool
+errors after at least three affected turns across two session groups in a week.
+Recommendations use local measurements and never change permissions or start replays.
+
 ## `hermes curator`
 
 ```bash
