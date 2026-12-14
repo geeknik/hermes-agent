@@ -41,6 +41,21 @@ def test_coding_turn_does_not_self_verify_or_store_content():
         rate(home, number, "verified")
 
 
+@pytest.mark.parametrize(("options", "result"), [
+    ({"background": True}, {"exit_code": 0}),
+    ({"timeout": 86400}, '{"session_id": "job", "pid": 42, "exit_code": 0}'),
+])
+def test_background_launch_is_not_a_test_outcome(options, result):
+    observer = Observer()
+    observer.begin(turn_id="launch")
+    observer.tool(turn_id="launch", tool_name="terminal", status="ok",
+                  args={"command": "pytest tests", **options}, result=result)
+    observer.end(turn_id="launch", completed=True)
+    report = status(get_hermes_home())
+    assert report["turn_states"] == {"completed": 1}
+    assert report["test_runs_zero_exit"] == report["test_runs_nonzero_exit"] == 0
+
+
 def test_parallel_tools_and_overlapping_profile_turns(tmp_path, monkeypatch):
     observer = Observer()
     first = get_hermes_home()

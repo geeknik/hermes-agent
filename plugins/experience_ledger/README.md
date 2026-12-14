@@ -37,8 +37,9 @@ Reported tokens include the main loop's metered responses. Responses without usa
 separate count by subtraction. Tool durations can overlap. A nonzero exit describes a command,
 and a zero exit can occur even when a runner skipped tests. Direct invocations of pytest,
 scripts/run_tests.sh, just test, cargo test, go test and npm test with simple arguments count
-as test runs when a foreground exit code is available. Complex shell commands are omitted from
-those counts. The observer never runs a command or requests a model evaluation.
+as test runs when a foreground exit code is available. The counts exclude compound commands,
+builds such as `lake build`, and background launches, including automatic timeout promotions.
+The observer never runs a command or requests a model evaluation.
 
 A completed turn indicates that Hermes returned an answer. After checking the actual work,
 use `hermes improve review 7 verified` in a terminal with the observation number you reviewed.

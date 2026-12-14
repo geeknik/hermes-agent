@@ -58,7 +58,7 @@ class Turn:
             return
         # Even a failed command or an unfamiliar tool may have modified files.
         self.shadow.previous.clear()
-        if name == "terminal":
+        if name == "terminal" and args.get("background", False) is False:
             self.command(args.get("command"), result)
         if status == "ok" and name in ("patch", "write_file"):
             self.edits += 1
@@ -107,7 +107,11 @@ def _exit_code(result: object) -> int | None:
             result = json.loads(result)
         except (ValueError, RecursionError):
             return None
-    code = result.get("exit_code") if isinstance(result, dict) else None
+    # The terminal can promote a foreground request to a background job.
+    # Its session handle acknowledges launch, before the runner exits.
+    if not isinstance(result, dict) or "session_id" in result:
+        return None
+    code = result.get("exit_code")
     return code if type(code) is int else None
 
 
