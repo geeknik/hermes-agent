@@ -105,8 +105,17 @@ def _print_curator_config(curator, rows) -> None:
         print(f"  work closure:   {name} (confirm retirement with `hermes curator archive {name}`)")
     ih = curator.get_interval_hours()
     print(f"  interval:       every {f'{ih // 24}d' if ih % 24 == 0 and ih >= 24 else f'{ih}h'}")
-    print(f"  stale after:    {curator.get_stale_after_days()}d unused")
-    print(f"  archive after:  {curator.get_archive_after_days()}d unused")
+    stale, archive = curator.get_stale_after_days(), curator.get_archive_after_days()
+    print(f"  stale after:    {stale}d unused")
+    print(f"  archive after:  {archive}d unused")
+    print(f"  research:       stale after {max(stale, curator.RESEARCH_STALE_DAYS)}d, "
+          f"archive after {max(archive, curator.RESEARCH_ARCHIVE_DAYS)}d unused")
+    held = [r["name"] for r in rows if r.get("state") == "stale" and not r.get("pinned")
+            and curator.needs_archive_review(r)]
+    if held:
+        print(f"  Archive review required ({len(held)}): {', '.join(held)}")
+        print("  No recorded uses. Keep available, pin with `hermes curator pin NAME`, "
+              "or retire with `hermes curator archive NAME`.")
     consolidate = curator.get_consolidate()
     print(
         f"  consolidate:    {'on' if consolidate else 'off'}"
@@ -301,7 +310,8 @@ def _cmd_list_unmanaged(args) -> int:
     print("\nUse `hermes curator exclude <name>` to keep a skill out of reminders and bulk adoption.")
     print("Use `hermes curator adopt <name>` to enroll one, including an excluded skill, "
           "or `hermes curator adopt --all-unmanaged` for all non-excluded skills.")
-    print("Adoption allows automatic edits and archival. The inactivity clock keeps running.")
+    print("Adoption allows automatic edits and preserves the inactivity clock. "
+          "Skills with no recorded uses require manual review before inactivity archival.")
     return 0
 
 
@@ -323,7 +333,8 @@ def _cmd_adopt(args) -> int:
     if not names:
         print("curator: name a skill to adopt, or pass --all-unmanaged")
         return 1
-    print("Adoption allows automatic edits and archival. Long-idle skills can be archived on the next run.")
+    print("Adoption allows automatic edits. Previously used skills idle long enough can be archived "
+          "on the next run. Skills with no recorded uses require manual review before inactivity archival.")
     if getattr(args, "dry_run", False):
         print(f"curator: would adopt {len(names)} skill(s) (dry run):")
         for n in names:
@@ -384,6 +395,22 @@ def _idle_days(record: dict) -> Optional[int]:
     return None if dt is None else max(0, (datetime.now(UTC) - dt).days)
 
 
+def _prune_candidates(rows: list[dict], days: int, research: set[str]) -> list[tuple[str, int]]:
+    from agent import curator
+    from tools import skill_usage
+
+    candidates = []
+    for row in rows:
+        if row.get("pinned") or row.get("state") == skill_usage.STATE_ARCHIVED or curator.needs_archive_review(row):
+            continue
+        name = row["name"]
+        minimum = max(days, curator.RESEARCH_ARCHIVE_DAYS) if name in research else days
+        idle = _idle_days(row)
+        if idle is not None and idle >= minimum:
+            candidates.append((name, idle))
+    return candidates
+
+
 def _cmd_prune(args) -> int:
     """Bulk-archive curator-managed skills idle for >= N days (pinned exempt, archived skipped)."""
     from agent import curator
@@ -394,12 +421,14 @@ def _cmd_prune(args) -> int:
     if days < 1:
         print(f"curator: --days must be >= 1 (got {days})", file=sys.stderr)
         return 2
-    candidates = [
-        (r["name"], idle) for r in skill_usage.curated_report()
-        if not (r.get("pinned") or r.get("state") == skill_usage.STATE_ARCHIVED)
-        and (idle := _idle_days(r)) is not None and idle >= days]
+    try:
+        research = curator.research_skill_names()
+    except ValueError as exc:
+        print(f"curator: {exc}", file=sys.stderr)
+        return 2
+    candidates = _prune_candidates(skill_usage.curated_report(), days, research)
     if not candidates:
-        print(f"curator: nothing to prune (no unpinned skills idle >= {days}d)")
+        print(f"curator: nothing to prune (no eligible skills idle >= {days}d)")
         return 0
     candidates.sort(key=lambda c: -c[1])
     print(f"curator: {len(candidates)} skill(s) idle >= {days}d:")
@@ -723,7 +752,7 @@ _SUBCOMMANDS = (
         "prune", "Bulk-archive curator-managed skills idle for >= N days (default: curator.archive_after_days)",
         _cmd_prune,
         _arg("--days", type=int, default=None,
-             help="Archive skills idle for at least N days (default: curator.archive_after_days, 30)"),
+             help="Override the general inactivity window. Research minimums and archive reviews still apply."),
         _YES,
         _arg("--dry-run", dest="dry_run", **_STORE_TRUE,
              help="Show what would be archived without doing it")),

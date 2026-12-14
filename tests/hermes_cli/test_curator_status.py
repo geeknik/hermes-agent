@@ -115,6 +115,29 @@ def test_curator_exclusions_persist_across_bulk_adoption(curator_status_env, cap
     assert usage.is_curator_managed("personal")
 
 
+def test_bulk_prune_respects_review_and_research_even_with_yes(curator_status_env, capsys):
+    env = curator_status_env
+    usage, run = env["skill_usage"], env["curator_cli"].cli_main
+    for name in ("untried", "research-method", "ordinary"):
+        env["make_skill"](name)
+    (env["skills"] / "research").mkdir()
+    (env["skills"] / "research-method").rename(env["skills"] / "research" / "research-method")
+    assert run(["adopt", "--all-unmanaged", "--yes"]) == 0
+    rows = usage.load_usage()
+    old = (datetime.now(UTC) - timedelta(days=400)).isoformat()
+    rows["untried"].update(created_at=old, state="stale")
+    for name in ("research-method", "ordinary"):
+        rows[name].update(use_count=1, last_used_at=(datetime.now(UTC) - timedelta(days=100)).isoformat())
+    assert usage.save_usage(rows)
+    capsys.readouterr()
+    assert run(["status"]) == 0
+    assert "Archive review required (1): untried" in capsys.readouterr().out
+    assert run(["prune", "--days", "1", "--yes"]) == 0
+    assert set(usage.list_archived_skill_names()) == {"ordinary"}
+    assert run(["archive", "untried"]) == 0
+    assert set(usage.list_archived_skill_names()) == {"ordinary", "untried"}
+
+
 def test_bulk_adoption_rechecks_exclusions_after_confirmation(curator_status_env, monkeypatch):
     env = curator_status_env
     env["make_skill"]("retained")

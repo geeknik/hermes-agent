@@ -38,6 +38,21 @@ A run applies deterministic lifecycle transitions first. Skills unused for `stal
 `archive_after_days` (default 30). The curator skips pinned skills and skills referenced by
 cron, including paused and disabled jobs.
 
+Skills under `skills/research/` have longer inactivity windows. To give a skill in
+another category the same protection, list its exact skill name in
+`curator.research_skills`. Research skills become stale after at least 90 days
+and eligible for inactivity archival after at least 365 days. Longer configured
+windows still apply. For example, to check daily when idle and retain general
+skills for 90 days, set these values in `config.yaml`:
+
+```yaml
+curator:
+  interval_hours: 24
+  stale_after_days: 30
+  archive_after_days: 90
+  research_skills: [proof-review, statistical-methods]
+```
+
 The curator can then review one skill using captured observations, patch churn, growth, or
 lint findings. A rewrite must account for existing rules and pass conflict and regression
 checks before it can be applied or queued for approval.
@@ -62,6 +77,7 @@ curator:
   min_idle_hours: 2
   stale_after_days: 14
   archive_after_days: 30
+  research_skills: []          # extra skill names outside the research category
   consolidate: false           # LLM umbrella-building pass — opt-in (prune-only by default)
   prune_builtins: false        # opt in to archiving unused bundled built-in skills too (hub skills always exempt)
 ```
@@ -288,10 +304,19 @@ To enroll one later, run `hermes curator adopt <name>` with its exact name.
 Exclusion leaves existing locks and pins unchanged. Use `pin` for a skill
 already under management.
 
-Adoption writes the same `created_by: agent` marker the background reviewer
-writes. It preserves the inactivity clock. A long-idle skill may become stale
-or be archived on the next pass. Bulk adoption skips bundled, Hub-installed,
-externally owned and explicitly excluded skills.
+Adoption records `created_by: agent` and `adopted: true` and preserves the
+inactivity clock. A previously used skill can become stale or be archived on
+the next pass. Bulk adoption skips bundled, Hub-installed, externally owned
+and explicitly excluded skills.
+
+If an adopted skill has no recorded uses, inactivity can make it stale but
+cannot archive it. Older managed skills without an adoption marker get the
+same protection until first use. Check `/attention` for `archive-review` and
+run `hermes curator status` to see the names. Leave a skill available, pin it
+with `hermes curator pin <name>`, or explicitly archive it with
+`hermes curator archive <name>`. Bulk `hermes curator prune` respects both
+this review requirement and the 365-day research minimum, even with
+`--days` and `--yes`.
 
 Adoption lets the curator edit and archive an existing local skill during consolidation.
 Pinned skills are excluded. The per-turn reviewer captures evidence for later curation.
@@ -329,9 +354,9 @@ something you hand-wrote. `adopt` refuses bundled, hub-installed, external, and
 protected built-in skills, which have an owner other than you.
 :::
 
-Skills that ARE agent-created follow the full lifecycle:
+The lifecycle for eligible skills uses the configured inactivity windows:
 
-- `active` → (30d unused) `stale` → (90d unused) `archived`
+- `active` → `stale` → `archived`, measured from the last activity
 - Pinned skills bypass all auto-transitions
 - Archives are recoverable via `hermes curator restore <name>`
 

@@ -73,6 +73,7 @@ def _preview(names: list[str]) -> str:
 
 
 def _skills():
+    from agent import curator
     from hermes_cli.attention.enrollment import unmanaged
     from tools import skill_usage
 
@@ -84,8 +85,15 @@ def _skills():
         detail = f" ({len(repeated)} used at least three times)" if repeated else ""
         yield Item("unmanaged", f"Local skills outside automatic maintenance: {len(names)}{detail}. Preview enrollment",
                    "hermes curator adopt --all-unmanaged --dry-run", fingerprint(names))
-    stale = [row["name"] for row in skill_usage.curated_report()
-             if row.get("state") == "stale" and not row.get("pinned")]
+    stale, held = [], []
+    for row in skill_usage.curated_report():
+        if row.get("state") == "stale" and not row.get("pinned"):
+            target = held if curator.needs_archive_review(row) else stale
+            target.append(row["name"])
+    if held:
+        noun = "skill" if len(held) == 1 else "skills"
+        yield Item("archive-review", f"{len(held)} stale {noun} with no recorded uses ({_preview(held)}). "
+                   "Review before manual archival", "hermes curator status", fingerprint(held))
     if stale:
         noun = "skill" if len(stale) == 1 else "skills"
         yield Item("stale", f"{len(stale)} stale {noun} ({_preview(stale)}) may be archived. Review before pinning",

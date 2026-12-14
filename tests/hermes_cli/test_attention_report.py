@@ -44,12 +44,29 @@ def test_revision_distinguishes_skipped_inputs_from_failure():
 def test_stale_preview_omits_pinned_skills_and_unsafe_names(monkeypatch):
     from tools import skill_usage
 
-    rows = [{"name": name, "state": "stale"} for name in ("alpha", "beta", "private\ntext", "x" * 512)]
+    rows = [{"name": name, "state": "stale", "use_count": 1, "provenance": "agent"}
+            for name in ("alpha", "beta", "private\ntext", "x" * 512)]
     rows.append({"name": "pinned", "state": "stale", "pinned": True})
     monkeypatch.setattr(skill_usage, "curated_report", lambda: rows)
     message = next(row["message"] for row in json.loads(render(["--json"])) if row["id"] == "stale")
     assert "4 stale skills" in message and "alpha" in message and "beta" in message
     assert "private" not in message and "pinned" not in message and len(message) <= 145
+
+
+def test_stale_adopted_skill_needs_archive_review_until_first_use():
+    from tools import skill_usage
+
+    skill = get_hermes_home() / "skills" / "rare-method"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: rare-method\ndescription: Example\n---\nInstructions")
+    assert skill_usage.adopt_skill("rare-method")[0]
+    skill_usage.set_state("rare-method", "stale")
+    items = {r["id"]: r for r in json.loads(render(["--json"]))}
+    assert "stale" not in items
+    assert "rare-method" in items["archive-review"]["message"]
+    assert items["archive-review"]["command"] == "hermes curator status"
+    skill_usage.bump_use("rare-method")
+    assert "archive-review" not in {r["id"] for r in json.loads(render(["--json"]))}
 
 
 def test_exclusion_removes_the_reminder_without_adoption():
