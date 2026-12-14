@@ -774,8 +774,6 @@ def _consolidation_pass(
         meta = _llm_meta(f"error ({exc})", str(exc))
     if not dry_run:
         outcome = _revision_pass(rows, requested=selected)
-        if selected is not None and not outcome:
-            outcome = _revision_pass(rows)
         if outcome:
             meta["summary"] += f"; revision: {outcome}"
     return f"{prefix}{auto_summary}; llm: {meta.get('summary', 'no change')}", meta
@@ -786,13 +784,22 @@ def _revision_pass(rows: list[dict[str, Any]], *, requested: str | None = None) 
 
     try:
         prune_revision_history()
-        candidate = select_candidate(rows, periodic=True, seed=True, requested=requested)
+        skipped: dict[str, str] = {}
+        candidate = select_candidate(rows, periodic=True, seed=True, requested=requested, skipped=skipped)
+        if requested is not None and candidate is None:
+            candidate = select_candidate(rows, periodic=True, seed=True, skipped=skipped)
+        summary = []
         if candidate is not None:
-            return review_candidate(candidate, lambda prompt: _run_llm_review(prompt, read_only=True))
+            summary.append(review_candidate(candidate, lambda prompt: _run_llm_review(prompt, read_only=True)))
+        if skipped:
+            name = next(iter(skipped))
+            summary.append(f"skipped {name}: {skipped[name]}")
+            if len(skipped) > 1:
+                summary.append(f"{len(skipped) - 1} more skipped")
+        return "; ".join(summary)
     except Exception:
         logger.debug("Curator skill revision failed", exc_info=True)
         return "revision failed"
-    return ""
 
 
 def run_curator_review(

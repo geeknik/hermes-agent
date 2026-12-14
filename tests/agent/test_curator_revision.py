@@ -35,6 +35,59 @@ def _capture(lesson, session, role, quote):
     return record_observation(response["final"], session, [(role, quote)])
 
 
+@pytest.mark.parametrize("requested", [None, "alpha"])
+def test_revision_skips_unreadable_candidate_until_repaired(tmp_path, monkeypatch, requested):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    rows = []
+    for name in ("alpha", "beta"):
+        skill = tmp_path / "skills" / name / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text(_PREFIX.replace("reporting", name) + _TRIGGER, encoding="utf-8")
+        rows.append({"name": name, "provenance": "agent", "patch_count": 12})
+    refs = tmp_path / "skills" / "alpha" / "references"
+    refs.mkdir()
+    (refs / "one.md").write_text("a" * 60_000, encoding="utf-8")
+    other = refs / "two.md"
+    other.write_text("b" * 60_001, encoding="utf-8")
+    reviews = []
+
+    def model(prompt, *, read_only):
+        assert read_only
+        reviews.append(prompt)
+        return _reply({"no_change": True})
+
+    monkeypatch.setattr(curator, "_run_llm_review", model)
+    result = curator._revision_pass(rows, requested=requested)
+    assert "beta: no change" in result
+    assert "alpha" in result and "120,000" in result and "references" in result
+    assert len(reviews) == 1
+    assert not curator_revision._checkpoint("alpha").exists()
+    assert curator_revision.select_candidate(rows, seed=True) is None
+    assert other.read_text(encoding="utf-8") == "b" * 60_001
+    other.write_text("b" * 60_000, encoding="utf-8")
+    assert curator_revision.select_candidate(rows).name == "alpha"
+
+
+def test_periodic_review_retains_observation_when_evaluations_are_unreadable(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    skill = tmp_path / "skills" / "reporting" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text(_PREFIX + _TRIGGER, encoding="utf-8")
+    skill_usage.mark_agent_created("reporting")
+    assert _capture(_NEW_RULE, "first", "user", _NEW_RULE)
+    pending = curator_revision._inbox()
+    cases = skill.parent / "evals.json"
+    cases.write_bytes(b"private content\xff")
+    rows = skill_usage.curated_report()
+    monkeypatch.setattr(curator, "_run_llm_review", lambda *a, **kw: pytest.fail("unexpected model call"))
+    summary = curator._revision_pass(rows)
+    assert summary == "skipped reporting: invalid or unreadable evaluations"
+    assert curator_revision._inbox() == pending
+    assert not curator_revision._checkpoint("reporting").exists()
+    cases.write_text(json.dumps(_CASES), encoding="utf-8")
+    assert curator_revision.select_candidate(rows, periodic=True).name == "reporting"
+
+
 def test_split_and_move_preserve_rule_lineage():
     sample = "Run the example.\n\n```text\nline one\n\nline two\n```"
     old_body = f"{_TRIGGER}\n\n{_OLD_RULE}\n\n{sample}"

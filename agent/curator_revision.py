@@ -191,8 +191,19 @@ def _eligible(row: dict, excluded: set[str]) -> bool:
             and not row.get("pinned") and row.get("state") != skill_usage.STATE_ARCHIVED)
 
 
+def _churn_due(candidate: Candidate, baseline: dict) -> bool:
+    previous_size = int(baseline.get("body_chars") or 0)
+    return bool(
+        candidate.patches - int(baseline.get("patches") or 0) >= _PATCH_THRESHOLD
+        or previous_size and (len(candidate.body) - previous_size) * 100 >= previous_size * _GROWTH_PERCENT
+        or len({o.session for o in candidate.observations}) >= _OBSERVATION_THRESHOLD
+        or _STATE_RULES.intersection(f.rule for f in lint_content(candidate.content))
+    )
+
+
 def select_candidate(
     rows: Iterable[dict], *, periodic: bool = False, seed: bool = False, requested: str | None = None,
+    skipped: dict[str, str] | None = None,
 ) -> Candidate | None:
     """Pick one local skill, bounding model work to one rewrite per curator run."""
     rows = tuple(rows)
@@ -214,34 +225,31 @@ def select_candidate(
         patches = int(row.get("patch_count") or 0)
         cp_path = _checkpoint(name)
         baseline = _object(_read(cp_path, 4096), 4096)
-        changed_inputs = False
-        if baseline.get("input") == _input_key(content, observations):
-            if not baseline.get("review_inputs"):
+        candidate = Candidate(name, path, content, body, patches, observations)
+        same_input = baseline.get("input") == _input_key(content, observations)
+        if same_input and not baseline.get("review_inputs"):
+            continue
+        due = same_input or requested is not None or _churn_due(candidate, baseline)
+        if due or (periodic and observations and periodic_candidate is None):
+            # A failed snapshot must neither consume the review slot nor seed a checkpoint.
+            inputs = _review_inputs(path, name, skipped=skipped)
+            if inputs is None or (same_input and baseline["review_inputs"] == inputs.fingerprint):
                 continue
-            inputs = _review_inputs(path, name)
-            if inputs is None or baseline["review_inputs"] == inputs.fingerprint:
-                continue
-            changed_inputs = True
-        previous_size = int(baseline.get("body_chars") or 0)
-        growth = previous_size and (len(body) - previous_size) * 100 >= previous_size * _GROWTH_PERCENT
-        if (changed_inputs or patches - int(baseline.get("patches") or 0) >= _PATCH_THRESHOLD or growth
-                or len({o.session for o in observations}) >= _OBSERVATION_THRESHOLD
-                or _STATE_RULES.intersection(f.rule for f in lint_content(content))):
-            return Candidate(name, path, content, body, patches, observations)
-        if requested is not None:
-            return Candidate(name, path, content, body, patches, observations)
-        if periodic and observations and periodic_candidate is None:
-            periodic_candidate = Candidate(name, path, content, body, patches, observations)
+            if due:
+                return candidate
+            periodic_candidate = candidate
         if seed and not baseline:
             with skill_usage.skill_file_lock(mkdir_under_hermes_home(_root()) / "inbox.lock"):
                 if not cp_path.exists():
                     atomic_json_write(cp_path, {"body_chars": len(body), "patches": patches}, mode=0o600)
     if requested is not None:
         return None
-    return periodic_candidate or (_select_demotion_candidate(rows, excluded, pending) if periodic else None)
+    return periodic_candidate or (_select_demotion_candidate(rows, excluded, pending, skipped) if periodic else None)
 
 
-def _select_demotion_candidate(rows: tuple[dict, ...], excluded: set[str], pending: list[Observation]) -> Candidate | None:
+def _select_demotion_candidate(
+    rows: tuple[dict, ...], excluded: set[str], pending: list[Observation], skipped: dict[str, str] | None,
+) -> Candidate | None:
     # health: allow PLC0415 -- metrics uses the revision module's package readers
     from agent.curator_metrics import application_samples, demotion_candidates
 
@@ -261,6 +269,8 @@ def _select_demotion_candidate(rows: tuple[dict, ...], excluded: set[str], pendi
         observations = tuple(item for item in pending if item.skill == name)[:16]
         checkpoint = _object(_read(_checkpoint(name), 4096), 4096)
         if checkpoint.get("demotion_rules") == list(rules) and checkpoint.get("input") == _input_key(content, observations):
+            continue
+        if _review_inputs(path, name, skipped=skipped) is None:
             continue
         return Candidate(name, path, content, body, int(row.get("patch_count") or 0), observations, rules)
     return None
@@ -298,64 +308,76 @@ def _sidecar(kind: str, name: str) -> Path:
     return _root() / kind / f"{_hash(name)}.json"
 
 
+class _SnapshotLimit(ValueError):
+    """A bounded read exceeded its input budget."""
+
+
 def _text_snapshot(path: Path, limit: int) -> tuple[str, str]:
     """Read normalized model text and fingerprint the exact bytes it came from."""
     with path.open("rb") as file:
         data = file.read(limit * 4 + 5)
     if len(data) > limit * 4 + 4:
-        raise ValueError("curator input exceeds byte limit")
+        raise _SnapshotLimit("curator input exceeds byte limit")
     text = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     if len(text) > limit:
-        raise ValueError("curator input exceeds text limit")
+        raise _SnapshotLimit("curator input exceeds text limit")
     return text, hashlib.sha256(data).hexdigest()
 
 
 def _references(skill: Path) -> tuple[dict[str, str], dict[str, str]] | None:
+    try:
+        return _read_references(skill)
+    except (OSError, ValueError):
+        return None
+
+
+def _read_references(skill: Path) -> tuple[dict[str, str], dict[str, str]]:
     root = skill.parent / "references"
     if root.is_symlink() or (root.exists() and not root.is_dir()):
-        return None
+        raise ValueError("invalid reference root")
     references = {}
     digests = {}
     remaining = _MAX_SKILL_CHARS
     directories = [root] if root.exists() else []
     count = 0
-    try:
-        while directories:
-            for path in directories.pop().iterdir():
-                count += 1
-                if count > 128 or path.is_symlink():
-                    return None
-                if path.is_dir():
-                    directories.append(path)
-                    continue
-                if not path.is_file():
-                    return None
-                label = path.relative_to(skill.parent).as_posix()
-                text, digests[label] = _text_snapshot(path, remaining)
-                remaining -= len(text)
-                references[label] = text
-    except (OSError, ValueError):
-        return None
+    while directories:
+        for path in directories.pop().iterdir():
+            count += 1
+            if count > 128 or path.is_symlink():
+                raise ValueError("invalid reference tree")
+            if path.is_dir():
+                directories.append(path)
+                continue
+            if not path.is_file():
+                raise ValueError("invalid reference file")
+            label = path.relative_to(skill.parent).as_posix()
+            text, digests[label] = _text_snapshot(path, remaining)
+            remaining -= len(text)
+            references[label] = text
     return references, digests
 
 
-def _review_inputs(skill: Path, name: str) -> ReviewInputs | None:
-    reference_snapshot = _references(skill)
-    if reference_snapshot is None:
-        return None
-    references, ref_digests = reference_snapshot
-    authored = skill.parent / "evals.json"
-    if authored.is_symlink():
-        return None
-    cases_path = authored if authored.exists() else _sidecar("evaluations", name)
-    if cases_path.is_symlink():
-        return None
+def _review_inputs(skill: Path, name: str, *, skipped: dict[str, str] | None = None) -> ReviewInputs | None:
+    # Report only a fixed category and limit, never a path or snapshot contents.
+    section, limit = "references", _MAX_SKILL_CHARS
     try:
-        content, body_digest = _text_snapshot(skill, _MAX_SKILL_CHARS)
-        cases_text, cases_digest = _text_snapshot(cases_path, 24_000) if cases_path.exists() else ("", None)
-    except (OSError, ValueError):
-        return None
-    if cases_digest is not None and not cases_text:
+        references, ref_digests = _read_references(skill)
+        section = "skill body"
+        content, body_digest = _text_snapshot(skill, limit)
+        section, limit = "evaluations", 24_000
+        authored = skill.parent / "evals.json"
+        if authored.is_symlink():
+            raise ValueError("invalid evaluations path")
+        cases_path = authored if authored.exists() else _sidecar("evaluations", name)
+        if cases_path.is_symlink():
+            raise ValueError("invalid evaluations path")
+        cases_text, cases_digest = _text_snapshot(cases_path, limit) if cases_path.exists() else ("", None)
+        if cases_digest is not None and not cases_text:
+            raise ValueError("empty evaluations")
+    except (OSError, ValueError) as exc:
+        if skipped is not None:
+            skipped[name] = (f"{section} over the {limit:,}-character budget" if isinstance(exc, _SnapshotLimit)
+                             else f"invalid or unreadable {section}")
         return None
     return ReviewInputs(
         content, references, {BODY_FILE: body_digest, **ref_digests}, cases_path, cases_text, cases_digest,
