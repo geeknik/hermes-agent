@@ -1604,6 +1604,13 @@ Use the ID in the first column with `dismiss ID` to hide that version,
 or `restore ID` to reset it. For example, `hermes attention snooze unmanaged`
 postpones the reminder and leaves all skills unchanged.
 
+Use `hermes attention weekly` to request the digest at any time. Each weekly item
+is announced at most once every seven days while present. The experience ledger
+compares tool errors and repeated reads across adjacent seven-day windows.
+A rate increase of at least five percentage points triggers a review suggestion
+when both windows have at least 20 relevant calls or reads. Treat it as a lead
+to investigate. A change in workload can also change these rates.
+
 ## `hermes curator`
 
 ```bash

@@ -4,6 +4,25 @@ from hermes_cli.attention import cli, preferences
 from hermes_cli.attention.sources import Item
 
 
+def test_weekly_cadence_and_invalid_plugin_output(monkeypatch):
+    from hermes_cli import lifecycle
+    from hermes_cli.attention.sources import _extensions
+
+    row = {"id": "report", "message": "One turn", "command": "hermes inspect", "weekly": True}
+    monkeypatch.setattr(lifecycle, "invoke_hook", lambda name: [
+        [dict(row, command="hermes inspect; exit"), dict(row, message="bad\ncontrol"), row, row]
+    ])
+    monkeypatch.setattr(cli, "collect", lambda: list(_extensions()))
+    now = preferences.time.time()
+    monkeypatch.setattr(preferences.time, "time", lambda: now)
+    assert "One turn" in cli.startup()
+    row["message"] = "Two turns"
+    assert not cli.startup()
+    assert cli.render(["weekly"]).count("Two turns") == 1
+    now += 7 * 86400
+    assert "Two turns" in cli.startup()
+
+
 def test_claim_once_until_set_changes(monkeypatch):
     items = [Item("memory", "New proposal", "/memory pending", "one")]
     monkeypatch.setattr(cli, "collect", lambda: items)

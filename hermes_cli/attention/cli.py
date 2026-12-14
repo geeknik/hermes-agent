@@ -6,17 +6,21 @@ import sqlite3
 from .preferences import ACTIONS, change, visible
 from .sources import collect
 
-_USAGE = "hermes attention [all|--json|dismiss ID|snooze ID|ignore ID|restore ID]"
+_USAGE = "hermes attention [all|weekly|--json|dismiss ID|snooze ID|ignore ID|restore ID]"
 
 
 def render(args: list[str]) -> str:
     try:
         if len(args) == 2 and args[0] in ACTIONS:
             return change(collect(), *args)
-        if args not in ([], ["all"], ["--json"]):
+        if args not in ([], ["all"], ["weekly"], ["--json"]):
             return _USAGE
         items = collect()
-        if args != ["all"]:
+        if args == ["weekly"]:
+            items = [i for i in items if i.weekly]
+            if not items:
+                return "No weekly observations available. Check enabled plugins with hermes plugins list."
+        elif args != ["all"]:
             items = visible(items)
     except (sqlite3.Error, OSError):
         return "Reminder preferences unavailable. Use /attention all."
@@ -33,7 +37,7 @@ def startup() -> str:
     if not items:
         return ""
     extra = f" (+{len(items) - 1} more)" if len(items) > 1 else ""
-    return f"{items[0].message}{extra}  →  /attention"
+    return f"{items[0].message[:145]}{extra}  →  /attention"
 
 
 def build_parser(subparsers):

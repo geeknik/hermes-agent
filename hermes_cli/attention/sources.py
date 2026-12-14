@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,6 +17,7 @@ class Item:
     message: str
     command: str
     revision: str = ""
+    weekly: bool = False
 
 
 def fingerprint(names: list[str]) -> str:
@@ -105,9 +107,31 @@ def _updates():
         yield Item("update", f"Last source check found {behind} commits available", "hermes update --help")
 
 
+def _extensions():
+    from hermes_cli.lifecycle import invoke_hook
+
+    seen = set()
+    for rows in invoke_hook("on_attention")[:16]:
+        if not isinstance(rows, list):
+            continue
+        for row in rows[:12]:
+            if not isinstance(row, dict) or row.keys() != {"id", "message", "command", "weekly"}:
+                continue
+            key, text, command = row["id"], row["message"], row["command"]
+            if (not isinstance(key, str) or not re.fullmatch("[a-z][a-z0-9-]{0,30}", key)
+                    or not isinstance(text, str) or not 0 < len(text) <= 220 or not text.isprintable()
+                    or not isinstance(command, str) or not re.fullmatch(r"hermes(?: [a-z][a-z0-9-]{0,30}){1,3}", command)
+                    or type(row["weekly"]) is not bool or key in seen):
+                continue
+            seen.add(key)
+            yield Item("plugin-" + key, text, command, weekly=row["weekly"])
+            if len(seen) >= 16:
+                return
+
+
 def collect() -> list[Item]:
     items = []
-    for check in (_pending, _skills, _curator, _gateway, _updates):
+    for check in (_pending, _skills, _curator, _gateway, _updates, _extensions):
         try:
             items.extend(check())
         except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError, OverflowError):

@@ -77,9 +77,9 @@ def visible(items: list[Item], *, notify: bool = False) -> list[Item]:
             if row and _hidden(row, item, now):
                 continue
             if notify:
-                if row and row[:2] == ("seen", _version(item)):
+                if row and row[0] == "seen" and (row[2] > now if item.weekly else row[1] == _version(item)):
                     continue
-                conn.execute("INSERT OR REPLACE INTO reminders VALUES (?, 'seen', ?, 0)",
-                             (item.key, _version(item)))
+                conn.execute("INSERT OR REPLACE INTO reminders VALUES (?, 'seen', ?, ?)",
+                             (item.key, _version(item), now + WEEK if item.weekly else 0))
             result.append(item)
     return result
