@@ -53,12 +53,13 @@ def _pending():
 
 
 def _skills():
+    from hermes_cli.attention.enrollment import unmanaged
     from tools import skill_usage
 
-    names = skill_usage.list_unmanaged_skill_names()
+    names = unmanaged()
     if names:
-        yield Item("unmanaged", f"{len(names)} local skills outside automatic maintenance",
-                   "hermes curator list-unmanaged", fingerprint(names))
+        yield Item("unmanaged", f"{len(names)} local skills outside automatic maintenance. Preview enrollment",
+                   "hermes curator adopt --all-unmanaged --dry-run", fingerprint(names))
     stale = [row["name"] for row in skill_usage.curated_report()
              if row.get("state") == "stale" and not row.get("pinned")]
     if stale:
