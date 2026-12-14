@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 _READ_COMMANDS = frozenset({'help', 'status', 'context', 'version', 'whoami',
                             'usage', 'insights', 'profile', 'diff', 'memory', 'kanban', 'billing',
                             'suggestions', 'bundles', 'skills'})
-_CONTROL_COMMANDS = frozenset({'title'})
+_CONTROL_COMMANDS = frozenset({'title', 'attention'})
 # Authoring/workflow commands whose messaging handler (``_command_handler_table``) runs as-is for a
 # local session: goal/loop/heartbeat state on the session's row, the review/refine forks of its
 # cached agent, the /debug summary upload, /blueprint's job creation, /pause's global estop sentinel. A turn the handler would have
@@ -50,6 +50,7 @@ _INFO_READS = frozenset({'toolsets', 'platforms'})
 # send /cron there) answers its reads, prompts and interrupts one request at a time with a deadline, and a
 # /cron run lasts as long as its job, so it keeps main's refusal whichever surface created the session.
 _OWNER_COMMANDS = frozenset({'cron'})
+_DIRECT_COMMANDS = _INFO_READS | _OWNER_COMMANDS | {'attention'}
 # Commands that move the session's goal/loop state (a saved heartbeat answers to /loop too): every viewer's cards repaint after them.
 _AUTOMATION_COMMANDS = frozenset({'goal', 'loop'})
 
@@ -447,6 +448,8 @@ def _session_workspace(runner, source):
 
 def _refuse_unsupported(connection, ref, verdict, canonical, arg, definition):
     """Raise ``unsupported_command`` (with what to use instead) for a command this session cannot run."""
+    if canonical == 'attention' and 'session:operator' not in connection.actor.capabilities:
+        raise AuthorityRefusal('permission_denied')
     if verdict == 'refused' or (verdict == 'control' and canonical in _OWNER_COMMANDS
                                 and ref.session_id in connection.subscriptions):
         raise AuthorityRefusal('unsupported_command', detail=REFUSAL_HINTS.get(
@@ -463,6 +466,14 @@ def _ask_owner(params):
     """The viewer's ``slash.exec ask_owner`` token, echoed on its command's clarify requests (``owner``)."""
     owner = params.get('ask_owner')
     return owner if isinstance(owner, str) and owner else None
+
+
+def local_attention(home: Path, arg: str | None = None) -> str:
+    """The local operator's profile, including when the gateway serves several."""
+    from gateway.run import _profile_runtime_scope
+    from hermes_cli.attention import render, startup
+    with _profile_runtime_scope(home):
+        return startup() if arg is None else render(_split(arg))
 
 
 async def execute_command(connection, ref, params, *, dispatch=False):
@@ -514,7 +525,7 @@ async def execute_command(connection, ref, params, *, dispatch=False):
         raise AuthorityRefusal('permission_denied')
     if capability != 'session:read':
         authority._require_admission_open()
-    if definition is not None and (canonical in _INFO_READS or canonical in _OWNER_COMMANDS
+    if definition is not None and (canonical in _DIRECT_COMMANDS
                                    or authority._handle(ref).execution_state == 'idle'):
         await before()  # mid-run the busy dispatcher fires it once it accepts the command (``BUSY_ACCEPTED``)
     if runner_command is not None:
@@ -529,6 +540,8 @@ async def execute_command(connection, ref, params, *, dispatch=False):
                 return _skill_directive(name, arg, live.route)
         return await asyncio.to_thread(build)
 
+    if canonical == 'attention':
+        return {'type': 'exec', 'output': await asyncio.to_thread(local_attention, home, arg)}
     if canonical in _INFO_READS:
         from gateway.session_info_reads import run_info_read
         return await run_info_read(authority, live, canonical)

@@ -74,6 +74,11 @@ def test_local_session_reads_report_this_session_and_refuse_their_write_forms(tm
                     # Name the command: an unnamed 20 s rpc timeout under load carried no evidence.
                     raise AssertionError(f'slash.exec {command!r} did not answer within the rpc bound') from None
                 out[command] = reply.get('result', {}).get('output') or reply.get('error', {}).get('message')
+            queue = home / 'pending' / 'memory'
+            queue.mkdir(parents=True, exist_ok=True)
+            (queue / '0123abcd.json').write_text('{"id":"0123abcd","summary":"private reminder"}')
+            attention = await rpc(ws, 'slash.exec', session_id=sid, command='attention all')
+            out['attention all'] = attention['result']['output']
             dispatched = await rpc(ws, 'command.dispatch', session_id=sid, name='profile', arg='')
             out['dispatch profile'] = dispatched['result']['output']
     try:
@@ -86,6 +91,8 @@ def test_local_session_reads_report_this_session_and_refuse_their_write_forms(tm
         peer.server_close()
         thread.join(timeout=5)
     # Session/account reports: this session's live agent and this profile's store.
+    assert '/memory pending' in out['attention all']
+    assert 'private reminder' not in out['attention all']
     assert 'reads-model' in out['usage'] and 'API calls: 1' in out['usage'], out['usage']
     assert '**Sessions:** 1' in out['insights'] and '**Messages:** 2' in out['insights'], out['insights']
     assert str(home) in out['profile'] and out['dispatch profile'] == out['profile'], out['profile']

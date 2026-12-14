@@ -577,6 +577,7 @@ class AuthorityConnection:
             return await self._create(params, title)
 
     async def _create(self, params, title):
+        created = False
         from gateway.session_local import commit_local_session, stage_local_session, staged_creation_follows
         from gateway.session_local_recovery import restore_local_session
         from gateway.session_local_title import resolve_titled_session, title_new_session
@@ -631,6 +632,7 @@ class AuthorityConnection:
                 await tracked_write(self.authority, partial(
                     commit_local_session, store, epoch=self.authority.epoch, receipt=receipt))
                 ref = restore_local_session(self.authority, receipt['session_id'])
+                created = True
             # `--accept-hooks`: record this launch's consent; ``resume`` below registers the hooks.
             if params.get('accept_hooks') is True:
                 from gateway.session_policy import accept_launch_hooks, restore_policy
@@ -640,7 +642,32 @@ class AuthorityConnection:
                 await tracked_write(self.authority, partial(title_new_session, self.authority, ref, title))
             if hidden:
                 await tracked_write(self.authority, partial(store.sessions.set_hidden, ref.session_id, True))
-        return await self.resume(ref, {})
+        snapshot = await self.resume(ref, {})
+        self._schedule_attention(ref, params, created, hidden)
+        return snapshot
+
+    def _schedule_attention(self, ref, params, created, hidden):
+        from gateway.session_policy import BYPASS_FIELDS
+        if (created and not hidden and params.get('source') in ('tui', 'gui')
+                and 'session:operator' in self.actor.capabilities
+                and not any(params.get(name) is True for name in BYPASS_FIELDS)):
+            self._notice_task(self._attention_notice(ref))
+
+    async def _attention_notice(self, ref):
+        from gateway.session_commands import local_attention
+        try:
+            if self.authority._handle(ref).execution_state != 'idle':
+                return
+            text = await asyncio.to_thread(local_attention, Path(self.authority.profile_id))
+            if (text and ref.session_id in self.subscriptions
+                    and self.authority._handle(ref).execution_state == 'idle'):
+                live = self.authority.sessions[ref.session_id]
+                live.event_stream.publish(ref.session_id, {
+                    'text': '/attention', 'detail': text, 'level': 'info', 'kind': 'ttl',
+                    'ttl_ms': 15000, 'key': 'maintenance.attention', 'id': 'maintenance.attention',
+                }, event_type='notification.show')
+        except Exception:
+            logger.debug('Maintenance reminder unavailable')
 
     async def ping(self, ref, params):
         if not self.actor.capabilities:
@@ -866,7 +893,10 @@ class AuthorityConnection:
     def _spawn_notice(self, ref):
         """Low-disk auto-prune question for this viewer, off the resume reply's path."""
         from gateway.run_housekeeping_disk import publish_local_auto_prune_notice
-        task = asyncio.get_running_loop().create_task(publish_local_auto_prune_notice(self.authority, ref))
+        self._notice_task(publish_local_auto_prune_notice(self.authority, ref))
+
+    def _notice_task(self, notice):
+        task = asyncio.get_running_loop().create_task(notice)
         tasks = self.__dict__.setdefault('_notice_tasks', set())
         tasks.add(task)
         task.add_done_callback(tasks.discard)
