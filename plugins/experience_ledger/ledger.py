@@ -16,7 +16,7 @@ from pathlib import Path
 
 from hermes_constants import get_hermes_home
 
-from . import automation, priorities, rollout, shadow
+from . import automation, lean, priorities, rollout, shadow
 from .hypotheses import (
     Trial, TrialError, evaluate, history, plan_identity, propose, record_replay, replays, run_suite,
 )
@@ -60,6 +60,7 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
             conn.execute("PRAGMA foreign_keys = ON")
             conn.execute(_SCHEMA)
             shadow.ensure_table(conn)
+            lean.ensure_table(conn)
             now = int(time.time())
             conn.execute("DELETE FROM turns WHERE recorded < ?", (now - 30 * 86400,))
             conn.execute("CREATE TABLE IF NOT EXISTS skill_events (id INTEGER PRIMARY KEY,"
@@ -87,6 +88,7 @@ def record(home, turn, state, elapsed_ms):
             rollout.observe(conn, turn.rollout_id, number, state)
         if turn.reads and state != "interrupted":
             turn.shadow.save(conn, number)
+        turn.lean.save(conn, number)
         conn.execute("DELETE FROM turns WHERE id <= (SELECT id FROM turns ORDER BY id DESC LIMIT 1 OFFSET 5000)")
 
 
@@ -163,8 +165,10 @@ def observations(home: Path, number: int | None = None) -> list[dict]:
     with database(home) as conn:
         return [dict(row) for row in conn.execute(
             "SELECT id, datetime(recorded, 'unixepoch') utc, state, verdict, calls, errors, reads, repeats,"
-            " edits, command_failures, test_passes, test_failures, requests, metered, tokens, elapsed_ms"
-            " FROM turns WHERE (? IS NULL OR id = ?) ORDER BY id DESC LIMIT 20", (number, number),
+            " edits, command_failures, test_passes, test_failures, requests, metered, tokens, elapsed_ms,"
+            " checks_zero_exit, checks_nonzero_exit, builds_zero_exit, builds_nonzero_exit, axiom_reports,"
+            " sorry_checks, proof FROM turns LEFT JOIN lean_turns ON turns.id = lean_turns.turn_id"
+            " WHERE (? IS NULL OR id = ?) ORDER BY id DESC LIMIT 20", (number, number),
         )]
 
 
@@ -231,6 +235,7 @@ def _week(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dict:
         "repeated_read_rate": _ratio(result["repeated_reads"], result["reads"]),
         "verified_rate": _ratio(result["verified"], result["reviewed"]),
         "skills": activity,
+        "lean": lean.report(conn, bounds),
     }
 
 
@@ -277,6 +282,16 @@ def setup_parser(parser):
     review = actions.add_parser("review", help="Record an operator assessment for one turn")
     review.add_argument("number", type=int)
     review.add_argument("verdict", choices=_VERDICTS)
+    proof = actions.add_parser("proof", help="Assess proof completion for one observed Lean turn")
+    proof.add_argument("number", type=int)
+    proof.add_argument("rating", choices=lean.PROOF_RATINGS)
+
+
+def _proof(home, args):
+    if not sys.stdin.isatty():
+        raise SystemExit("Proof review requires an interactive terminal")
+    with database(home) as conn:
+        return lean.review(conn, args.number, args.rating)
 
 
 def _record_result(home, args):
@@ -355,6 +370,7 @@ _ACTIONS = {
     "rollouts": _rollout,
     "automation": _automation,
     "review": _review,
+    "proof": _proof,
     "result": _record_result,
     "history": _history,
     "shadow": _shadow,

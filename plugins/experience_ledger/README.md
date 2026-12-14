@@ -23,6 +23,28 @@ Views do not count. No matching events gives `skills: null`. Lifetime counters
 are never used to fill gaps. Changes outside the lifecycle hooks are invisible.
 Trends alone cannot establish whether a skill caused better results.
 
+### Lean proof work
+
+Each weekly window includes a `lean` section, or `null` when no qualifying
+turns were recorded. Direct foreground `lean File.lean`, `lake env lean File.lean`
+and `lake build` commands contribute separate zero and nonzero exit counts for
+checks and builds. The checker accepts an optional `-jN` before one simple path.
+The build accepts simple targets. Shell pipelines, wrappers, background tasks
+and compound commands are excluded.
+
+For zero-exit file checks, `axiom_reports` counts visible single-line
+`#print axioms` results. `sorry_checks` counts checks showing a declaration
+warning for `sorry` or an axiom list containing `sorryAx`. Output can be
+incomplete or imitated. Inspect the declarations and dependencies yourself
+before accepting a proof. The ledger keeps only counts and the review label.
+
+Find the observation number with `hermes improve observations`. After reviewing
+the work, run `hermes improve proof 7 complete` in a terminal, replacing 7 with
+the Lean turn number. Use `incomplete` for unfinished work or `unrated` to clear
+the assessment. `proof_completion_rate` is the share of reviewed Lean turns
+marked complete. It stays `null` without these reviews. Compiler exits and the
+ordinary `review` command cannot mark a proof complete.
+
 ## Recurring patterns
 
 `hermes improve patterns` checks the retained history on demand. A finding requires three

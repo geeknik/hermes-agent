@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from hermes_constants import get_hermes_home
 
 from . import hypotheses, rollout
+from .lean import LeanCounts
 from .ledger import database, observe_skill, record, run_command, setup_parser
 from .shadow import ReadShadow
 
@@ -46,6 +47,7 @@ class Turn:
     tool_ms: int = 0
     rollout_id: str | None = None
     shadow: ReadShadow = field(default_factory=ReadShadow)
+    lean: LeanCounts = field(default_factory=LeanCounts)
 
     def tool(self, name: str, args: dict, status: str, result: object, duration_ms: int) -> None:
         self.coding |= name in _CODING
@@ -85,14 +87,16 @@ class Turn:
             self.shadow.observe(window, self.requests, result if supported else None)
 
     def command(self, command: object, result: object) -> None:
-        code = _exit_code(result)
-        if code is None:
+        foreground = _foreground_result(result)
+        if foreground is None:
             return
+        code, output = foreground
         self.command_failures += int(code != 0)
         # Only a direct runner invocation. Shell pipelines and compound commands
         # can report an unrelated exit status.
         if not isinstance(command, str) or len(command) > 4096:
             return
+        self.lean.observe(command, code, output)
         if re.fullmatch(
             r"(?:(?:python3? -m )?pytest|(?:[.]/)?scripts/run_tests[.]sh|just test|cargo test|go test|npm test)"
             r"(?: +[a-zA-Z0-9_./:=@+-]+)* *", command,
@@ -101,7 +105,7 @@ class Turn:
             self.test_failures += int(code != 0)
 
 
-def _exit_code(result: object) -> int | None:
+def _foreground_result(result: object) -> tuple[int, object] | None:
     if isinstance(result, str) and len(result) <= 131072:
         try:
             result = json.loads(result)
@@ -112,7 +116,7 @@ def _exit_code(result: object) -> int | None:
     if not isinstance(result, dict) or "session_id" in result:
         return None
     code = result.get("exit_code")
-    return code if type(code) is int else None
+    return (code, result.get("output")) if type(code) is int else None
 
 
 class Observer:
