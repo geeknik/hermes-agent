@@ -1594,6 +1594,12 @@ In a chat session, `/bundles` lists installed bundles and `/<bundle-name>` loads
 
 Use `hermes attention` or `/attention` to see pending decisions and suggested commands.
 The report reads local evidence. It never approves proposals or runs the suggested commands.
+Stale reminders show unpinned skills from the current inventory. Budget and review
+reminders describe the last recorded report or review and can persist after manual
+repairs until the next run. A skipped skill can appear alongside a successful review
+of another skill. Skill lists show up to three short identifiers. Use `hermes curator status`
+for the full inventory and report location.
+
 New interactive sessions briefly mention changed items. Sessions sharing a profile
 also share notification settings in `attention.sqlite3`. The file stores IDs,
 fingerprints and reminder preferences without proposal text.

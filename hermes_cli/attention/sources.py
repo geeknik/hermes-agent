@@ -56,6 +56,22 @@ def _pending():
             yield Item(kind, f"Pending {label} changes to review: {count}{advice}", f"/{kind} pending", fingerprint(names))
 
 
+def _skill_label(name: str) -> str:
+    return name if re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", name) else "(name hidden)"
+
+
+def _preview(names: list[str]) -> str:
+    shown = _skill_label(names[0])
+    count = 1
+    for name in names[1:3]:
+        label = _skill_label(name)
+        if len(shown) + len(label) + 2 > 64:
+            break
+        shown += f", {label}"
+        count += 1
+    return shown + (f" and {len(names) - count} more" if len(names) > count else "")
+
+
 def _skills():
     from hermes_cli.attention.enrollment import unmanaged
     from tools import skill_usage
@@ -71,7 +87,8 @@ def _skills():
     stale = [row["name"] for row in skill_usage.curated_report()
              if row.get("state") == "stale" and not row.get("pinned")]
     if stale:
-        yield Item("stale", f"{len(stale)} stale skills may be archived. Review before pinning",
+        noun = "skill" if len(stale) == 1 else "skills"
+        yield Item("stale", f"{len(stale)} stale {noun} ({_preview(stale)}) may be archived. Review before pinning",
                    "hermes curator status", fingerprint(stale))
 
 
@@ -83,15 +100,49 @@ def _report_issues(folder: str):
         return
     report = _cached(path / "run.json", 2_000_000)
     rows = report.get("curation_metrics", {}).get("skills", [])
-    for key, field, limit, advice in (
-        ("conflicts", "open_conflicts", 0, "unresolved questions"),
-        ("oversized", "body_chars", 24000, "bodies over the 24,000-character budget"),
-    ):
-        affected = [r["skill"] for r in rows if isinstance(r, dict) and isinstance(r.get("skill"), str)
-                    and type(r.get(field)) is int and r[field] > limit]
-        if affected:
-            yield Item(key, f"Last curator report found {advice} in {len(affected)} skills. Check the report path",
-                       "hermes curator status", fingerprint(affected))
+    for key, field, limit in (("conflicts", "open_conflicts", 0), ("oversized", "body_chars", 24000)):
+        affected = {r["skill"]: r[field] for r in rows if isinstance(r, dict) and isinstance(r.get("skill"), str)
+                    and type(r.get(field)) is int and limit < r[field] <= 2**63 - 1}
+        if not affected:
+            continue
+        names = sorted(affected, key=affected.__getitem__, reverse=True)
+        noun = "skill" if len(names) == 1 else "skills"
+        if key == "oversized":
+            size = f"{affected[names[0]]:,} characters"
+            detail = f"over the {limit:,}-character body limit ({'largest ' if len(names) > 1 else ''}{size})"
+        else:
+            detail = "with unresolved questions"
+        message = f"Last report found {len(names)} {noun} ({_preview(names)}) {detail}"
+        yield Item(key, message, "hermes curator status", fingerprint(names))
+
+
+def _revision_issue(summary: str) -> str:
+    # The library summary can contain arbitrary model prose. Only render known
+    # outcomes from the final revision suffix emitted by the curator.
+    summary = summary[-4096:]
+    _, marker, revision = summary.rpartition("; revision: ")
+    issues = []
+    if summary.partition("; llm: ")[2].startswith(("error (", "error: ", "AIAgent import failed")):
+        issues.append("Last library review failed")
+    if not marker:
+        return ". ".join(issues)
+    for part in revision.split("; ", 3)[:3]:
+        name, _, reason = part.partition(": ")
+        if part == "revision failed":
+            issues.append("Last revision failed")
+        elif name.startswith("skipped "):
+            if not re.fullmatch(
+                r"(?:invalid or unreadable (?:references|skill body|evaluations)|"
+                r"(?:references|skill body|evaluations) over the (?:120,000|24,000)-character budget)", reason
+            ):
+                reason = "check review inputs"
+            issues.append(f"Last review skipped {_skill_label(name[8:])} ({reason})")
+        elif issues and re.fullmatch(r"[1-9][0-9]{0,6} more skipped", part):
+            issues[-1] += f" and {part}"
+        elif reason in ("blocked", "skill write blocked by approval policy", "model unavailable",
+                        "skill or evaluation inputs could not be read"):
+            issues.append(f"Last review of {_skill_label(name)} ({reason})")
+    return ". ".join(issues)
 
 
 def _curator():
@@ -105,9 +156,9 @@ def _curator():
     last = state.get("last_run_at")
     if last and time.time() - datetime.fromisoformat(last).timestamp() > curator.get_interval_hours() * 3600:
         yield Item("overdue", "Curator interval elapsed. Check gateway and idle time", "hermes curator status")
-    summary = state.get("last_run_summary") or ""
-    if any(word in summary for word in ("failed", "invalid or unreadable", "character budget", "blocked")):
-        yield Item("revision", "Curator reported a failed or blocked review", "hermes curator status")
+    issue = _revision_issue(state.get("last_run_summary") or "")
+    if issue:
+        yield Item("revision", issue, "hermes curator status", fingerprint([issue]))
     if state.get("last_report_path"):
         yield from _report_issues(state["last_report_path"])
 

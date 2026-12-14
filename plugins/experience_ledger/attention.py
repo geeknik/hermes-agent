@@ -33,7 +33,8 @@ def _digest(current: dict, previous: dict):
         parts.append("no operator reviews")
     summary = ", ".join(parts)
     if current["skills"]:
-        summary += f', {current["skills"]["patches"]} edits across {current["skills"]["uses"]} skill loads'
+        edits, loads = current["skills"]["patches"], current["skills"]["uses"]
+        summary += f", {edits} skill edit{'s' if edits != 1 else ''}, {loads} skill load{'s' if loads != 1 else ''}"
     if not previous["turns"]:
         summary += ". No prior coding sample"
     yield _item("coding", summary, weekly=True)
@@ -64,7 +65,7 @@ def _advice(conn: sqlite3.Connection):
     if "hypotheses" in tables:
         pending = conn.execute("SELECT count(*) FROM hypotheses WHERE state='proposed'").fetchone()[0]
         if pending:
-            yield _item("plans", f"{pending} open coding experiments to inspect", "history")
+            yield _item("plans", f"{pending} open coding experiment{'s' if pending != 1 else ''} to inspect", "history")
     if {"lean_turns", "skill_events"} <= tables:
         end = int(time.time())
         yield from _recommend(conn, end)

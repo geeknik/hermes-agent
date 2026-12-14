@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 from hermes_constants import get_hermes_home
 from plugins.experience_ledger import Turn, register
-from plugins.experience_ledger.ledger import database, record
+from plugins.experience_ledger.ledger import database, observe_skill, record
 from plugins.experience_ledger import automation
 from plugins.experience_ledger.attention import attention
 
@@ -37,3 +37,11 @@ def test_read_only_digest_and_threshold():
     assert {r["id"] for r in report()} == {"coding", "budget", "regression"}
     with database(home) as conn:
         assert automation.status(conn)["last_attempt"] is None
+
+
+def test_skill_edits_and_loads_are_independent_counts():
+    observe_skill("patched", "alpha")
+    assert "1 skill edit, 0 skill loads" in next(row["message"] for row in attention() if row["id"] == "coding")
+    observe_skill("edited", "alpha")
+    observe_skill("loaded", "beta")
+    assert "2 skill edits, 1 skill load" in next(row["message"] for row in attention() if row["id"] == "coding")

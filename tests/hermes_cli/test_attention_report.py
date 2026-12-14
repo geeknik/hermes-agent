@@ -6,20 +6,50 @@ from hermes_cli.attention import render
 from hermes_constants import get_hermes_home
 
 
-def test_report_and_plugin_problems_use_only_counts():
+def test_report_names_oversized_skills_without_showing_private_payloads():
     home = get_hermes_home()
     report = home / "logs" / "curator" / "20261212-010101"
     report.mkdir(parents=True)
     (home / "skills").mkdir(exist_ok=True)
     (home / "skills" / ".curator_state").write_text(json.dumps({"last_report_path": str(report)}))
     (report / "run.json").write_text(json.dumps({"curation_metrics": {"skills": [
-        {"skill": "private-skill", "body_chars": 24001, "open_conflicts": 1}]}}))
+        {"skill": "example-local", "body_chars": 48411, "open_conflicts": 1}]}}))
     cache = home / "plugin-update-checks"
     cache.mkdir(exist_ok=True)
     (cache / "auto-apply.json").write_text('{"private-plugin":["failed","v2"]}')
     output = render(["all"])
     assert "unresolved questions" in output and "24,000" in output and "Plugin updates" in output
     assert "private-" not in output
+    assert "example-local" in output and "48,411" in output and "1 skills" not in output
+
+
+def test_revision_distinguishes_skipped_inputs_from_failure():
+    root = get_hermes_home() / "skills"
+    root.mkdir(exist_ok=True)
+
+    def review(summary):
+        state = {"last_run_summary": "auto: no changes; llm: skipped (consolidation off); revision: " + summary}
+        (root / ".curator_state").write_text(json.dumps(state))
+        return {row["id"]: row["message"] for row in json.loads(render(["--json"]))}.get("revision")
+
+    skipped = review("alpha: no change; skipped beta: references over the 120,000-character budget; 2 more skipped")
+    assert "skipped beta" in skipped and "references" in skipped and "120,000" in skipped
+    assert "2 more" in skipped and "failed" not in skipped
+    assert "failed" in review("revision failed")
+    assert "approval policy" in review("beta: skill write blocked by approval policy")
+    assert review("failed-checks: no change") is None
+    assert "private" not in review("skipped private/path: invalid or unreadable skill body")
+
+
+def test_stale_preview_omits_pinned_skills_and_unsafe_names(monkeypatch):
+    from tools import skill_usage
+
+    rows = [{"name": name, "state": "stale"} for name in ("alpha", "beta", "private\ntext", "x" * 512)]
+    rows.append({"name": "pinned", "state": "stale", "pinned": True})
+    monkeypatch.setattr(skill_usage, "curated_report", lambda: rows)
+    message = next(row["message"] for row in json.loads(render(["--json"])) if row["id"] == "stale")
+    assert "4 stale skills" in message and "alpha" in message and "beta" in message
+    assert "private" not in message and "pinned" not in message and len(message) <= 145
 
 
 def test_exclusion_removes_the_reminder_without_adoption():
