@@ -430,6 +430,7 @@ class CLITuiRuntimeMixin:
             self._print_random_tip()
 
         if sys.stdin.isatty() and sys.stdout.isatty():
+            self._show_attention_notice()
             try:
                 from hermes_cli.plugins import invoke_hook
                 invoke_hook("on_cli_startup")
@@ -444,6 +445,16 @@ class CLITuiRuntimeMixin:
                 f"[bold {_accent_hex()}]{t('cli.tui.activated_skills_label')}[/] {', '.join(_skills_for_line)}")
             self._startup_skills_line_shown = True
         self._console_print()
+
+    def _show_attention_notice(self) -> None:
+        if self._resumed:
+            return
+        try:
+            from hermes_cli.attention import startup
+            if notice := startup():
+                self._console_print(notice, markup=False)
+        except Exception:
+            logger.debug("Maintenance reminder unavailable")
 
     def _tui_startup_prewarm_and_warnings(self, _welcome_skin):
         """Idle-window prewarms (picker cache, agent runtime imports) plus the redaction-off and OpenClaw-residue banners."""

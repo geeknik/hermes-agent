@@ -45,6 +45,35 @@ def test_dispatch_return_semantics_and_side_effects():
         assert c.process_command("/update") is True
 
 
+def test_attention_stays_local_and_preserves_item_ids():
+    from hermes_cli.commands import GATEWAY_KNOWN_COMMANDS, resolve_command
+
+    assert resolve_command("attention").cli_only
+    assert "attention" not in GATEWAY_KNOWN_COMMANDS
+    c = _cli()
+    c._console_print = MagicMock()
+    with patch("hermes_cli.attention.render", return_value="Item [pending]") as render:
+        assert c.process_command("/attention snooze AbC") is True
+        render.assert_called_once_with(["snooze", "AbC"])
+        c._console_print.assert_called_once_with("Item [pending]", markup=False)
+        assert c.process_command('/attention ignore "broken') is True
+        assert render.call_count == 1
+
+
+def test_interactive_attention_skips_resumes_and_empty_reports():
+    c = _cli()
+    c._console_print = MagicMock()
+    with patch("hermes_cli.attention.startup", side_effect=["", "Check /attention"]) as startup:
+        c._resumed = True
+        c._show_attention_notice()
+        startup.assert_not_called()
+        c._resumed = False
+        c._show_attention_notice()
+        c._console_print.assert_not_called()
+        c._show_attention_notice()
+        c._console_print.assert_called_once_with("Check /attention", markup=False)
+
+
 def test_unknown_command_falls_through():
     c = _cli()
     c._console_print = MagicMock()

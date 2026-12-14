@@ -1060,6 +1060,15 @@ class CLICommandsMixin(CLICommandsSessionToolsMixin, CLIHandoffMixin):
             # returns and runs it as a normal agent turn.
             self._pending_agent_seed = seed
 
+    def _handle_attention_command(self, cmd: str) -> None:
+        from hermes_cli.attention import render
+        try:
+            args = shlex.split(_command_arg(cmd))
+        except ValueError:
+            self._console_print("Check the quotes in /attention.")
+            return
+        self._console_print(render(args), markup=False)
+
     def _handle_curator_command(self, cmd: str):
         """Handle /curator — delegates to hermes_cli.curator so the CLI and the `hermes curator`
         subcommand share the same handler set."""
