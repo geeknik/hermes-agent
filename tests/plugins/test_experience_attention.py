@@ -1,0 +1,25 @@
+from types import SimpleNamespace
+
+from hermes_constants import get_hermes_home
+from plugins.experience_ledger import Turn, register
+from plugins.experience_ledger.ledger import database, record
+from plugins.experience_ledger import automation
+
+
+def test_read_only_digest_and_threshold():
+    home = get_hermes_home()
+    hooks = {}
+    register(SimpleNamespace(register_hook=hooks.__setitem__, register_cli_command=lambda **kwargs: None))
+    report = hooks["on_attention"]
+    assert report() == []
+    record(home, Turn("prior", calls=20), "completed", 1)
+    with database(home) as conn:
+        conn.execute("UPDATE turns SET recorded=recorded-604801")
+        automation.status(conn)
+        conn.execute("UPDATE automation SET decision='awaiting_budget'")
+    record(home, Turn("current", calls=19, errors=1), "completed", 1)
+    assert {r["id"] for r in report()} == {"coding", "budget"}
+    record(home, Turn("current", calls=1), "completed", 1)
+    assert {r["id"] for r in report()} == {"coding", "budget", "regression"}
+    with database(home) as conn:
+        assert automation.status(conn)["last_attempt"] is None
