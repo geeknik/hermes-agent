@@ -27,6 +27,25 @@ def _wait_on_event(tag: str, started: threading.Event, release: threading.Event,
     release.wait(timeout=10.0)
 
 
+def test_attention_discards_timed_out_advice_and_keeps_other_reports(monkeypatch):
+    monkeypatch.setattr(plugins_mod, "_resolve_hook_callback_timeout", lambda: 0.05)
+    release = threading.Event()
+    manager = PluginManager()
+    slow = PluginContext(PluginManifest(name="slow-advice"), manager)
+    fast = PluginContext(PluginManifest(name="local-advice"), manager)
+
+    def delayed():
+        release.wait(timeout=1)
+        return ["late"]
+
+    slow.register_hook("on_attention", delayed)
+    fast.register_hook("on_attention", lambda: ["ready"])
+    try:
+        assert manager.invoke_hook("on_attention") == [["ready"]]
+    finally:
+        release.set()
+
+
 def _make_stub_agent():
     guardrail_decision = SimpleNamespace(allows_execution=True)
     return SimpleNamespace(

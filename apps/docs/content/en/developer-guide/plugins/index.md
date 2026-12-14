@@ -1964,6 +1964,7 @@ Every name in `hermes_cli.plugins.VALID_HOOKS` has at least one core fire site. 
 | `on_session_delete` | `session_retention.py` `emit_session_deleted` |
 | `on_session_open` | `gateway/session_open.py` `_Open._deliver` |
 | `on_skill_lifecycle` | `tools/skill_usage.py` `_emit_skill_lifecycle` |
+| `on_attention` | `hermes_cli/attention/sources.py` `_extensions` requests local operator advice. Return a list of up to 12 objects with exactly `id` (lowercase slug), `message` (up to 220 printable characters), `command` (display-only Hermes subcommand without flags), and `weekly` (boolean). Use stable, unique IDs. Read local state only, omit private content, and never start jobs or call a model. Python plugins only. |
 | `subagent_start` | `agent/subagents/spawn.py` `_build_child_agent` |
 | `subagent_stop` | `agent/subagents/results.py` `_fire_subagent_stop_hooks` |
 | `pre_gateway_dispatch` | `gateway/run_inbound_hooks.py` `GatewayInboundHooksMixin._hm_pre_gateway_dispatch_hook`; webhook and relay ingress: `gateway/platforms/webhook_ingress.py` `_admit_once` |
