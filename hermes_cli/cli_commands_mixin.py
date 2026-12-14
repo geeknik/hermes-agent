@@ -19,6 +19,7 @@ import time
 import uuid
 from contextlib import redirect_stdout, suppress
 from io import StringIO
+from collections.abc import Callable
 from datetime import datetime
 from urllib.parse import urlparse
 
@@ -388,6 +389,8 @@ _BROWSER_SUBCOMMANDS = {
 
 class CLICommandsMixin(CLICommandsSessionToolsMixin, CLIHandoffMixin):
     """Mixin holding the interactive-CLI slash-command handlers."""
+
+    _console_print: Callable[..., None]  # Provided by the stream mixin.
 
     # ---- /rollback ------------------------------------------------------------------------
     def _checkpoint_manager(self, disabled_lines):

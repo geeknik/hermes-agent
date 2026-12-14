@@ -667,7 +667,7 @@ class AuthorityConnection:
                     'ttl_ms': 15000, 'key': 'maintenance.attention', 'id': 'maintenance.attention',
                 }, event_type='notification.show')
         except Exception:
-            logger.debug('Maintenance reminder unavailable')
+            logger.debug('Maintenance reminder unavailable', exc_info=True)
 
     async def ping(self, ref, params):
         if not self.actor.capabilities:

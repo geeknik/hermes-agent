@@ -18,6 +18,7 @@ from agent.i18n import t
 from agent.interrupt_compat import request_hard_interrupt
 from agent import terminal_image
 from contextlib import suppress
+from collections.abc import Callable
 from hermes_constants import get_hermes_home
 from prompt_toolkit.application import Application
 from rich.markup import escape as _escape
@@ -52,6 +53,9 @@ def _terminal_hangup_probe():
 
 class CLITuiRuntimeMixin:
     """Classic-TUI run loop phases: input processing, after-turn bookkeeping, startup banner/prewarm/maintenance, prompt_toolkit application build, signal handlers and shutdown."""
+
+    _console_print: Callable[..., None]  # Provided by the stream mixin.
+    _resumed: bool
 
     def _tui_process_loop(self):
         """REPL worker thread: drain ``_pending_input``, run idle housekeeping, dispatch each input."""
@@ -454,7 +458,7 @@ class CLITuiRuntimeMixin:
             if notice := startup():
                 self._console_print(notice, markup=False)
         except Exception:
-            logger.debug("Maintenance reminder unavailable")
+            logger.debug("Maintenance reminder unavailable", exc_info=True)
 
     def _tui_startup_prewarm_and_warnings(self, _welcome_skin):
         """Idle-window prewarms (picker cache, agent runtime imports) plus the redaction-off and OpenClaw-residue banners."""

@@ -2460,10 +2460,8 @@ def cmd_console(args):
     return run_console_repl()
 
 
-# Top-level subcommands known WITHOUT plugin discovery (which costs 500ms+ of
-# eager plugin imports). Keep in sync with the add_parser calls in
-# _build_cli_parser: a missing entry only costs a one-time discovery; an extra
-# entry would let a plugin command silently fail to parse.
+# Match _build_cli_parser to skip costly plugin discovery for built-ins.
+# An extra entry here would hide a real plugin command.
 _BUILTIN_SUBCOMMANDS = frozenset(
     {
         "acp", "approvals", "attention", "auth", "backup", "bundles", "checkpoints", "cloud", "codex-runtime", "completion",

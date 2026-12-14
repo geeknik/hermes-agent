@@ -476,6 +476,16 @@ def local_attention(home: Path, arg: str | None = None) -> str:
         return startup() if arg is None else render(_split(arg))
 
 
+async def _direct_command(authority, live, canonical, arg):
+    if canonical == 'attention':
+        return {'type': 'exec', 'output': await asyncio.to_thread(local_attention, Path(authority.profile_id), arg)}
+    if canonical in _INFO_READS:
+        from gateway.session_info_reads import run_info_read
+        return await run_info_read(authority, live, canonical)
+    from gateway.session_cron_commands import run_cron
+    return await run_cron(authority, arg)
+
+
 async def execute_command(connection, ref, params, *, dispatch=False):
     authority, actor = connection.authority, connection.actor
     authority.authorize(actor, ref, 'session:read')
@@ -540,14 +550,8 @@ async def execute_command(connection, ref, params, *, dispatch=False):
                 return _skill_directive(name, arg, live.route)
         return await asyncio.to_thread(build)
 
-    if canonical == 'attention':
-        return {'type': 'exec', 'output': await asyncio.to_thread(local_attention, home, arg)}
-    if canonical in _INFO_READS:
-        from gateway.session_info_reads import run_info_read
-        return await run_info_read(authority, live, canonical)
-    if canonical in _OWNER_COMMANDS:
-        from gateway.session_cron_commands import run_cron
-        return await run_cron(authority, arg)
+    if canonical in _DIRECT_COMMANDS:
+        return await _direct_command(authority, live, canonical, arg)
 
     from gateway.platforms.base import MessageEvent
     from gateway.session_command_sink import capture
