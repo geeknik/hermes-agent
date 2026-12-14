@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import os
 import sqlite3
 import sys
@@ -22,6 +24,8 @@ from .hypotheses import (
 _VERDICTS = ("verified", "rejected", "needs_correction", "unrated")
 _MIN_TURNS = 3
 _MIN_GROUPS = 2
+_WEEK = 7 * 86400
+_LOG = logging.getLogger(__name__)
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS turns (
     id INTEGER PRIMARY KEY AUTOINCREMENT, recorded INTEGER NOT NULL,
@@ -56,7 +60,12 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
             conn.execute("PRAGMA foreign_keys = ON")
             conn.execute(_SCHEMA)
             shadow.ensure_table(conn)
-            conn.execute("DELETE FROM turns WHERE recorded < ?", (int(time.time()) - 30 * 86400,))
+            now = int(time.time())
+            conn.execute("DELETE FROM turns WHERE recorded < ?", (now - 30 * 86400,))
+            conn.execute("CREATE TABLE IF NOT EXISTS skill_events (id INTEGER PRIMARY KEY,"
+                         " recorded INTEGER NOT NULL, tag BLOB NOT NULL, patch INTEGER NOT NULL)")
+            conn.execute("CREATE INDEX IF NOT EXISTS skill_time ON skill_events(recorded)")
+            conn.execute("DELETE FROM skill_events WHERE recorded <= ?", (now - 2 * _WEEK,))
             yield conn
     finally:
         conn.close()
@@ -169,9 +178,75 @@ def rate(home: Path, number: int, verdict: str) -> dict:
     return {"id": number, "verdict": verdict}
 
 
+def _skill_tag(conn: sqlite3.Connection, name: str) -> bytes:
+    if not isinstance(name, str) or not 1 <= len(name) <= 512:
+        raise ValueError("Invalid skill name")
+    conn.execute("CREATE TABLE IF NOT EXISTS skill_salt (id INTEGER PRIMARY KEY, salt BLOB NOT NULL)")
+    conn.execute("INSERT OR IGNORE INTO skill_salt VALUES (1, randomblob(32))")
+    salt = conn.execute("SELECT salt FROM skill_salt WHERE id = 1").fetchone()[0]
+    return hashlib.blake2b(name.encode(), key=salt, digest_size=16).digest()
+
+
+def observe_skill(action: str = "", skill_name: str = "", **kwargs) -> None:
+    if action not in ("loaded", "patched", "edited"):
+        return
+    try:
+        with database(get_hermes_home()) as conn:
+            tag = _skill_tag(conn, skill_name)
+            conn.execute("INSERT INTO skill_events(recorded, tag, patch) VALUES (?, ?, ?)",
+                         (int(time.time()), tag, int(action != "loaded")))
+            conn.execute("DELETE FROM skill_events WHERE id <= (SELECT max(id) - 10000 FROM skill_events)")
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        _LOG.warning("Skipped skill observation (%s)", type(exc).__name__)
+
+
+def _ratio(count: int, total: int) -> float | None:
+    return round(count / total, 4) if total else None
+
+
+def _week(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dict:
+    bounds = (end - _WEEK, end)
+    row = conn.execute(
+        "SELECT count(*) turns, min(recorded) first_turn, max(recorded) last_turn,"
+        " total(calls) tool_calls, total(errors) tool_errors, total(reads) reads,"
+        " total(repeats) repeated_reads, total(command_failures) nonzero_exits,"
+        " total(test_passes) test_runs_zero_exit, total(test_failures) test_runs_nonzero_exit,"
+        " total(verdict != 'unrated') reviewed, total(verdict = 'verified') verified"
+        " FROM turns WHERE recorded > ? AND recorded <= ?", bounds,
+    ).fetchone()
+    result = {key: int(row[key]) for key in row.keys() if key not in ("first_turn", "last_turn")}
+    skills = conn.execute(
+        "SELECT count(*) events, sum(patch) patches, min(recorded) first_event, max(recorded) last_event"
+        " FROM skill_events WHERE recorded > ? AND recorded <= ? AND (? IS NULL OR tag = ?)",
+        (*bounds, tag, tag),
+    ).fetchone()
+    activity = None
+    if skills["events"]:
+        uses = skills["events"] - skills["patches"]
+        activity = {**dict(skills), "uses": uses, "patches_per_use": _ratio(skills["patches"], uses)}
+    return {
+        "after": bounds[0], "through": end, "first_turn": row["first_turn"], "last_turn": row["last_turn"],
+        **result,
+        "tool_error_rate": _ratio(result["tool_errors"], result["tool_calls"]),
+        "repeated_read_rate": _ratio(result["repeated_reads"], result["reads"]),
+        "verified_rate": _ratio(result["verified"], result["reviewed"]),
+        "skills": activity,
+    }
+
+
+def _weekly(home: Path, args) -> dict:
+    with database(home) as conn:
+        end = int(time.time())
+        tag = _skill_tag(conn, args.skill) if args.skill is not None else None
+        return {"skill_filter": args.skill, "current": _week(conn, end, tag),
+                "previous": _week(conn, end - _WEEK, tag)}
+
+
 def setup_parser(parser):
     actions = parser.add_subparsers(dest="improve_action")
     actions.add_parser("status", help="Aggregate coding measurements over up to 30 days")
+    weekly = actions.add_parser("weekly", help="Compare the last seven days with the preceding seven")
+    weekly.add_argument("--skill", help="Limit skill activity to one exact name. Coding totals stay profile-wide.")
     actions.add_parser("rollouts", help="Show active and retired coding hints")
     actions.add_parser("promote", help="Enable a proven CLI coding hint").add_argument("hypothesis_id")
     actions.add_parser("rollback", help="Stop the selected CLI coding hint").add_argument("hypothesis_id")
@@ -288,6 +363,7 @@ _ACTIONS = {
     "observations": lambda home, args: observations(home, args.number),
     "patterns": lambda home, args: patterns(home),
     "status": lambda home, args: status(home),
+    "weekly": _weekly,
 }
 
 

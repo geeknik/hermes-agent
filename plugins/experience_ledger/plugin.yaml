@@ -1,8 +1,9 @@
 name: experience_ledger
-version: 0.3.0
+version: 0.4.0
 description: "Local coding turn measurements, trial proposals and operator review via hermes improve."
 provides_hooks:
   - on_cli_startup
+  - on_skill_lifecycle
   - pre_llm_call
   - post_api_request
   - post_tool_call

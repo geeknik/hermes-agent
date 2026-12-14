@@ -1,12 +1,72 @@
 """Profile isolation, measurement semantics and retention for the coding observer."""
 
+import argparse
+import json
+import time
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 
 from hermes_constants import get_hermes_home
-from plugins.experience_ledger import Observer, Turn
+from plugins.experience_ledger import Observer, Turn, ledger, register
 from plugins.experience_ledger.ledger import database, observations, patterns, rate, record, status
+
+
+def test_weekly_windows_and_skill_scope(monkeypatch, capsys, tmp_path):
+    hooks, cli = {}, {}
+    register(SimpleNamespace(register_hook=hooks.__setitem__, register_cli_command=cli.update))
+    parser = argparse.ArgumentParser()
+    cli["setup_fn"](parser)
+    home = get_hermes_home()
+    now = int(time.time())
+    week = 7 * 86400
+    clock = SimpleNamespace(time=lambda: stamp)
+    monkeypatch.setattr(ledger, "time", clock)
+    for stamp in (now - 2 * week, now - week, now, now + 1):
+        record(home, Turn("group", calls=4, errors=1, reads=2, repeats=1, test_passes=1), "completed", 1)
+        hooks["on_skill_lifecycle"](action="loaded", skill_name="private-skill")
+    stamp = now
+    for action in ("patched", "edited", "viewed"):
+        hooks["on_skill_lifecycle"](action=action, skill_name="private-skill")
+    hooks["on_skill_lifecycle"](action="loaded", skill_name="other")
+    rate(home, 3, "verified")
+
+    def report(*args):
+        cli["handler_fn"](parser.parse_args(["weekly", *args]))
+        return json.loads(capsys.readouterr().out)
+
+    assert report()["current"]["skills"]["patches_per_use"] == 1
+    data = report("--skill", "private-skill")
+    current, previous = data["current"], data["previous"]
+    assert current["turns"] == previous["turns"] == 1
+    assert current["tool_error_rate"] == 0.25
+    assert current["repeated_read_rate"] == 0.5
+    assert current["test_runs_zero_exit"] == 1
+    assert current["verified_rate"] == 1
+    assert previous["verified_rate"] is None
+    assert current["skills"]["patches_per_use"] == 2
+    assert previous["skills"]["patches_per_use"] == 0
+    assert report("--skill", "missing")["current"]["skills"] is None
+    assert b"private-skill" not in (home / "experience-ledger" / "turns.sqlite3").read_bytes()
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    empty = report()["current"]
+    assert empty["skills"] is None and empty["turns"] == 0
+    assert empty["tool_error_rate"] is None and empty["repeated_read_rate"] is None
+
+
+def test_patch_without_load_has_no_rate_and_expires(monkeypatch):
+    home = get_hermes_home()
+    now = int(time.time())
+    monkeypatch.setattr(ledger, "time", SimpleNamespace(time=lambda: now))
+    ledger.observe_skill(action="loaded", skill_name="")
+    ledger.observe_skill(action="loaded", skill_name="x" * 513)
+    ledger.observe_skill(action="patched", skill_name="example")
+    activity = ledger._weekly(home, SimpleNamespace(skill=None))["current"]["skills"]
+    assert (activity["uses"], activity["patches"], activity["patches_per_use"]) == (0, 1, None)
+    now += 14 * 86400
+    with database(home) as conn:
+        assert conn.execute("SELECT count(*) FROM skill_events").fetchone()[0] == 0
 
 
 def test_coding_turn_does_not_self_verify_or_store_content():

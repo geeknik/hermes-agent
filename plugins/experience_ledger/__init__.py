@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from hermes_constants import get_hermes_home
 
 from . import hypotheses, rollout
-from .ledger import database, record, run_command, setup_parser
+from .ledger import database, observe_skill, record, run_command, setup_parser
 from .shadow import ReadShadow
 
 _LOG = logging.getLogger(__name__)
@@ -302,6 +302,7 @@ def _offer_notice(home):
 def register(ctx):
     observer = Observer()
     ctx.register_hook("on_cli_startup", _startup)
+    ctx.register_hook("on_skill_lifecycle", observe_skill)
     ctx.register_hook("pre_llm_call", observer.begin)
     ctx.register_hook("post_api_request", observer.api)
     ctx.register_hook("post_tool_call", observer.tool)

@@ -5,6 +5,24 @@ Start a new session. Use `hermes improve status` to see totals and
 `hermes improve observations` for the 20 most recent turns in UTC.
 The CLI commands require in-process plugin discovery.
 
+## Weekly comparisons
+
+Run `hermes improve weekly` to compare the latest 168 hours with the preceding
+168 hours. Each window excludes `after` and includes `through` (Unix seconds).
+Check the counts and first and last observation times before comparing rates.
+The report uses retained turns, including interruptions. Tool error rates use
+all tool calls, repeated read rates use successful reads, and verified rates
+use only operator-reviewed turns. Test exits are separate from human verdicts.
+Rates are fractions. A missing denominator gives `null`.
+
+Use `hermes improve weekly --skill example` to filter only the skill totals by
+exact name. Coding outcomes remain profile-wide. Skill activity starts when a
+process loads this version of the plugin. Each observed load counts as one use,
+and patches and edits count as changes, including supporting file updates.
+Views do not count. No matching events gives `skills: null`. Lifetime counters
+are never used to fill gaps. Changes outside the lifecycle hooks are invisible.
+Trends alone cannot establish whether a skill caused better results.
+
 ## Recurring patterns
 
 `hermes improve patterns` checks the retained history on demand. A finding requires three
@@ -46,9 +64,12 @@ use `hermes improve review 7 verified` in a terminal with the observation number
 Other choices are `needs_correction`, `rejected` and `unrated`. These are local assessments.
 They confer no authority to change agent behavior.
 
-Each profile stores up to 5,000 rows in `experience-ledger/turns.sqlite3` under its Hermes
-home. Access prunes rows older than 30 days. Only numeric measurements, a pseudonymous
-session group, timing and outcome labels persist. Interrupted processes and busy databases
+Each profile stores up to 5,000 turns in `experience-ledger/turns.sqlite3` under its Hermes
+home. Access prunes turns older than 30 days and skill events outside the past 14 days.
+Up to 10,000 skill events retain a timestamp, a change flag and a profile-specific digest
+instead of the skill name. The digest key stays in the local database. Turn records contain
+numeric measurements, a pseudonymous session group, timing and outcome labels.
+Interrupted processes and busy databases
 can cause missing observations. Disable collection with `hermes plugins disable experience_ledger`.
 
 ## Paired trials
