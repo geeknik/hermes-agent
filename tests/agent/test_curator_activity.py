@@ -54,3 +54,34 @@ def test_recent_view_activity_prevents_false_stale_transition(curator_modules, m
 
     assert counts["marked_stale"] == 0
     assert skill_usage.get_record("recently-viewed")["state"] == "active"
+
+
+def test_research_retention_uses_category_or_exact_configured_name(curator_modules, monkeypatch):
+    home, usage, curator = curator_modules
+    monkeypatch.setattr(curator, "_load_config", lambda: {
+        "research_skills": ["special"], "stale_after_days": 30, "archive_after_days": 90,
+    })
+    start = datetime.now(UTC)
+    for name in ("nested", "special", "special-other"):
+        _write_skill(home / "skills" / ("research" if name == "nested" else "general"), name)
+        usage.record_created(name, agent_created=True)
+    assert curator.apply_automatic_transitions(now=start + timedelta(days=31))["marked_stale"] == 1
+    counts = curator.apply_automatic_transitions(now=start + timedelta(days=91))
+    assert counts["archived"] == 1 and counts["marked_stale"] == 2
+    assert usage.get_record("special-other")["state"] == "archived"
+    assert curator.apply_automatic_transitions(now=start + timedelta(days=366))["archived"] == 2
+
+
+def test_never_used_adopted_and_legacy_skills_require_review(curator_modules):
+    home, usage, curator = curator_modules
+    for name in ("adopted", "legacy", "used"):
+        _write_skill(home / "skills", name)
+        assert usage.adopt_skill(name)[0]
+    data = usage.load_usage()
+    data["legacy"].pop("adopted", None)
+    data["used"]["use_count"] = 1
+    usage.save_usage(data)
+    counts = curator.apply_automatic_transitions(now=datetime.now(UTC) + timedelta(days=400))
+    assert counts["archived"] == 1 and counts["marked_stale"] == 2
+    assert usage.get_record("used")["state"] == "archived"
+    assert usage.archive_skill("adopted")[0]

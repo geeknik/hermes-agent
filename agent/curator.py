@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional
 
 from hermes_constants import get_hermes_home
-from agent.skill_utils import get_disabled_skill_names
+from agent.skill_utils import get_disabled_skill_names, iter_skill_index_files
 from agent.thread_scoped_output import thread_scoped_silence
 from tools import skill_usage
 from utils import atomic_json_write
@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_INTERVAL_HOURS, DEFAULT_MIN_IDLE_HOURS = 24 * 7, 2  # 7 days
 DEFAULT_STALE_AFTER_DAYS, DEFAULT_ARCHIVE_AFTER_DAYS = 14, 30
+RESEARCH_STALE_DAYS, RESEARCH_ARCHIVE_DAYS = 90, 365
 # The LLM consolidation fork is opt-in; the deterministic inactivity prune
 # (apply_automatic_transitions) always runs when the curator is enabled.
 DEFAULT_CONSOLIDATE = False
@@ -208,6 +209,25 @@ def _archive_as_curator(_u, name: str) -> bool:
                 reset_ledger_actor(tok)
 
 
+def research_skill_names() -> set[str]:
+    """Include nested research packages and explicitly designated flat skills."""
+    configured = _load_config().get("research_skills", [])
+    if not isinstance(configured, list) or any(not isinstance(name, str) or not name.strip() for name in configured):
+        raise ValueError("curator.research_skills must be a list of skill names")
+    root = get_hermes_home() / "skills" / "research"
+    return set(configured) | {
+        skill_usage.read_skill_name(path, fallback=path.parent.name)
+        for path in iter_skill_index_files(root, "SKILL.md")
+    }
+
+
+def needs_archive_review(row: dict[str, Any]) -> bool:
+    """Older ledgers marked both adoptions and native creations as agent-owned."""
+    uses = row.get("use_count")
+    return (row.get("provenance") == "agent" and row.get("adopted") is not False
+            and (type(uses) is not int or uses <= 0))
+
+
 def apply_automatic_transitions(now: Optional[datetime] = None) -> dict[str, int]:
     """Move every curator-managed skill between active/stale/archived based on its latest real activity; pinned skills are
     never touched. Built-ins are seeded with a baseline record on first sight so their inactivity clock starts NOW, not at epoch.
@@ -215,8 +235,13 @@ def apply_automatic_transitions(now: Optional[datetime] = None) -> dict[str, int
     from tools import skill_usage as _u
 
     now = now or datetime.now(UTC)
-    stale_cutoff = now - timedelta(days=get_stale_after_days())
-    archive_cutoff = now - timedelta(days=get_archive_after_days())
+    stale_days, archive_days = get_stale_after_days(), get_archive_after_days()
+    research = research_skill_names()
+    cutoffs = {
+        False: (now - timedelta(days=stale_days), now - timedelta(days=archive_days)),
+        True: (now - timedelta(days=max(stale_days, RESEARCH_STALE_DAYS)),
+               now - timedelta(days=max(archive_days, RESEARCH_ARCHIVE_DAYS))),
+    }
     # Cron-referenced skills are in use by definition (usage only bumps when a
     # job fires, so paused/rare jobs would age them out). Treat as pinned.
     protected = _cron_referenced_skills()
@@ -246,6 +271,7 @@ def apply_automatic_transitions(now: Optional[datetime] = None) -> dict[str, int
             counts["seeded"] += 1
             continue
         anchor = _u.inactivity_anchor(row) or now
+        stale_cutoff, archive_cutoff = cutoffs[name in research]
         current = row.get("state", _u.STATE_ACTIVE)
         # use_count == 0 is absence of evidence, not staleness: never archive a
         # never-used skill younger than stale_after_days.
@@ -253,7 +279,7 @@ def apply_automatic_transitions(now: Optional[datetime] = None) -> dict[str, int
             if current == _u.STATE_STALE:
                 _set(name, _u.STATE_ACTIVE, "reactivated")
             continue
-        if anchor <= archive_cutoff and current != _u.STATE_ARCHIVED:
+        if anchor <= archive_cutoff and current != _u.STATE_ARCHIVED and not needs_archive_review(row):
             if _archive_as_curator(_u, name):
                 counts["archived"] += 1
         elif anchor <= stale_cutoff and current == _u.STATE_ACTIVE:

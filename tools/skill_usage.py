@@ -384,6 +384,7 @@ def _enrollment_choice(skill_name: str, *, exclude: bool, bulk: bool) -> tuple[b
             return (False, f"skipped '{skill_name}' because it was excluded"), False
         rec.pop("adoption_excluded", None)
         rec["created_by"] = "agent"
+        rec["adopted"] = True
         return (True, f"adopted '{skill_name}' into curator management"), True
 
     result = _locked_update(skill_name, choose, "Enrollment failed for %s: %s")
@@ -585,7 +586,7 @@ def record_created(skill_name: str, *, agent_created: bool, task_id: Optional[st
     """
     def _apply(rec: dict[str, Any]) -> dict[str, Any]:
         rec.clear()
-        rec.update(_empty_record(), created_by="agent" if agent_created else "learn")
+        rec.update(_empty_record(), created_by="agent" if agent_created else "learn", adopted=False)
         return {"created_by": rec["created_by"]}
     _mutate_and_emit(skill_name, "created", _apply, task_id=task_id, session_id=session_id)
 

@@ -1438,18 +1438,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "ledger_max_bytes": 5 * 1024 * 1024,
     },
 
-    # Curator — background maintenance of AGENT-CREATED skills (never hub-installed): marks
-    # long-unused skills stale, archives (never deletes) obsolete ones, optionally consolidates
-    # overlaps via a forked aux-model agent. Inactivity-triggered from session start, no cron
-    # daemon. `hermes curator status` shows the last run.
+    # The idle curator maintains agent-created and adopted skills. Hub installs are excluded.
+    # Inactivity archives are recoverable. See `hermes curator status` for the last run.
     "curator": {
         "enabled": True,
         "interval_hours": 24 * 7,  # hours between runs
         "min_idle_hours": 2,  # only run after the agent has been idle this long
         "stale_after_days": 14,  # mark "stale" after this many unused days
         "archive_after_days": 30,  # move to skills/.archive/ (recoverable) after this many
-        # LLM consolidation (umbrella-building) pass. OFF = deterministic inactivity prune only, no
-        # aux-model cost. `hermes curator run --consolidate` overrides once.
+        "research_skills": [],  # exact names outside the research category with longer retention
+        # Library review is opt-in. Individual revision reviews run independently.
         "consolidate": False,
         # Also prune bundled built-ins (a suppression list stops `hermes update` restoring them);
         # hub-installed skills are NEVER pruned. OFF by default: shipped skills vanishing from
