@@ -21,12 +21,19 @@ def render(args: list[str]) -> str:
             if not items:
                 return "No weekly observations available. Check enabled plugins with hermes plugins list."
         elif args != ["all"]:
-            items = visible(items)
+            shown = visible(items)
+            if items and not shown and not args:
+                return "All reminders hidden. Use /attention all to review them."
+            items = shown
     except (sqlite3.Error, OSError):
         return "Reminder preferences unavailable. Use /attention all."
     if args == ["--json"]:
         return json.dumps([{"id": i.key, "message": i.message, "command": i.command} for i in items], indent=2)
-    return "\n".join(f"{i.key}  {i.message}  →  {i.command}" for i in items) or "Nothing needs attention."
+    if not items:
+        return "Nothing needs attention."
+    lines = [f"{i.key}  {i.message}  →  {i.command}" for i in items]
+    lines.append("Reminder controls: /attention dismiss ID | snooze ID | ignore ID | restore ID | all | weekly")
+    return "\n".join(lines)
 
 
 def startup() -> str:

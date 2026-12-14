@@ -328,6 +328,9 @@ def _cmd_adopt(args) -> int:
         print(f"curator: would adopt {len(names)} skill(s) (dry run):")
         for n in names:
             print(f"  + {n}")
+        if adopt_all:
+            print("Keep a skill out with `hermes curator exclude NAME`. "
+                  "Review and confirm enrollment with `hermes curator adopt --all-unmanaged`.")
         return 0
     # Bulk adoption is a lifecycle change (adopted skills become archivable): confirm.
     if adopt_all and not getattr(args, "yes", False):

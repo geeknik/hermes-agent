@@ -29,8 +29,10 @@ def test_claim_once_until_set_changes(monkeypatch):
     with ThreadPoolExecutor(max_workers=4) as pool:
         assert sum(bool(s) for s in pool.map(lambda _: cli.startup(), range(4))) == 1
     assert "New proposal" in cli.render([])
+    assert "/attention dismiss ID" in cli.render([])
     cli.render(["dismiss", "memory"])
     assert "New proposal" not in cli.render([])
+    assert "/attention all" in cli.render([])
     assert "New proposal" in cli.render(["all"])
     items[0] = Item("memory", "New proposal", "/memory pending", "two")
     assert "/attention" in cli.startup()

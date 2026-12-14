@@ -50,8 +50,10 @@ def _pending():
                     if len(names) == 1000:
                         break
         if names:
-            yield Item(kind, f"{len(names)}{'+' if len(names) == 1000 else ''} pending {kind} writes to review",
-                       f"/{kind} pending", fingerprint(names))
+            count = f"{len(names)}{'+' if len(names) == 1000 else ''}"
+            label = "memory" if kind == "memory" else "skill"
+            advice = ". Check for overlapping proposals" if kind == "memory" and len(names) > 1 else ""
+            yield Item(kind, f"Pending {label} changes to review: {count}{advice}", f"/{kind} pending", fingerprint(names))
 
 
 def _skills():

@@ -106,6 +106,7 @@ def test_curator_exclusions_persist_across_bulk_adoption(curator_status_env, cap
     assert run(["adopt", "--all-unmanaged", "--dry-run"]) == 0
     preview = capsys.readouterr().out
     assert "legacy" in preview and "personal" not in preview
+    assert "hermes curator exclude NAME" in preview and "hermes curator adopt --all-unmanaged" in preview
     assert run(["adopt", "--all-unmanaged", "--yes"]) == 0
     assert usage.is_curator_managed("legacy")
     assert not usage.is_curator_managed("personal")
