@@ -85,6 +85,49 @@ def test_list_unmanaged_itemizes_and_explains(curator_status_env):
     assert "curator adopt" in out
 
 
+def test_curator_exclusions_persist_across_bulk_adoption(curator_status_env, capsys):
+    env = curator_status_env
+    usage, run = env["skill_usage"], env["curator_cli"].cli_main
+    for name in ("personal", "legacy", "automatic", "bundled"):
+        env["make_skill"](name)
+    (env["skills"] / ".bundled_manifest").write_text("bundled:abc\n", encoding="utf-8")
+    usage.record_created("automatic", agent_created=True)
+    usage.record_created("personal", agent_created=False)
+    assert usage.is_curator_managed("automatic")
+    assert run(["exclude", "personal"]) == 0
+    assert run(["exclude", "automatic"]) == 1
+    assert run(["exclude", "bundled"]) == 1
+    assert run(["list-unmanaged"]) == 0
+    assert "excluded" in capsys.readouterr().out
+
+    from hermes_cli.attention.enrollment import unmanaged
+
+    assert unmanaged() == ["legacy"]
+    assert run(["adopt", "--all-unmanaged", "--dry-run"]) == 0
+    preview = capsys.readouterr().out
+    assert "legacy" in preview and "personal" not in preview
+    assert run(["adopt", "--all-unmanaged", "--yes"]) == 0
+    assert usage.is_curator_managed("legacy")
+    assert not usage.is_curator_managed("personal")
+    assert unmanaged() == []
+    assert run(["adopt", "personal"]) == 0
+    assert usage.is_curator_managed("personal")
+
+
+def test_bulk_adoption_rechecks_exclusions_after_confirmation(curator_status_env, monkeypatch):
+    env = curator_status_env
+    env["make_skill"]("retained")
+    run = env["curator_cli"].cli_main
+
+    def confirm(prompt):
+        assert run(["exclude", "retained"]) == 0
+        return "yes"
+
+    monkeypatch.setattr("builtins.input", confirm)
+    assert run(["adopt", "--all-unmanaged"]) == 1
+    assert not env["skill_usage"].is_curator_managed("retained")
+
+
 def test_project_state_requires_current_evidence_and_stays_outside_skill(curator_status_env, capsys):
     from agent.curator_revision import record_observation
 

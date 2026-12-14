@@ -8,6 +8,8 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Optional
 
+from hermes_cli.attention import enrollment
+
 
 def _parse_ts(ts) -> Optional[datetime]:
     """ISO timestamp -> aware UTC datetime, or None when unparseable."""
@@ -70,6 +72,8 @@ def _print_unmanaged_summary() -> None:
     print(f"\nunmanaged (no provenance marker): {len(unmanaged)} total")
     print(f"  pre-dates marker    {legacy}")
     print(f"  foreground-created  {foreground}")
+    if excluded := sum(bool(r.get("adoption_excluded")) for r in unmanaged):
+        print(f"  excluded from reminders and bulk adoption  {excluded}")
     print("  never auto-staled or archived — `hermes curator adopt <name>` hands one over")
 
 
@@ -289,11 +293,15 @@ def _cmd_list_unmanaged(args) -> int:
     print(f"unmanaged skills ({len(rows)}):")
     for r in sorted(rows, key=lambda x: x["name"]):
         why = f"created_by:{r.get('created_by') or 'null'}" if r.get("has_provenance_key") else "no marker"
+        if r.get("adoption_excluded"):
+            why = "excluded from reminders and bulk adoption"
         print(
             f"  {r['name']:44s} activity={r.get('activity_count', 0):4d}  "
             f"last_activity={_fmt_ts(r.get('last_activity_at')):14s}  ({why})")
-    print("\nadopt one with `hermes curator adopt <name>`, "
-          "or all with `hermes curator adopt --all-unmanaged`")
+    print("\nUse `hermes curator exclude <name>` to keep a skill out of reminders and bulk adoption.")
+    print("Use `hermes curator adopt <name>` to enroll one, including an excluded skill, "
+          "or `hermes curator adopt --all-unmanaged` for all non-excluded skills.")
+    print("Adoption allows automatic edits and archival. The inactivity clock keeps running.")
     return 0
 
 
@@ -308,13 +316,14 @@ def _cmd_adopt(args) -> int:
         if names:
             print("curator: pass either skill names or --all-unmanaged, not both")
             return 1
-        names = skill_usage.list_unmanaged_skill_names()
+        names = enrollment.unmanaged()
         if not names:
-            print("curator: no unmanaged skills to adopt")
+            print("curator: no non-excluded unmanaged skills to adopt")
             return 0
     if not names:
         print("curator: name a skill to adopt, or pass --all-unmanaged")
         return 1
+    print("Adoption allows automatic edits and archival. Long-idle skills can be archived on the next run.")
     if getattr(args, "dry_run", False):
         print(f"curator: would adopt {len(names)} skill(s) (dry run):")
         for n in names:
@@ -323,12 +332,11 @@ def _cmd_adopt(args) -> int:
     # Bulk adoption is a lifecycle change (adopted skills become archivable): confirm.
     if adopt_all and not getattr(args, "yes", False):
         print(f"curator: adopt {len(names)} unmanaged skill(s) into curator management?")
-        print("  they become eligible for automatic staleness + archival")
         if not _confirm("  proceed? [y/N] ", "curator: aborted", eof_prefix=""):
             return 1
     failed = 0
     for n in names:
-        ok, msg = skill_usage.adopt_skill(n)
+        ok, msg = skill_usage.adopt_skill(n, bulk=adopt_all)
         print(f"curator: {msg}")
         failed += not ok
     if len(names) > 1:
@@ -694,12 +702,13 @@ _SUBCOMMANDS = (
     ("unlock", "Lift a content lock", _cmd_unlock, _SKILL),
     ("list-unmanaged", "List curation-eligible skills with no provenance marker",
      _cmd_list_unmanaged),
+    ("exclude", "Skip an unmanaged skill in enrollment reminders and bulk adoption", enrollment.exclude, _SKILL),
     (
         "adopt", "Hand unmanaged skills to the curator (provenance is a user declaration)",
         _cmd_adopt,
         _arg("skill", nargs="*", help="Skill name(s) to adopt. Omit when using --all-unmanaged."),
         _arg("--all-unmanaged", **_STORE_TRUE,
-             help="Adopt every curation-eligible skill that has no provenance marker"),
+             help="Adopt all eligible unmanaged skills except those you excluded"),
         _arg("--dry-run", **_STORE_TRUE,
              help="List what would be adopted without writing anything"),
         _arg("--yes", **_STORE_TRUE, help="Skip the confirmation prompt for --all-unmanaged")),

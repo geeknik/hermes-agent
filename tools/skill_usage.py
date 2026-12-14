@@ -263,7 +263,8 @@ def list_archived_skill_names() -> list[str]:
 def read_skill_name(skill_md: Path, fallback: str) -> str:
     """The frontmatter ``name:`` field of a SKILL.md (first 4000 chars), else *fallback*."""
     try:
-        lines = [line.strip() for line in skill_md.read_text(encoding="utf-8-sig", errors="replace")[:4000].split("\n")]
+        with skill_md.open(encoding="utf-8-sig", errors="replace") as stream:
+            lines = [line.strip() for line in stream.read(4000).split("\n")]
     except OSError:
         return fallback
     if "---" not in lines:
@@ -318,13 +319,18 @@ def is_curator_managed(skill_name: str) -> bool:
     return _is_curator_managed_record(load_usage().get(skill_name))
 
 
-def list_unmanaged_skill_names() -> list[str]:
+def list_unmanaged_skill_names(*, include_excluded: bool = True) -> list[str]:
     """Curation-ELIGIBLE skills without a provenance marker (pre-``created_by`` records, or foreground creates that
     belong to the user). Invisible to ``curated_report()`` and auto transitions; only ``curator adopt`` hands
     them over — provenance is declared, never inferred from activity."""
-    return _scan_local_skills(
-        lambda name, md, bundled, usage: name not in bundled and not _is_curator_managed_record(usage.get(name))
-        and is_curation_eligible(name, md))
+    # The local walk already filters hub, protected and external paths. Repeating
+    # is_curation_eligible for each name would rescan the library at every startup.
+    def eligible(name, md, bundled, usage):
+        rec = usage.get(name, {})
+        return (name not in bundled and not md.is_symlink() and name.isprintable()
+                and not _is_curator_managed_record(rec) and rec.get("created_by") != "installed"
+                and (include_excluded or not rec.get("adoption_excluded")))
+    return _scan_local_skills(eligible)
 
 
 def unmanaged_report() -> list[dict[str, Any]]:
@@ -335,10 +341,19 @@ def unmanaged_report() -> list[dict[str, Any]]:
             for n in list_unmanaged_skill_names()]
 
 
-def adopt_skill(skill_name: str) -> tuple[bool, str]:
+def adopt_skill(skill_name: str, *, bulk: bool = False) -> tuple[bool, str]:
     """User-declared handover: writes the ``created_by: agent`` marker (inactivity clock NOT reset). Refuses hub,
     external, bundled and protected skills. Returns (ok, message)."""
-    if not skill_name:
+    return _enrollment_choice(skill_name, exclude=False, bulk=bulk)
+
+
+def exclude_skill(skill_name: str) -> tuple[bool, str]:
+    """Keep an unmanaged skill out of adoption prompts and bulk handovers."""
+    return _enrollment_choice(skill_name, exclude=True, bulk=False)
+
+
+def _enrollment_choice(skill_name: str, *, exclude: bool, bulk: bool) -> tuple[bool, str]:
+    if not skill_name or not skill_name.isprintable():
         return False, "no skill name given"
     if is_protected_builtin(skill_name):
         return False, f"'{skill_name}' is a protected built-in; the curator never manages it"
@@ -351,14 +366,28 @@ def adopt_skill(skill_name: str) -> tuple[bool, str]:
         if _find_external_skill_dir(skill_name) is not None:
             return False, f"'{skill_name}' lives in skills.external_dirs and is read-only to the curator"
         return False, f"skill '{skill_name}' not found"
-    if is_external_skill_path(skill_dir):
+    md = skill_dir / "SKILL.md"
+    if md.is_symlink() or not md.resolve().is_relative_to(_skills_dir().resolve()) or is_external_skill_path(md):
         return False, _external_read_only_message(skill_name)
-    if is_curator_managed(skill_name):
-        return True, f"'{skill_name}' is already curator-managed"
-    mark_agent_created(skill_name)
-    if is_curator_managed(skill_name):
-        return True, f"adopted '{skill_name}' into curator management"
-    return False, f"could not mark '{skill_name}' as curator-managed"
+
+    # A second CLI can exclude a skill while the bulk confirmation is open.
+    def choose(data):
+        rec = data.setdefault(skill_name, _empty_record())
+        if _is_curator_managed_record(rec):
+            return (not exclude, f"'{skill_name}' is already curator-managed"), False
+        if rec.get("created_by") == "installed":
+            return (False, f"'{skill_name}' is managed by its installer"), False
+        if exclude:
+            rec["adoption_excluded"] = True
+            return (True, f"excluded '{skill_name}' from reminders and bulk adoption"), True
+        if bulk and rec.get("adoption_excluded"):
+            return (False, f"skipped '{skill_name}' because it was excluded"), False
+        rec.pop("adoption_excluded", None)
+        rec["created_by"] = "agent"
+        return (True, f"adopted '{skill_name}' into curator management"), True
+
+    result = _locked_update(skill_name, choose, "Enrollment failed for %s: %s")
+    return result or (False, f"could not save the enrollment choice for '{skill_name}'")
 
 
 # --- Sidecar I/O ---

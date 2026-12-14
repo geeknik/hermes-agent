@@ -117,7 +117,8 @@ hermes curator unpin <skill>
 hermes curator lock <skill>   # the agent may not change it
 hermes curator unlock <skill>
 hermes curator adopt <skill>    # hand an unmanaged skill to the curator
-hermes curator adopt --all-unmanaged   # hand over every unmanaged skill
+hermes curator exclude <skill>  # keep an unmanaged skill out of enrollment reminders and bulk adoption
+hermes curator adopt --all-unmanaged   # hand over eligible skills you haven't excluded
 hermes curator list-unmanaged   # itemize skills with no provenance marker
 hermes curator restore <skill>  # move an archived skill back to active
 hermes curator list-archived    # list skills currently in ~/.hermes/skills/.archive/
@@ -273,16 +274,24 @@ untouchable. `adopt` closes that gap by **declaration**:
 ```bash
 hermes curator list-unmanaged                    # itemize them, with reasons
 hermes curator adopt <name> [<name> ...]         # hand specific skills over
-hermes curator adopt --all-unmanaged --dry-run   # preview the full list
-hermes curator adopt --all-unmanaged             # hand over everything (prompts)
+hermes curator exclude <name>                    # remember a skill you want to maintain yourself
+hermes curator adopt --all-unmanaged --dry-run   # preview eligible skills after exclusions
+hermes curator adopt --all-unmanaged             # confirm the handover
 hermes curator adopt --all-unmanaged --yes       # skip the prompt
 ```
 
-Adoption writes the same `created_by: agent` marker the background review fork
-writes. It does **not** reset the inactivity clock — an adopted skill keeps its
-existing `last_activity_at`, so handing over a library you already stopped
-using does not buy it a fresh 90-day window. Expect adopted long-idle skills to
-go `stale` (or `archived`) on the next pass; that is the point.
+The background reviewer automatically enrolls skills it creates. For existing
+local skills and skills you request through `/learn`, use `hermes attention` to
+find outstanding enrollment decisions. The curator remembers exclusions in
+the active profile's usage records. `list-unmanaged` still shows those skills.
+To enroll one later, run `hermes curator adopt <name>` with its exact name.
+Exclusion leaves existing locks and pins unchanged. Use `pin` for a skill
+already under management.
+
+Adoption writes the same `created_by: agent` marker the background reviewer
+writes. It preserves the inactivity clock. A long-idle skill may become stale
+or be archived on the next pass. Bulk adoption skips bundled, Hub-installed,
+externally owned and explicitly excluded skills.
 
 Adoption lets the curator edit and archive an existing local skill during consolidation.
 Pinned skills are excluded. The per-turn reviewer captures evidence for later curation.
