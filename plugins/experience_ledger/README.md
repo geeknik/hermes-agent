@@ -15,13 +15,20 @@ all tool calls, repeated read rates use successful reads, and verified rates
 use only operator-reviewed turns. Test exits are separate from human verdicts.
 Rates are fractions. A missing denominator gives `null`.
 
-Use `hermes improve weekly --skill example` to filter only the skill totals by
-exact name. Coding outcomes remain profile-wide. Skill activity starts when a
+Use `hermes improve weekly --skill example` to filter skill totals by exact
+name. The current and previous windows keep profile-wide coding totals. Skill activity starts when a
 process loads this version of the plugin. Each observed load counts as one use,
 and patches and edits count as changes, including supporting file updates.
 Views do not count. No matching events gives `skills: null`. Lifetime counters
 are never used to fill gaps. Changes outside the lifecycle hooks are invisible.
 Trends alone cannot establish whether a skill caused better results.
+
+With a skill filter, `revision` compares coding turns before and after the latest
+recorded edit within the last 14 days. The baseline starts after the preceding
+edit if present. A turn must successfully load the skill body via `skill_view`.
+Each turn counts once per skill, up to 32 distinct names, stored as profile-local
+hashes. Interrupted turns and turns crossing the edit are excluded. No history
+is inferred for older clients. A missing edit gives `null`.
 
 ### Lean proof work
 
@@ -64,8 +71,13 @@ and up to five recent observation numbers for each signal. Look up a supporting 
 they cannot establish that a finding transfers between projects.
 
 - Operator corrections count rejected turns and turns marked as needing correction among rated turns.
-- Failed turns count explicit runtime failures. Tool errors and nonzero command exits each
-  require at least two occurrences within an affected turn.
+- Failed turns count explicit runtime failures. The `error_causes` totals classify each
+  observed tool error once using structured results and bounded diagnostic text.
+  Approval refusals, stale writes and timeouts each have their own recovery plans.
+  The existing `multiple_tool_errors` and `multiple_nonzero_exits` plans now require
+  argument errors and missing prerequisites respectively. Each cause must occur
+  twice within an affected turn. Generic execution failures, unknown errors and
+  old aggregate counts alone cannot trigger these plans.
 - Repeated reads require at least two repeat reads in a turn with successful reads.
 - Test exits use turns with recognized test commands. A turn qualifies only when every
   observed test exit was nonzero. A mix of zero and nonzero exits provides no ordering evidence.

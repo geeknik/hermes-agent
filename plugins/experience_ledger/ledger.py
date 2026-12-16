@@ -62,12 +62,17 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
             shadow.ensure_table(conn)
             lean.ensure_table(conn)
             evidence.ensure_table(conn)
+            conn.execute("CREATE TABLE IF NOT EXISTS skill_turns ("
+                         "turn_id INTEGER REFERENCES turns(id) ON DELETE CASCADE, tag BLOB NOT NULL,"
+                         "PRIMARY KEY(tag, turn_id))")
             now = int(time.time())
             conn.execute("DELETE FROM turns WHERE recorded < ?", (now - 30 * 86400,))
             conn.execute("CREATE TABLE IF NOT EXISTS skill_events (id INTEGER PRIMARY KEY,"
                          " recorded INTEGER NOT NULL, tag BLOB NOT NULL, patch INTEGER NOT NULL)")
             conn.execute("CREATE INDEX IF NOT EXISTS skill_time ON skill_events(recorded)")
             conn.execute("DELETE FROM skill_events WHERE recorded <= ?", (now - 2 * _WEEK,))
+            conn.execute("DELETE FROM skill_turns WHERE turn_id IN (SELECT id FROM turns WHERE recorded <= ?)",
+                         (now - 2 * _WEEK,))
             yield conn
     finally:
         conn.close()
@@ -86,6 +91,8 @@ def record(home, turn, state, elapsed_ms):
         if number is None:
             raise sqlite3.IntegrityError("Missing observation ID")
         evidence.save(conn, number, turn.failures)
+        for name in turn.loaded_skills:
+            conn.execute("INSERT INTO skill_turns VALUES (?, ?)", (number, _skill_tag(conn, name)))
         if turn.rollout_id:
             rollout.observe(conn, turn.rollout_id, number, state)
         if turn.reads and state != "interrupted":
@@ -247,6 +254,7 @@ def _weekly(home: Path, args) -> dict:
         end = int(time.time())
         tag = _skill_tag(conn, args.skill) if args.skill is not None else None
         return {"skill_filter": args.skill, "current": _week(conn, end, tag),
+                "revision": evidence.revision(conn, tag, end - 2 * _WEEK, end) if tag else None,
                 "previous": _week(conn, end - _WEEK, tag)}
 
 

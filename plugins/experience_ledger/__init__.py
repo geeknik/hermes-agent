@@ -50,10 +50,14 @@ class Turn:
     shadow: ReadShadow = field(default_factory=ReadShadow)
     lean: LeanCounts = field(default_factory=LeanCounts)
     failures: Counter = field(default_factory=Counter)
+    loaded_skills: set[str] = field(default_factory=set)
 
     def tool(self, name: str, args: dict, status: str, result: object, duration_ms: int) -> None:
         self.coding |= name in _CODING
         self.calls += 1
+        if name == "skill_view" and status == "ok" and not args.get("file_path") and len(self.loaded_skills) < 32:
+            if skill := evidence.loaded_name(result):
+                self.loaded_skills.add(skill)
         if status == "error":
             self.errors += 1
             self.failures[evidence.classify(name, result)] += 1

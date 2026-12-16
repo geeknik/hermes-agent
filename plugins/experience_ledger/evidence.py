@@ -67,3 +67,54 @@ def recurring(conn: sqlite3.Connection) -> dict[str, set[int]]:
         if cause in signals:
             affected[signals[cause]].add(number)
     return affected
+
+
+def loaded_name(result: object) -> str | None:
+    if isinstance(result, str) and len(result) <= 131072:
+        try:
+            result = json.loads(result)
+        except (ValueError, RecursionError):
+            return None
+    if not isinstance(result, dict) or result.get("success") is not True or "file" in result:
+        return None
+    name = result.get("name")
+    return name if isinstance(name, str) and 1 <= len(name) <= 512 else None
+
+
+def _outcomes(conn: sqlite3.Connection, tag: bytes, start: int, end: int) -> dict:
+    # Exclude turns spanning a revision, including ambiguous same-second timestamps.
+    rows = conn.execute(
+        "SELECT id, calls, errors, verdict, state FROM turns JOIN skill_turns ON turn_id = id"
+        " WHERE tag = ? AND state != 'interrupted' AND recorded <= ?"
+        " AND recorded - (elapsed_ms + 999) / 1000 > ?", (tag, end, start),
+    ).fetchall()
+    ids = {r["id"] for r in rows}
+    causes = Counter()
+    for number, cause, hits in conn.execute(
+        "SELECT turn_id, cause, hits FROM tool_failures JOIN skill_turns USING(turn_id) WHERE tag = ?", (tag,),
+    ):
+        if number in ids:
+            causes[cause] += hits
+    calls = sum(r["calls"] for r in rows)
+    errors = sum(r["errors"] for r in rows)
+    return {
+        "turns": len(rows), "tool_calls": calls, "tool_errors": errors,
+        "tool_error_rate": round(errors / calls, 4) if calls else None,
+        "error_causes": dict(causes), "failed": sum(r["state"] == "failed" for r in rows),
+        "reviewed": sum(r["verdict"] != "unrated" for r in rows),
+        "verified": sum(r["verdict"] == "verified" for r in rows),
+    }
+
+
+def revision(conn: sqlite3.Connection, tag: bytes, start: int, end: int) -> dict | None:
+    edits = conn.execute(
+        "SELECT recorded FROM skill_events WHERE tag = ? AND patch = 1 AND recorded > ? AND recorded <= ?"
+        " ORDER BY recorded DESC LIMIT 2", (tag, start, end),
+    ).fetchall()
+    if not edits:
+        return None
+    latest = edits[0][0]
+    previous = edits[1][0] if len(edits) > 1 else start
+    return {"edited_at": latest, "baseline_after": previous,
+            "before": _outcomes(conn, tag, previous, latest - 1),
+            "after": _outcomes(conn, tag, latest, end)}
