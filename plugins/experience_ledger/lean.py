@@ -11,6 +11,8 @@ from .hypotheses import TrialError
 PROOF_RATINGS = ("complete", "incomplete", "unrated")
 _CHECK = re.compile(r"(?:lake env )?lean(?: -j[0-9]+)? [\w./][\w./-]*[.]lean")
 _BUILD = re.compile(r"lake build(?: [\w.+@][\w.:/+@-]*)*")
+_CD = re.compile(r'cd (?:[\w./~-]+|"\$[A-Za-z_][A-Za-z_0-9]*") && ')
+_OUTPUT_FILTER = re.compile(r"(?:head|tail) (?:-n )?-?[0-9]+")
 _AXIOMS = re.compile(r"'[^\r\n]{1,512}' (?:does not depend on any axioms|depends on axioms: \[([^\[\]]+)\])")
 
 
@@ -22,8 +24,22 @@ class LeanCounts:
     builds_nonzero_exit: int = 0
     axiom_reports: int = 0
     sorry_checks: int = 0
+    checks_unknown_exit: int = 0
+    builds_unknown_exit: int = 0
 
     def observe(self, command: str, code: int, output: object) -> None:
+        prefix = _CD.match(command)
+        if prefix:
+            command = command[prefix.end():]
+        invocation, pipe, output_filter = command.partition(" | ")
+        command = invocation.removesuffix(" 2>&1")
+        if pipe and not _OUTPUT_FILTER.fullmatch(output_filter):
+            return
+        # A failed cd can short-circuit the invocation. A filter returns its own status.
+        if pipe or (prefix and code):
+            self.checks_unknown_exit += int(bool(_CHECK.fullmatch(command)))
+            self.builds_unknown_exit += int(bool(_BUILD.fullmatch(command)))
+            return
         if _BUILD.fullmatch(command):
             self.builds_zero_exit += int(code == 0)
             self.builds_nonzero_exit += int(code != 0)
@@ -44,6 +60,11 @@ class LeanCounts:
         self.sorry_checks += int(sorry)
 
     def save(self, conn: sqlite3.Connection, number: int) -> None:
+        if self.checks_unknown_exit or self.builds_unknown_exit:
+            conn.execute(
+                "INSERT INTO lean_wrappers (turn_id, checks_unknown_exit, builds_unknown_exit) VALUES (?, ?, ?)",
+                (number, self.checks_unknown_exit, self.builds_unknown_exit),
+            )
         if self.checks_zero_exit or self.checks_nonzero_exit or self.builds_zero_exit or self.builds_nonzero_exit:
             conn.execute(
                 "INSERT INTO lean_turns (turn_id, checks_zero_exit, checks_nonzero_exit, builds_zero_exit,"
@@ -54,6 +75,11 @@ class LeanCounts:
 
 
 def ensure_table(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS lean_wrappers ("
+        "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
+        "checks_unknown_exit INTEGER NOT NULL, builds_unknown_exit INTEGER NOT NULL)"
+    )
     conn.execute(
         "CREATE TABLE IF NOT EXISTS lean_turns ("
         "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
@@ -81,7 +107,17 @@ def report(conn: sqlite3.Connection, bounds: tuple[int, int]) -> dict | None:
         " FROM turns JOIN lean_turns ON turns.id = lean_turns.turn_id"
         " WHERE recorded > ? AND recorded <= ?", bounds,
     ).fetchone()
-    if not row["turns"]:
+    # Read-only attention reports may run before the first write after an upgrade.
+    checks = builds = 0
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lean_wrappers'").fetchone():
+        checks, builds = conn.execute(
+            "SELECT coalesce(sum(checks_unknown_exit), 0), coalesce(sum(builds_unknown_exit), 0)"
+            " FROM turns JOIN lean_wrappers ON turns.id = lean_wrappers.turn_id"
+            " WHERE recorded > ? AND recorded <= ?", bounds,
+        ).fetchone()
+    if not (row["turns"] or checks or builds):
         return None
-    reviewed = row["proof_complete"] + row["proof_incomplete"]
-    return {**dict(row), "proof_completion_rate": round(row["proof_complete"] / reviewed, 4) if reviewed else None}
+    counts = {name: row[name] or 0 for name in row.keys()}
+    reviewed = counts["proof_complete"] + counts["proof_incomplete"]
+    return {**counts, "checks_unknown_exit": checks, "builds_unknown_exit": builds,
+            "proof_completion_rate": round(counts["proof_complete"] / reviewed, 4) if reviewed else None}

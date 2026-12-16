@@ -29,8 +29,17 @@ Each weekly window includes a `lean` section, or `null` when no qualifying
 turns were recorded. Direct foreground `lean File.lean`, `lake env lean File.lean`
 and `lake build` commands contribute separate zero and nonzero exit counts for
 checks and builds. The checker accepts an optional `-jN` before one simple path.
-The build accepts simple targets. Shell pipelines, wrappers, background tasks
-and compound commands are excluded.
+The build accepts simple targets. A trailing `2>&1` is allowed. For a simple
+`cd project && lake build`, zero means the build succeeded. A nonzero exit
+could come from either command. The shell also hides the compiler status in
+pipelines like `cd project && lake env lean Main.lean 2>&1 | head -20`.
+
+`checks_unknown_exit` and `builds_unknown_exit` count these ambiguous requests,
+including simple numeric `head` and `tail` filters. They supply no compiler
+outcome, axiom evidence or proof review eligibility. The `turns` count includes
+only turns with attributable outcomes. Other compound commands and background
+tasks are excluded. To capture the exit status, use the terminal's working
+directory option and run the direct command without a pipeline.
 
 For zero-exit file checks, `axiom_reports` counts visible single-line
 `#print axioms` results. `sorry_checks` counts checks showing a declaration

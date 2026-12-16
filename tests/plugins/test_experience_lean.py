@@ -90,3 +90,38 @@ def test_ambiguous_and_background_commands_are_ineligible(observer, monkeypatch)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     with pytest.raises(SystemExit, match="Lean"):
         invoke("proof", "1", "complete")
+
+
+def test_simple_lean_wrappers_preserve_only_attributable_exits(observer):
+    invoke, turn = observer
+    turn(
+        ("cd ./project && lake env lean Main.lean 2>&1", {"exit_code": 0}, {}),
+        ("lake build Main 2>&1", {"exit_code": 1}, {}),
+        ("cd ./missing && lake build Main", {"exit_code": 1}, {}),
+        ("cd $(echo bad) && lake build", {"exit_code": 0}, {}),
+        ("cd project && lake env lean Main.lean 2>&1 | head -10; true", {"exit_code": 0}, {}),
+    )
+    counts = invoke("weekly")["current"]["lean"]
+    assert (counts["checks_zero_exit"], counts["checks_nonzero_exit"]) == (1, 0)
+    assert (counts["builds_zero_exit"], counts["builds_nonzero_exit"]) == (0, 1)
+    assert (counts["checks_unknown_exit"], counts["builds_unknown_exit"]) == (0, 1)
+
+
+def test_filtered_lean_pipelines_supply_no_exit_or_proof_evidence(observer, monkeypatch):
+    invoke, turn = observer
+    command = "cd project && lake env lean Main.lean 2>&1 | head -20"
+    turn(
+        (command, {"exit_code": 0, "output": "'cached' does not depend on any axioms"}, {}),
+        ("cd ./project && lake build Main 2>&1 | tail -n 10", {"exit_code": 1}, {}),
+        (command, {"exit_code": 0}, {"background": True}),
+        (command, {"exit_code": 0, "session_id": "job"}, {}),
+    )
+    counts = invoke("weekly")["current"]["lean"]
+    assert counts["checks_unknown_exit"] == counts["builds_unknown_exit"] == 1
+    assert counts["checks_zero_exit"] == counts["checks_nonzero_exit"] == 0
+    assert counts["builds_zero_exit"] == counts["builds_nonzero_exit"] == 0
+    assert counts["axiom_reports"] == 0
+    assert counts["proof_completion_rate"] is None
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    with pytest.raises(SystemExit, match="Lean"):
+        invoke("proof", "1", "complete")
