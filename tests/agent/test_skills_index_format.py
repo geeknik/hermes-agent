@@ -126,7 +126,7 @@ def _without_modules(*names: str):
 
 
 @pytest.mark.parametrize("mod_name", ["agent.curator", "agent.learn_prompt", "tools.skill_linter"])
-def test_lazy_skill_consumers_load_and_run_against_n1_skill_utils(monkeypatch, mod_name):
+def test_lazy_skill_consumers_load_and_run_against_n1_skill_utils(monkeypatch, mod_name, tmp_path):
     import agent
     import agent.skill_utils as real_skill_utils
 
@@ -140,7 +140,9 @@ def test_lazy_skill_consumers_load_and_run_against_n1_skill_utils(monkeypatch, m
     with _without_modules(mod_name):
         mod = importlib.import_module(mod_name)
         if mod_name == "agent.curator":
-            assert mod.get_skill_desc_limit() == SKILL_PROMPT_DESC_LIMIT
+            monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+            _skill(tmp_path / "skills", "research/notes", "Take notes.")
+            assert "notes" in mod.research_skill_names()
         elif mod_name == "agent.learn_prompt":
             prompt = mod.build_learn_prompt("summarize api")
             assert f"<={SKILL_PROMPT_DESC_LIMIT} characters" in prompt
