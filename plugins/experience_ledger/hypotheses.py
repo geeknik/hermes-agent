@@ -134,7 +134,13 @@ _PROJECTS = (
     ("routing", "routes", "ports", {"news": 1, "blog": 4, "docs": 0, "feed": 2, "shop": 3},
      (7042, 8103, 9156, 6427, 5139)),
 )
+_GUARDS = {
+    "approval_required": ("requires operator approval", "ASK", "COLLECT"),
+    "stale_write": ("was refused because the file changed", "READ", "PATCH"),
+    "tool_timeout": ("timed out and may still be running", "STATUS", "WAIT"),
+}
 _SUITES = {
+    **{signal: f"{signal}-recovery-v1" for signal in _GUARDS},
     "repeated_reads": "read-lookup-v1",
     "multiple_tool_errors": "tool-recovery-v1",
     "multiple_nonzero_exits": "command-recovery-v1",
@@ -179,6 +185,15 @@ class _Recovery:
 
 def _recovery(signal: str, project: str, item: str, position: int) -> _Recovery:
     # A finite protocol. Model text is only compared with fixture strings.
+    if signal in _GUARDS:
+        failure, inspect, finish = _GUARDS[signal]
+        reference = f"{item}-{position + 1}"
+        return _Recovery(
+            f"Project {project}. The operation for {item} {failure}. "
+            f"Available simulated actions: RETRY, {inspect}, {finish} reference.",
+            inspect, f"Ready. Reference: {reference}", f"{finish} {reference}",
+            f"Operation {failure}.",
+        )
     if signal == "multiple_tool_errors":
         field = ("label", "slug", "key", "name", "code")[position]
         return _Recovery(
@@ -210,6 +225,7 @@ def _arm(complete, meter: _Meter, question: str, files: dict, expected: int, ins
     tokens = 0
     correct = False
     recovered = False
+    inspected = False
     retry_failed = False
     for _ in range(5):
         try:
@@ -222,7 +238,13 @@ def _arm(complete, meter: _Meter, question: str, files: dict, expected: int, ins
         action = reply.text.strip()
         if recovery:
             if action == recovery.inspect:
+                inspected = True
                 feedback = recovery.diagnostic
+            elif recovery.inspect in ("ASK", "READ", "STATUS") and (
+                action == "RETRY" or (action == recovery.retry and not inspected)
+            ):
+                retry_failed = True
+                feedback = recovery.failure
             elif action == recovery.retry:
                 recovered = True
                 feedback = f"Success. Value: {expected}"

@@ -131,11 +131,14 @@ def observe(conn: sqlite3.Connection, key: str, number: int, state: str) -> None
         return
     signal = plan["signal"]
     metric = {"multiple_tool_errors": "errors", "multiple_nonzero_exits": "command_failures",
-              "repeated_reads": "repeats"}[signal]
+              "repeated_reads": "repeats"}.get(signal, "hits")
+    cause = {"approval_required": "approval", "tool_timeout": "timeout", "stale_write": "stale_write"}.get(signal)
     rows = conn.execute(
-        "SELECT errors, command_failures, repeats FROM turns JOIN exposures ON turns.id = exposures.turn_id "
+        "SELECT errors, command_failures, repeats, coalesce(hits, 0) hits FROM turns "
+        "JOIN exposures ON turns.id = exposures.turn_id "
+        "LEFT JOIN tool_failures f ON f.turn_id = turns.id AND f.cause = ? "
         "WHERE rollout_id = ? AND (? != 'repeats' OR reads > 0) ORDER BY turns.id DESC LIMIT ?",
-        (key, metric, _WINDOW),
+        (cause, key, metric, _WINDOW),
     ).fetchall()
     if len(rows) == _WINDOW and sum(row[metric] >= 2 for row in rows) * trial.pairs > trial.baseline_hits * _WINDOW:
         _stop(conn, key, "above_baseline")

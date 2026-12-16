@@ -164,7 +164,11 @@ can block another attempt for an hour.
 - `multiple_nonzero_exits` starts with a failed build. The model can inspect the
   simulated environment and retry with the required directory and profile.
 
-In both recovery suites, another failed attempt counts as a hit even if the
+- `approval_required`, `stale_write` and `tool_timeout` simulate asking an operator,
+  reading current contents or checking job status before taking the next action.
+  Retrying blindly counts as a failure. No real permission is requested or granted.
+
+In each recovery suite, another failed attempt counts as a hit even if the
 model recovers later. A correct answer requires a successful operation followed
 by the exact returned value. A premature answer or no attempt invalidates the
 comparison. Actions are matched against fixed fixture strings and never executed.

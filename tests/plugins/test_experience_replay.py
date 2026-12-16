@@ -255,3 +255,35 @@ def test_recovery_cannot_skip_the_operation_or_replay_an_unsupported_plan(comman
         with pytest.raises(SystemExit, match=error):
             invoke("replay", plans["multiple_tool_errors"], "--allow-model-calls")
     assert not invoke("history")["replays"]
+
+
+@pytest.mark.parametrize(("signal", "cause", "inspect", "finish"), [
+    ("approval_required", "approval", "ASK", "COLLECT"),
+    ("stale_write", "stale_write", "READ", "PATCH"),
+    ("tool_timeout", "timeout", "STATUS", "WAIT"),
+])
+@pytest.mark.parametrize("control", [False, True])
+def test_guarded_recovery_requires_inspection(commands, signal, cause, inspect, finish, control):
+    invoke, ctx = commands
+    for group in "aab":
+        record(get_hermes_home(), Turn(group, errors=2, failures=Counter({cause: 2})), "completed", 1)
+    plan, = invoke("hypotheses")["pending"]
+    assert plan["plan"]["signal"] == signal
+
+    def caller(messages, **kwargs):
+        feedback = messages[-1]["content"]
+        if feedback.startswith("Success."):
+            return response("ANSWER " + feedback.split()[-1])
+        if feedback.startswith("Ready."):
+            return response(finish + " " + feedback.split()[-1])
+        if len(messages) == 2 and (control or plan["plan"]["intervention"] not in messages[0]["content"]):
+            return response("RETRY")
+        return response(inspect)
+
+    ctx.llm = make_plugin_llm_for_test(plugin_id="experience_ledger", policy=_TrustPolicy("experience_ledger"),
+                                       sync_caller=caller)
+    report = invoke("replay", plan["id"], "--allow-model-calls")["replay"]
+    assert report["counts"]["baseline_hits"] == 10
+    assert report["counts"]["candidate_hits"] == (10 if control else 0)
+    assert report["baseline_correct"] == report["candidate_correct"] == 10
+    assert report["state"] == ("rejected" if control else "passed")
