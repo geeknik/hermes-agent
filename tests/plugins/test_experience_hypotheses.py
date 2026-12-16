@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from collections import Counter
 
 import pytest
 
@@ -93,9 +94,9 @@ def test_priorities_select_one_plan_then_skip_finished_and_expired_signals(impro
     home = get_hermes_home()
     assert improve("priorities")["next_signal"] is None
     for group in ("a", "b", "a", "b"):
-        record(home, Turn(group, errors=2), "completed", 100)
+        record(home, Turn(group, errors=2, failures=Counter(arguments=2)), "completed", 100)
     for group in ("a", "b", "a"):
-        record(home, Turn(group, command_failures=2), "completed", 10)
+        record(home, Turn(group, command_failures=2, failures=Counter(prerequisite=2)), "completed", 10)
     assert improve("priorities")["next_signal"] == "multiple_tool_errors"
     improve("review", "5", "needs_correction")
     queue = improve("priorities")
@@ -118,8 +119,8 @@ def test_priorities_select_one_plan_then_skip_finished_and_expired_signals(impro
 def test_priorities_use_one_cost_measure_and_count_distinct_adverse_turns(improve):
     home = get_hermes_home()
     for group in ("a", "b", "a"):
-        record(home, Turn(group, errors=2, requests=1, metered=1, tokens=200), "completed", 10)
-        record(home, Turn(group, command_failures=2, requests=1, metered=1, tokens=50), "completed", 90)
+        record(home, Turn(group, errors=2, failures=Counter(arguments=2), requests=1, metered=1, tokens=200), "completed", 10)
+        record(home, Turn(group, command_failures=2, failures=Counter(prerequisite=2), requests=1, metered=1, tokens=50), "completed", 90)
     queue = improve("priorities")
     assert queue["next_signal"] == "multiple_tool_errors"
     assert queue["ranked"][0]["affected_tokens"] == 600

@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from collections import Counter
 from dataclasses import asdict
 from types import SimpleNamespace
 
@@ -27,7 +28,7 @@ def pilot(monkeypatch, capsys):
         return json.loads(capsys.readouterr().out)
 
     for group in "aab":
-        record(get_hermes_home(), Turn(group, errors=2), "completed", 10)
+        record(get_hermes_home(), Turn(group, errors=2, failures=Counter(arguments=2)), "completed", 10)
     key, = invoke("hypotheses")["created"]
     return invoke, hooks, key
 

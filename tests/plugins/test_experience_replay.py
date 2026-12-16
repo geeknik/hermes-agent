@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from collections import Counter
 from types import SimpleNamespace
 
 import pytest
@@ -195,7 +196,7 @@ def test_allowance_cannot_stack_and_expires_or_revokes(commands, monkeypatch):
 def test_recovery_suites_score_retries_and_preserve_read_budget(commands, tool, suite, regress):
     invoke, ctx = commands
     for group in "aab":
-        turn = Turn(group, errors=2) if tool else Turn(group, command_failures=2)
+        turn = Turn(group, errors=2, failures=Counter(arguments=2)) if tool else Turn(group, command_failures=2, failures=Counter(prerequisite=2))
         record(get_hermes_home(), turn, "completed", 10)
     invoke("automation", "--allow-one-replay")
     key = invoke("cycle")["selected"]
@@ -242,7 +243,7 @@ def test_recovery_suites_score_retries_and_preserve_read_budget(commands, tool, 
 def test_recovery_cannot_skip_the_operation_or_replay_an_unsupported_plan(commands):
     invoke, ctx = commands
     for group in "aab":
-        record(get_hermes_home(), Turn(group, errors=2), "failed", 10)
+        record(get_hermes_home(), Turn(group, errors=2, failures=Counter(arguments=2)), "failed", 10)
     plans = {p["plan"]["signal"]: p["id"] for p in invoke("hypotheses")["pending"]}
     with pytest.raises(SystemExit, match="No replay suite"):
         invoke("replay", plans["failed_turns"], "--allow-model-calls")

@@ -3,6 +3,7 @@
 import argparse
 import json
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -158,12 +159,12 @@ def test_recurring_signals_require_distinct_turns_and_groups():
     home = get_hermes_home()
     assert patterns(home)["findings"] == []
     for group in ("first", "first", "first"):
-        record(home, Turn(group, calls=6, errors=2, command_failures=2, reads=4, repeats=2,
+        record(home, Turn(group, calls=6, errors=4, command_failures=2, failures=Counter(arguments=2, prerequisite=2), reads=4, repeats=2,
                           test_failures=1), "failed", 100)
     record(home, Turn("other", reads=3, repeats=2, errors=2, test_failures=1), "interrupted", 100)
     record(home, Turn("other", reads=2, repeats=1, test_failures=1, test_passes=1), "completed", 100)
     assert status(home)["recurring_patterns"] == []
-    record(home, Turn("other", errors=2, command_failures=2, reads=3, repeats=2,
+    record(home, Turn("other", errors=4, command_failures=2, failures=Counter(arguments=2, prerequisite=2), reads=3, repeats=2,
                       test_failures=2), "failed", 100)
     report = patterns(home)
     assert report["eligible_turns"] == 5
