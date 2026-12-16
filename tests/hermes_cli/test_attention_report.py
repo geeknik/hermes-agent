@@ -81,6 +81,32 @@ def test_exclusion_removes_the_reminder_without_adoption():
     assert not skill_usage.is_curator_managed("example-local")
 
 
+def test_memory_overlap_requires_active_proposals_on_the_same_entry():
+    from approval import write_approval
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    entry = "Atlas private setting is blue."
+    for target in ("memory", "user"):
+        assert store.add(target, entry)["success"]
+
+    def propose(target, color):
+        write_approval.stage_write("memory", {
+            "action": "patch", "target": target, "matched_entry": entry,
+            "old_text": "blue", "content": color,
+        }, summary="private", origin="background_review")
+
+    propose("memory", "red")
+    propose("user", "green")
+    assert "overlap" not in render(["all"])
+    propose("memory", "orange")
+    report = render(["all"])
+    assert "2 overlapping proposals" in report and "private" not in report
+    assert store.patch("memory", "blue", "white")["success"]
+    assert "overlap" not in render(["all"])
+
+
 def test_profile_local_report_never_displays_or_applies_pending_payloads():
     home = get_hermes_home()
     queue = home / "pending" / "memory"

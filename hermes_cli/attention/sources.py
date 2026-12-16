@@ -37,6 +37,34 @@ def _cached(path: Path, limit: int = 262144) -> dict:
     return record
 
 
+def _memory_advice(queue: Path, names: list[str]) -> str:
+    # Reuse the approval screen's active/stale/blocked classification. Startup
+    # must still show the count if the queue is large or a record is unreadable.
+    if not 2 <= len(names) <= 32:
+        return ""
+    from hermes_cli.write_approval_commands import _pending_order
+
+    try:
+        records = []
+        for name in names:
+            record = _cached(queue / name, 16384)
+            if (record.get("id") != Path(name).stem or record.get("subsystem") != "memory"
+                    or record["payload"]["target"] not in ("memory", "user")):
+                return ""
+            records.append(record)
+        for filename in ("MEMORY.md", "USER.md"):
+            path = get_hermes_home() / "memories" / filename
+            if path.is_symlink() or path.parent.is_symlink():
+                return ""
+            if path.exists() and (not path.is_file() or path.stat().st_size > 262144):
+                return ""
+        _, _, tags = _pending_order("memory", records)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return ""
+    count = sum(tag == "overlap" for tag in tags.values())
+    return f". {count} overlapping proposals" if count else ""
+
+
 def _pending():
     for kind in ("memory", "skills"):
         queue = get_hermes_home() / "pending" / kind
@@ -52,7 +80,7 @@ def _pending():
         if names:
             count = f"{len(names)}{'+' if len(names) == 1000 else ''}"
             label = "memory" if kind == "memory" else "skill"
-            advice = ". Check for overlapping proposals" if kind == "memory" and len(names) > 1 else ""
+            advice = _memory_advice(queue, names) if kind == "memory" else ""
             yield Item(kind, f"Pending {label} changes to review: {count}{advice}", f"/{kind} pending", fingerprint(names))
 
 

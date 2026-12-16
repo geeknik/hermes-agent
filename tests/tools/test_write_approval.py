@@ -667,6 +667,22 @@ def test_review_skips_cosmetic_trimming_but_allows_corrections(hermes_home, targ
                           content="3.13")["proposal_staged"]
 
 
+def test_review_skips_abbreviated_rewrites_but_preserves_new_facts(hermes_home):
+    from approval import write_approval as wa
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    entry = "Atlas setup requires the local config file and a cache directory. Reinstall if pruned."
+    assert store.add("memory", entry)["success"]
+    short = "Atlas setup needs local config file and cache directory."
+    result = _review_memory(store, operations=[{"action": "patch", "old_text": entry, "content": short}])
+    assert not result["success"] and "shorten" in result["error"]
+    assert wa.pending_count("memory") == 0
+    assert _review_memory(store, action="patch", old_text=entry,
+                          content=short + " Use cache v2.")["proposal_staged"]
+
+
 def test_review_scopes_runtime_observations_and_keeps_manifest_requirements(hermes_home):
     from approval import write_approval as wa
     from tools.memory_tool import MemoryStore

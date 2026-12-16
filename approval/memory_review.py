@@ -85,12 +85,21 @@ def _execution_limit(text: str) -> bool:
                for sentence in re.split(r"[.!?;\n]", text))
 
 
+_ABBREVIATIONS = {
+    "requires": "needs", "require": "need", "using": "use",
+    "configuration": "config", "directory": "dir", "repository": "repo",
+    "identifier": "id", "environment": "env", "version": "ver",
+}
+
+
 def _only_shortens(before: str, after: str) -> bool:
     """A subsequence adds no words, even if punctuation around the cut changed."""
     original = re.findall(r"\w+", before.casefold())
     revised = re.findall(r"\w+", after.casefold())
-    remaining = iter(original)
-    return len(revised) < len(original) and all(word in remaining for word in revised)
+    if len(revised) >= len(original):
+        return False
+    remaining = iter(_ABBREVIATIONS.get(word, word) for word in original)
+    return all(_ABBREVIATIONS.get(word, word) in remaining for word in revised)
 
 
 _RUNTIME = re.compile(r"\b(?:python\d*|node(?:js)?|ruby|java|pip\d*|npm|venv)\b", re.IGNORECASE)
