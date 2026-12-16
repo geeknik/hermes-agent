@@ -54,3 +54,16 @@ def totals(conn: sqlite3.Connection) -> dict:
         " WHERE state != 'interrupted' GROUP BY cause"
     ))
     return {key: counts.get(key, 0) for key in CAUSES}
+
+
+def recurring(conn: sqlite3.Connection) -> dict[str, set[int]]:
+    """Keep old aggregate counters out of experiment selection."""
+    signals = {
+        "approval": "approval_required", "stale_write": "stale_write", "timeout": "tool_timeout",
+        "arguments": "multiple_tool_errors", "prerequisite": "multiple_nonzero_exits",
+    }
+    affected = {signal: set() for signal in signals.values()}
+    for number, cause in conn.execute("SELECT turn_id, cause FROM tool_failures WHERE hits >= 2"):
+        if cause in signals:
+            affected[signals[cause]].add(number)
+    return affected

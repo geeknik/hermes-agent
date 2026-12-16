@@ -123,13 +123,13 @@ def _patterns(conn: sqlite3.Connection) -> dict:
     signals = (
         ("operator_corrections", reviewed, lambda row: row["verdict"] in ("needs_correction", "rejected")),
         ("failed_turns", rows, lambda row: row["state"] == "failed"),
-        ("multiple_tool_errors", rows, lambda row: row["errors"] >= 2),
-        ("multiple_nonzero_exits", rows, lambda row: row["command_failures"] >= 2),
         ("repeated_reads", [row for row in rows if row["reads"]], lambda row: row["repeats"] >= 2),
         ("only_nonzero_test_exits", [row for row in rows if row["test_failures"] or row["test_passes"]],
          lambda row: row["test_passes"] == 0),
     )
     findings = []
+    for signal, ids in evidence.recurring(conn).items():
+        signals += ((signal, rows, lambda row, ids=ids: row["id"] in ids),)
     for signal, eligible, matches in signals:
         affected = [row for row in eligible if matches(row)]
         groups = len({row["session_tag"] for row in affected})

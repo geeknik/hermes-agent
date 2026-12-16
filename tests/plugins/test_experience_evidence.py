@@ -28,3 +28,14 @@ def test_distinct_causes_survive_without_tool_payloads():
         assert "private-value" not in "\n".join(conn.iterdump())
         conn.execute("DELETE FROM turns")
     assert not any(patterns(home)["error_causes"].values())
+
+
+def test_only_specific_repeated_causes_can_seed_recovery_plans():
+    home = get_hermes_home()
+    for group in "aab":
+        turn = Turn(group)
+        for _ in range(2):
+            turn.tool("terminal", {}, "error", {"exit_code": -1, "output": "Blocked: approval required"}, 1)
+            turn.tool("write_file", {}, "error", {"stale_write_blocked": True}, 1)
+        record(home, turn, "completed", 1)
+    assert {item["signal"] for item in patterns(home)["findings"]} == {"approval_required", "stale_write"}

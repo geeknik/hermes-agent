@@ -7,6 +7,9 @@ import time
 from dataclasses import asdict, dataclass
 
 _INTERVENTIONS = {
+    "approval_required": "When approval is required, pause that operation and ask the operator. Do not retry or bypass it.",
+    "stale_write": "Read the current file before overwriting it. Preserve unrelated changes and prefer a focused patch.",
+    "tool_timeout": "After a timeout, check whether the job is still running before retrying.",
     "operator_corrections": "Check the final diff against each requested acceptance condition before responding.",
     "failed_turns": "Start with a minimal reproduction and checkpoint verified progress before broadening scope.",
     "multiple_tool_errors": "After a tool error, check the argument schema before retrying.",
