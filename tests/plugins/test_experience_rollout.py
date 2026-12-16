@@ -52,7 +52,8 @@ def begin(hooks, turn, **changes):
 
 def finish(hooks, turn, errors=False, failed=False):
     for _ in range(2):
-        hooks["post_tool_call"](turn_id=turn, tool_name="patch", status="error" if errors else "ok")
+        hooks["post_tool_call"](turn_id=turn, tool_name="patch", status="error" if errors else "ok",
+                                result={"error": "invalid argument"} if errors else {})
     hooks["on_session_end"](turn_id=turn, completed=not failed, failed=failed)
 
 

@@ -5,6 +5,7 @@ import re
 import sqlite3
 import time
 
+from .evidence import RECOVERY_CAUSES
 from .hypotheses import Trial, TrialError, _score, _SUITES, history, plan_identity, replays
 
 _CODING = re.compile(
@@ -130,11 +131,10 @@ def observe(conn: sqlite3.Connection, key: str, number: int, state: str) -> None
         _stop(conn, key, "failed_turn")
         return
     signal = plan["signal"]
-    metric = {"multiple_tool_errors": "errors", "multiple_nonzero_exits": "command_failures",
-              "repeated_reads": "repeats"}.get(signal, "hits")
-    cause = {"approval_required": "approval", "tool_timeout": "timeout", "stale_write": "stale_write"}.get(signal)
+    metric = "repeats" if signal == "repeated_reads" else "hits"
+    cause = RECOVERY_CAUSES.get(signal)
     rows = conn.execute(
-        "SELECT errors, command_failures, repeats, coalesce(hits, 0) hits FROM turns "
+        "SELECT repeats, coalesce(hits, 0) hits FROM turns "
         "JOIN exposures ON turns.id = exposures.turn_id "
         "LEFT JOIN tool_failures f ON f.turn_id = turns.id AND f.cause = ? "
         "WHERE rollout_id = ? AND (? != 'repeats' OR reads > 0) ORDER BY turns.id DESC LIMIT ?",
