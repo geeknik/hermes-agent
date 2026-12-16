@@ -120,11 +120,12 @@ def status(home: Path) -> dict:
         return report
 
 
-def _patterns(conn: sqlite3.Connection) -> dict:
+def _patterns(conn: sqlite3.Connection, after: int | None = None) -> dict:
     """Count distinct affected turns. Several signals can apply to the same turn."""
     rows = conn.execute(
         "SELECT id, session_tag, state, verdict, errors, repeats, reads, command_failures,"
-        " test_failures, test_passes, requests, metered, tokens, elapsed_ms FROM turns WHERE state != 'interrupted' ORDER BY id DESC"
+        " test_failures, test_passes, requests, metered, tokens, elapsed_ms FROM turns WHERE state != 'interrupted'"
+        " AND (? IS NULL OR recorded - (elapsed_ms + 999) / 1000 > ?) ORDER BY id DESC", (after, after),
     ).fetchall()
     reviewed = [row for row in rows if row["verdict"] != "unrated"]
     signals = (
@@ -272,6 +273,8 @@ def setup_parser(parser):
     budget = control.add_mutually_exclusive_group()
     budget.add_argument("--allow-one-replay", action="store_true",
                         help="Authorize one potentially billable replay within 30 days (up to 100 completions)")
+    budget.add_argument("--allow-one-recovery", action="store_true",
+                        help="Authorize one billable recovery replay on fresh evidence within 30 days (100 completions max)")
     budget.add_argument("--revoke", action="store_true", help="Cancel an unused replay allowance")
     comparison = actions.add_parser("shadow", help="Compare repeated read results on observed coding turns")
     comparison.add_argument("--id", dest="hypothesis_id", help="Only turns after this repeated_reads proposal")
@@ -361,10 +364,10 @@ def _hypotheses(home, args):
 
 def _automation(home, args):
     with database(home) as conn:
-        if args.allow_one_replay or args.revoke:
+        if args.allow_one_replay or args.allow_one_recovery or args.revoke:
             if not sys.stdin.isatty():
                 raise TrialError("Changing the replay allowance requires an interactive terminal")
-            return automation.configure(conn, args.allow_one_replay)
+            return automation.configure(conn, args.allow_one_replay, recovery=args.allow_one_recovery)
         return automation.status(conn)
 
 
@@ -400,7 +403,9 @@ def _replay(home, args, ctx):
         raise TrialError("Replay requires an interactive terminal and explicit model access")
     with database(home) as conn:
         if scheduled:
-            key = automation.select(conn, priorities.rank(conn, _patterns(conn)))
+            after = automation.status(conn)["evidence_after"]
+            queue = priorities.rank(conn, _patterns(conn, after))
+            key = automation.select_recovery(conn, queue) if after is not None else automation.select(conn, queue)
             if key is None:
                 return automation.status(conn)
         else:

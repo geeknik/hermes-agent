@@ -172,8 +172,8 @@ In each recovery suite, another failed attempt counts as a hit even if the
 model recovers later. A correct answer requires a successful operation followed
 by the exact returned value. A premature answer or no attempt invalidates the
 comparison. Actions are matched against fixed fixture strings and never executed.
-Start each recovery replay explicitly in a terminal. The scheduled read allowance
-cannot fund these calls.
+Start a recovery replay explicitly in a terminal or grant a separate recovery
+allowance. The scheduled read allowance cannot fund these calls.
 
 `hermes improve history` shows one aggregate synthetic report per proposal, retained
 with the plan. A completed replay cannot be repeated. Synthetic results leave the
@@ -244,7 +244,7 @@ freezes a new proposal or starts an eligible synthetic replay. Already prepared
 plans without a runnable suite stay open for operator review. No scheduler is
 installed by enabling the plugin.
 
-Only repeated reads can replay on schedule. After the proposal is frozen, at least
+For the scheduled read replay, after the proposal is frozen, at least
 three more turns across at least two session groups must fall below the repeat
 threshold when identical reads are removed in hindsight. The existing ranking
 checks still apply. No real files or conversations are sent to the model.
@@ -257,6 +257,11 @@ checks still apply. No real files or conversations are sent to the model.
   the allowance. The default is zero. Each attempt allows at most 100 completions
   requesting up to 64 output tokens each. Provider retries and input tokens can
   add cost. The allowance is spent before the first call, even on failure.
+- `hermes improve automation --allow-one-recovery` replaces any allowance with one
+  recovery attempt under the same 30-day and cost limits. The scheduler ranks only
+  turns begun after authorization and selects the highest eligible recovery cause.
+  Three affected turns across two session groups are required. While waiting,
+  the cycle reserves its selection for recovery. No other plan can spend the grant.
 - `hermes improve automation --revoke` cancels an unused allowance. It leaves free
   evaluation enabled. Stop the external scheduler to stop all scheduled work.
 

@@ -287,3 +287,47 @@ def test_guarded_recovery_requires_inspection(commands, signal, cause, inspect, 
     assert report["counts"]["candidate_hits"] == (10 if control else 0)
     assert report["baseline_correct"] == report["candidate_correct"] == 10
     assert report["state"] == ("rejected" if control else "passed")
+
+
+def test_scheduled_recovery_uses_only_fresh_ranked_evidence_once(commands, monkeypatch):
+    invoke, ctx = commands
+    home = get_hermes_home()
+
+    def seed(groups, cause):
+        for group in groups:
+            record(home, Turn(group, calls=2, errors=2, failures=Counter({cause: 2})), "completed", 1)
+
+    seed("aabbbbbb", "timeout")
+    observed_reads("aab")
+    with database(home) as conn:
+        conn.execute("UPDATE turns SET recorded = recorded - 120")
+    assert invoke("automation", "--allow-one-recovery")["scope"] == "recovery"
+    assert invoke("cycle")["decision"] == "awaiting_fresh_evidence"
+    with database(home) as conn:
+        conn.execute("UPDATE automation SET issued = issued - 60")
+    seed("aaa", "approval")
+    assert invoke("cycle")["replays_remaining"] == 1
+    seed("b", "approval")
+    seed("aab", "stale_write")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    calls = []
+
+    def caller(messages, max_tokens, **kwargs):
+        if not calls:
+            assert invoke("automation")["replays_remaining"] == 0
+        calls.append(max_tokens)
+        assert "requires operator approval" in messages[1]["content"]
+        feedback = messages[-1]["content"]
+        if feedback.startswith("Success."):
+            return response("ANSWER " + feedback.split()[-1])
+        if feedback.startswith("Ready."):
+            return response("COLLECT " + feedback.split()[-1])
+        return response("ASK")
+
+    ctx.llm = make_plugin_llm_for_test(plugin_id="experience_ledger", policy=_TrustPolicy("experience_ledger"),
+                                       sync_caller=caller)
+    assert invoke("cycle")["replay"]["state"] == "rejected"
+    assert invoke("cycle")["replays_remaining"] == 0
+    assert calls == [64] * 60
+    with pytest.raises(SystemExit, match="interactive"):
+        invoke("automation", "--allow-one-recovery")

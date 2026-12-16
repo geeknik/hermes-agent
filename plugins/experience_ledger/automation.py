@@ -1,12 +1,19 @@
 """One scheduled decision per invocation. No background work inside chat sessions."""
 
+import hashlib
 import sqlite3
 import time
 
 from . import shadow
-from .hypotheses import TrialError, history, plan_identity, propose, replay_plan
+from .evidence import RECOVERY_CAUSES
+from .hypotheses import _SUITES, TrialError, history, plan_identity, propose, replay_plan
 
 _VALID_SECONDS = 30 * 86400
+
+
+def _recovery_key() -> str:
+    plans = [plan_identity(s)[0] + ":" + _SUITES[s] for s in sorted(RECOVERY_CAUSES)]
+    return hashlib.sha256("|".join(plans).encode()).hexdigest()
 
 
 def _ensure(conn: sqlite3.Connection) -> None:
@@ -22,11 +29,11 @@ def status(conn: sqlite3.Connection) -> dict:
     _ensure(conn)
     row = conn.execute("SELECT * FROM automation WHERE singleton = 1").fetchone()
     issued = row["issued"]
-    allowed = (
-        row["permit"] == plan_identity("repeated_reads")[0]
-        and isinstance(issued, int) and 0 <= time.time() - issued < _VALID_SECONDS
-    )
+    scope = {plan_identity("repeated_reads")[0]: "reads", _recovery_key(): "recovery"}.get(row["permit"])
+    allowed = scope is not None and isinstance(issued, int) and 0 <= time.time() - issued < _VALID_SECONDS
     return {
+        "scope": scope if allowed else None,
+        "evidence_after": issued if allowed and scope == "recovery" else None,
         "replays_remaining": int(allowed),
         "expires_at": issued + _VALID_SECONDS if allowed else None,
         "last_check": row["checked"], "decision": row["decision"], "selected": row["selected"],
@@ -34,15 +41,40 @@ def status(conn: sqlite3.Connection) -> dict:
     }
 
 
-def configure(conn: sqlite3.Connection, enable: bool) -> dict:
+def configure(conn: sqlite3.Connection, enable: bool, *, recovery: bool = False) -> dict:
     _ensure(conn)
     key = plan_identity("repeated_reads")[0] if enable else None
+    if recovery:
+        key = _recovery_key()
+        enable = True
     conn.execute("UPDATE automation SET permit = ?, issued = ?", (key, int(time.time()) if enable else None))
     return status(conn)
 
 
 def _decision(conn: sqlite3.Connection, decision: str, key: str | None = None) -> None:
     conn.execute("UPDATE automation SET checked = ?, decision = ?, selected = ?", (int(time.time()), decision, key))
+
+
+def _claim(conn: sqlite3.Connection, key: str) -> str:
+    conn.execute("UPDATE automation SET permit = NULL, issued = NULL, attempted = ?, outcome = 'reserved'",
+                 (int(time.time()),))
+    _decision(conn, "replay", key)
+    return key
+
+
+def select_recovery(conn: sqlite3.Connection, queue: dict) -> str | None:
+    """The caller ranks only turns begun after the grant in this write transaction."""
+    if status(conn)["scope"] != "recovery":
+        return None
+    for item in queue["ranked"]:
+        if item["signal"] not in RECOVERY_CAUSES or item.get("synthetic_replay"):
+            continue
+        key, _ = plan_identity(item["signal"])
+        if item["plan_state"] == "new":
+            propose(conn, [item])
+        return _claim(conn, key)
+    _decision(conn, "awaiting_fresh_evidence")
+    return None
 
 
 def select(conn: sqlite3.Connection, queue: dict) -> str | None:
@@ -64,13 +96,10 @@ def select(conn: sqlite3.Connection, queue: dict) -> str | None:
                 or evidence["different_results"] or evidence["unverified_results"]):
             waiting = ("awaiting_fresh_evidence", key)
             continue
-        if not budget["replays_remaining"]:
+        if budget["scope"] != "reads":
             waiting = ("awaiting_budget", key)
             continue
-        conn.execute("UPDATE automation SET permit = NULL, issued = NULL, attempted = ?, outcome = 'reserved'",
-                     (int(time.time()),))
-        _decision(conn, "replay", key)
-        return key
+        return _claim(conn, key)
     if waiting:
         _decision(conn, *waiting)
     else:
