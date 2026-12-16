@@ -16,7 +16,7 @@ from pathlib import Path
 
 from hermes_constants import get_hermes_home
 
-from . import automation, lean, priorities, rollout, shadow
+from . import automation, evidence, lean, priorities, rollout, shadow
 from .hypotheses import (
     Trial, TrialError, evaluate, history, plan_identity, propose, record_replay, replays, run_suite,
 )
@@ -61,6 +61,7 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
             conn.execute(_SCHEMA)
             shadow.ensure_table(conn)
             lean.ensure_table(conn)
+            evidence.ensure_table(conn)
             now = int(time.time())
             conn.execute("DELETE FROM turns WHERE recorded < ?", (now - 30 * 86400,))
             conn.execute("CREATE TABLE IF NOT EXISTS skill_events (id INTEGER PRIMARY KEY,"
@@ -84,6 +85,7 @@ def record(home, turn, state, elapsed_ms):
         number = inserted.lastrowid
         if number is None:
             raise sqlite3.IntegrityError("Missing observation ID")
+        evidence.save(conn, number, turn.failures)
         if turn.rollout_id:
             rollout.observe(conn, turn.rollout_id, number, state)
         if turn.reads and state != "interrupted":
@@ -150,6 +152,7 @@ def _patterns(conn: sqlite3.Connection) -> dict:
         "eligible_turns": len(rows),
         "session_groups": len({row["session_tag"] for row in rows}),
         "reviewed_turns": len(reviewed),
+        "error_causes": evidence.totals(conn),
         "findings": findings,
     }
 

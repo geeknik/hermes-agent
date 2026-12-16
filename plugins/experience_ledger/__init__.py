@@ -11,12 +11,12 @@ import sqlite3
 import sys
 import threading
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
 
 from hermes_constants import get_hermes_home
 
-from . import hypotheses, rollout
+from . import evidence, hypotheses, rollout
 from .attention import attention
 from .lean import LeanCounts
 from .ledger import database, observe_skill, record, run_command, setup_parser
@@ -49,11 +49,14 @@ class Turn:
     rollout_id: str | None = None
     shadow: ReadShadow = field(default_factory=ReadShadow)
     lean: LeanCounts = field(default_factory=LeanCounts)
+    failures: Counter = field(default_factory=Counter)
 
     def tool(self, name: str, args: dict, status: str, result: object, duration_ms: int) -> None:
         self.coding |= name in _CODING
         self.calls += 1
-        self.errors += int(status == "error")
+        if status == "error":
+            self.errors += 1
+            self.failures[evidence.classify(name, result)] += 1
         if type(duration_ms) is int and 0 <= duration_ms <= 86_400_000:
             self.tool_ms += duration_ms
         if name == "read_file":
