@@ -161,6 +161,24 @@ def test_plugin_assets_pass_gate_while_api_stays_gated(gated_app):
     )
 
 
+@pytest.mark.parametrize("method,path,body", [
+    ("GET", "/api/media/proxy?url=https://fal.media/test.png", None),
+    ("POST", "/api/providers/validate", {"key": "OPENAI_BASE_URL", "value": "https://api.example.invalid"}),
+    ("POST", "/api/providers/custom-endpoints/validate",
+     {"name": "test", "model": "test", "base_url": "https://api.example.invalid"}),
+])
+def test_dashboard_gate_blocks_anonymous_outbound_requests(gated_app, monkeypatch, method, path, body):
+    from hermes_cli.web_routers import config_env, files
+
+    async def unexpected_request(*args, **kwargs):
+        pytest.fail("Unauthenticated request reached outbound transport")
+
+    monkeypatch.setattr(files, "_media_proxy_get", unexpected_request)
+    monkeypatch.setattr(config_env, "_probe_openai_compatible_models", unexpected_request)
+    response = gated_app.request(method, path, json=body, follow_redirects=False)
+    assert response.status_code == 401
+
+
 # ---------------------------------------------------------------------------
 # OAuth round trip
 # ---------------------------------------------------------------------------
