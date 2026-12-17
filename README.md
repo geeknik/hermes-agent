@@ -2,28 +2,46 @@
   <img src="assets/banner.png" alt="Hermes Agent" width="100%">
 </p>
 
-# Hermes Agent ☤
+# Hermes Agent ☤ · geeknik fork
 <p align="center">
   <a href="https://hermes-agent.nousresearch.com/">Hermes Agent</a> | <a href="https://hermes-agent.nousresearch.com/">Hermes Desktop</a>
 </p>
 <p align="center">
   <a href="https://hermes-agent.nousresearch.com/docs/"><img src="https://img.shields.io/badge/Docs-hermes--agent.nousresearch.com-FFD700?style=for-the-badge" alt="Documentation"></a>
   <a href="https://discord.gg/NousResearch"><img src="https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"></a>
-  <a href="https://github.com/NousResearch/hermes-agent/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" alt="License: MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" alt="License: MIT"></a>
   <a href="https://nousresearch.com"><img src="https://img.shields.io/badge/Built%20by-Nous%20Research-blueviolet?style=for-the-badge" alt="Built by Nous Research"></a>
   <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/Lang-中文-red?style=for-the-badge" alt="中文"></a>
   <a href="README.ur-pk.md"><img src="https://img.shields.io/badge/Lang-اردو-green?style=for-the-badge" alt="اردو"></a>
   <a href="README.es.md"><img src="https://img.shields.io/badge/Lang-Español-orange?style=for-the-badge" alt="Español"></a>
 </p>
 
-**The self-improving AI agent built by [Nous Research](https://nousresearch.com).** It's the only agent with a built-in learning loop — it creates skills from experience, improves them during use, nudges itself to persist knowledge, searches its own past conversations, and builds a deepening model of who you are across sessions. Run it on a $5 VPS, a GPU cluster, or serverless infrastructure that costs nearly nothing when idle. It's not tied to your laptop — talk to it from Telegram while it works on a cloud VM.
+This is [geeknik’s fork](https://github.com/geeknik/hermes-agent) of [Hermes Agent by Nous Research](https://github.com/NousResearch/hermes-agent). It focuses on long-running coding and research sessions. We selectively backport upstream fixes to `main`.
 
-Use any model you want — [Nous Portal](https://portal.nousresearch.com), OpenRouter, OpenAI, your own endpoint, and [many others](https://hermes-agent.nousresearch.com/docs/integrations/providers). Switch with `hermes model` — no code changes, no lock-in.
+[Install this fork](#install-this-fork) · [Review learning and maintenance](#review-learning-and-maintenance) · [Report a fork issue](https://github.com/geeknik/hermes-agent/issues)
+
+## Review learning and maintenance
+
+In a local interactive session, run `/attention` to see pending decisions and the command for each one. Use `/memory pending` to inspect proposed changes before approving or rejecting them. Snoozing a reminder leaves the decision pending.
+
+| What you want to check | Command | What to look for |
+| --- | --- | --- |
+| Skill maintenance | `hermes curator status` | Last review, report path, stale skills and archive policy |
+| Skills outside automatic maintenance | `hermes curator adopt --all-unmanaged --dry-run` | Preview eligibility before enrolling a skill with `hermes curator adopt <name>` |
+| Coding outcomes | `hermes improve weekly` | Compare tool errors, repeated reads and operator reviews across two seven-day windows |
+
+The [curator](apps/docs/content/en/user-guide/features/curator.md) collects observations separately from the instructions agents load. A review can leave a skill unchanged. Revisions must account for existing rules and pass conflict and regression checks. Research skills get longer inactivity windows, with at least 90 days before becoming stale and 365 days before inactivity archival.
+
+The [coding experience ledger](plugins/experience_ledger/README.md) is optional. Run `hermes plugins enable experience_ledger` in your coding profile, start a new session, then check `hermes improve status`. Check sample sizes before interpreting weekly trends.
+
+## Hermes features
+
+Choose a provider with `hermes model`. This fork excludes the official Google model-provider plugin, including Connect with Gemini. See the [credential notice](#license).
 
 <table>
 <tr><td><b>A real terminal interface</b></td><td>Full TUI with multiline editing, slash-command autocomplete, conversation history, interrupt-and-redirect, and streaming tool output.</td></tr>
 <tr><td><b>Lives where you do</b></td><td>Telegram, Discord, Slack, WhatsApp, Signal, and CLI — all from a single gateway process. Voice memo transcription, cross-platform conversation continuity.</td></tr>
-<tr><td><b>A closed learning loop</b></td><td>Agent-curated memory with periodic nudges. Autonomous skill creation after complex tasks. Skills self-improve during use. FTS5 session search with LLM summarization for cross-session recall. <a href="https://github.com/plastic-labs/honcho">Honcho</a> dialectic user modeling. Compatible with the <a href="https://agentskills.io">agentskills.io</a> open standard.</td></tr>
+<tr><td><b>Session continuity</b></td><td>Resume a conversation after context compression. The session picker separates delegated work from the parent conversation. Python cells keep their state across terminal directory changes.</td></tr>
 <tr><td><b>Scheduled automations</b></td><td>Built-in cron scheduler with delivery to any platform. Daily reports, nightly backups, weekly audits — all in natural language, running unattended.</td></tr>
 <tr><td><b>Delegates and parallelizes</b></td><td>Spawn isolated subagents for parallel workstreams. In Desktop, choose their provider, model, and limits under Settings → Model → Subagents, then Apply the complete route. Write Python scripts that call tools via RPC, collapsing multi-step pipelines into zero-context-cost turns.</td></tr>
 <tr><td><b>Runs anywhere, not just your laptop</b></td><td>Six built-in terminal backends — local, Docker, SSH, Modal, Daytona, and Vercel Sandbox — plus plugin backends such as Singularity/Apptainer. Daytona and Modal offer serverless persistence — your agent's environment hibernates when idle and wakes on demand, costing nearly nothing between sessions. Run it on a $5 VPS or a GPU cluster.</td></tr>
@@ -32,77 +50,30 @@ Use any model you want — [Nous Portal](https://portal.nousresearch.com), OpenR
 
 ---
 
-## Quick Install
+## Install this fork
+
+For a fresh source installation, download the installer from this repository and review it before running it. Both installers default to the official repository unless you set `HERMES_REPO_URL`. Running these commands against an existing installation can change its Git remote. Back up local changes first.
 
 ### Linux, macOS, WSL2
 
 ```bash
-curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash
+curl -fSL https://raw.githubusercontent.com/geeknik/hermes-agent/main/scripts/install.sh -o hermes-fork-install.sh
+HERMES_REPO_URL=https://github.com/geeknik/hermes-agent.git bash hermes-fork-install.sh --channel main
 ```
 
 ### Windows (native, PowerShell)
 
-> **Heads up:** Native Windows runs Hermes without WSL — CLI, gateway, TUI, and tools all work natively. If you'd rather use WSL2, the Linux/macOS one-liner above works there too. Found a bug? Please [file issues](https://github.com/NousResearch/hermes-agent/issues).
-
-Run this in PowerShell:
-
 ```powershell
-iex (irm https://hermes-agent.nousresearch.com/install.ps1)
+Invoke-WebRequest https://raw.githubusercontent.com/geeknik/hermes-agent/main/scripts/install.ps1 -OutFile hermes-fork-install.ps1
+$env:HERMES_REPO_URL = 'https://github.com/geeknik/hermes-agent.git'
+.\hermes-fork-install.ps1 -Channel main
 ```
 
-The source installer delegates Python 3.14, Node.js, npm, pnpm, ripgrep, FFmpeg,
-and Python dependencies to PM. If Git is absent, it stages the verified Git
-for Windows archive in Hermes' tool store. It does not replace your system Git.
-See [installation methods](https://hermes-agent.nousresearch.com/docs/getting-started/installation)
-for the separate MSIX/App Installer package and its update ownership.
+### Updates
 
-> **Android / Termux:** A signed APT repository is available for aarch64 devices, with a `stable` channel (tagged releases) and a prerelease `canary` channel. The package includes Python, Node.js, and the TUI. Use the [Termux guide](https://hermes-agent.nousresearch.com/docs/getting-started/termux), not the desktop/server installer script.
->
-> **Windows:** Native Windows is fully supported — the PowerShell one-liner above installs everything. If you'd rather use WSL2, the Linux command works there too. Native Windows install lives under `%LOCALAPPDATA%\hermes`; WSL2 installs under `~/.hermes` as on Linux.
+Open a new terminal and run `hermes doctor`. Run `hermes update` to update the installed checkout. Check that it reports `geeknik/hermes-agent` and the `main` channel. If the updater offers to add or merge the official upstream repository, decline to stay on the fork’s release history.
 
-After installation:
-
-```bash
-source ~/.bashrc    # reload shell (or: source ~/.zshrc)
-hermes              # start chatting!
-```
-
-### Troubleshooting
-
-#### Windows Defender or antivirus flags `uv.exe` as malware
-
-If your antivirus (Bitdefender, Windows Defender, etc.) quarantines `uv.exe` from the Hermes `bin` folder (`%LOCALAPPDATA%\hermes\bin\uv.exe`), this is a **false positive**. The file is Astral's `uv` — the Rust Python package manager Hermes bundles to manage its Python environment. ML-based antivirus engines commonly flag unsigned Rust binaries that download and install packages.
-
-**To verify your copy is authentic:**
-
-```powershell
-# Install GitHub CLI if needed
-winget install --id GitHub.cli
-
-# Login to GitHub
-gh auth login
-
-# Run verification
-$uv = "$env:LOCALAPPDATA\hermes\bin\uv.exe"
-$ver = (& $uv --version).Split(' ')[1]
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$zip = "$env:TEMP\uv.zip"
-Invoke-WebRequest "https://github.com/astral-sh/uv/releases/download/$ver/uv-x86_64-pc-windows-msvc.zip" -OutFile $zip -UseBasicParsing
-gh attestation verify $zip --repo astral-sh/uv
-Expand-Archive $zip "$env:TEMP\uv_x" -Force
-(Get-FileHash "$env:TEMP\uv_x\uv.exe").Hash -eq (Get-FileHash $uv).Hash
-```
-
-If attestation says "Verification succeeded" and the last line prints `True`, you're good.
-
-**To whitelist Hermes:**
-- **Windows Defender:** Run PowerShell as Admin → `Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\hermes\bin"`
-- **Bitdefender:** Add an exception in the Bitdefender console (Protection > Antivirus > Settings > Manage Exceptions)
-- Whitelist the **folder**, not the file hash — Hermes updates `uv` and the hash changes every version
-
-For more context, see the upstream Astral reports: [astral-sh/uv#13553](https://github.com/astral-sh/uv/issues/13553), [astral-sh/uv#15011](https://github.com/astral-sh/uv/issues/15011), [astral-sh/uv#10079](https://github.com/astral-sh/uv/issues/10079).
-
----
+The upstream website, translated READMEs and packaged downloads describe the official distribution. Use the source instructions above for this fork.
 
 ## Getting Started
 
@@ -114,7 +85,7 @@ hermes config set   # Set individual config values
 hermes config get   # Print individual config values
 hermes gateway      # Start the messaging gateway (Telegram, Discord, etc.)
 hermes setup        # Run the full setup wizard (configures everything at once)
-hermes update       # Update to the latest version
+hermes update       # Update from the configured checkout
 hermes doctor       # Diagnose any issues
 ```
 
@@ -163,7 +134,7 @@ For the full command lists, see the [CLI guide](https://hermes-agent.nousresearc
 
 ## Documentation
 
-All documentation lives at **[hermes-agent.nousresearch.com/docs](https://hermes-agent.nousresearch.com/docs/)**:
+See the [local CLI reference](apps/docs/content/en/reference/cli-commands.md) and [slash commands](apps/docs/content/en/reference/slash-commands.md) for this fork. The following links cover upstream features.
 
 | Section                                                                                             | What's Covered                                             |
 | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
@@ -218,9 +189,9 @@ What gets imported from OpenClaw:
 
 ## Contributing
 
-We welcome contributions! See the [Contributing Guide](https://hermes-agent.nousresearch.com/docs/developer-guide/contributing) for development setup, code style, and PR process.
+Target `geeknik/hermes-agent` for fork changes. Include reproduction steps and test results. For performance changes, report the baseline revision, workload and before-and-after measurements. Follow [SECURITY.md](SECURITY.md) for private reporting.
 
-Start with the [PM developer workflow](apps/docs/content/en/reference/package-management.md#developer-workflow)
+Start with the Developer workflow section of the [package management guide](apps/docs/content/en/reference/package-management.md)
 for activation, daily use, dependency changes, and leaving the environment.
 [Development Setup](CONTRIBUTING.md#development-setup) covers the separate test environment and verification commands.
 
@@ -230,7 +201,7 @@ for activation, daily use, dependency changes, and leaving the environment.
 
 - 💬 [Discord](https://discord.gg/NousResearch)
 - 📚 [Skills Hub](https://agentskills.io)
-- 🐛 [Issues](https://github.com/NousResearch/hermes-agent/issues)
+- 🐛 [Issues](https://github.com/geeknik/hermes-agent/issues)
 - 🔌 [computer-use-linux](https://github.com/avifenesh/computer-use-linux) — Linux desktop-control MCP server for Hermes and other MCP hosts, with AT-SPI accessibility trees, Wayland/X11 input, screenshots, and compositor window targeting.
 - 🔌 [HermesClaw](https://github.com/AaronWong1999/hermesclaw) — Community WeChat bridge: Run Hermes Agent and OpenClaw on the same WeChat account.
 
