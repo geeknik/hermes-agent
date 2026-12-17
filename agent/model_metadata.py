@@ -121,7 +121,7 @@ def _note_endpoint_blackholed(base_url: str) -> None:
     key = _endpoint_host_key(base_url)
     if key is not None:
         _endpoint_blackhole_cache[key] = time.monotonic()
-        logger.debug("Endpoint %s timed out connecting — skipping further probes for %.0fs", key, _ENDPOINT_BLACKHOLE_TTL_SECONDS)
+        logger.debug("Endpoint connection timed out. Skipping probes for %.0fs", _ENDPOINT_BLACKHOLE_TTL_SECONDS)
 
 
 def _endpoint_blackholed(base_url: str) -> bool:
@@ -192,7 +192,7 @@ def _ttl_memo_put(path: Path, key: str, value: Any, ttl: float, *, ts_key: str, 
         data[key] = {ts_key: now, value_key: value} if ts_first else {value_key: value, ts_key: now}
         atomic_json_write(path, data, indent=0, separators=(",", ":"))
     except Exception as e:
-        logger.debug("Failed to save %s: %s", what, e)
+        logger.debug("Failed to save %s: %s", what, type(e).__name__)
 
 
 def _local_probe_disk_cache_path() -> Path:
@@ -230,7 +230,7 @@ def _load_model_metadata_disk_cache() -> dict[str, dict[str, Any]]:
             data = json.load(f)
         return {str(key): value for key, value in data.items() if isinstance(value, dict)} if isinstance(data, dict) else {}
     except Exception as e:
-        logger.debug("Failed to load OpenRouter model metadata disk cache: %s", e)
+        logger.debug("Failed to load OpenRouter model metadata disk cache: %s", type(e).__name__)
         return {}
 
 
@@ -238,7 +238,7 @@ def _save_model_metadata_disk_cache(data: dict[str, dict[str, Any]]) -> None:
     try:
         atomic_json_write(_get_model_metadata_cache_path(), data, indent=0, separators=(",", ":"))
     except Exception as e:
-        logger.debug("Failed to save OpenRouter model metadata disk cache: %s", e)
+        logger.debug("Failed to save OpenRouter model metadata disk cache: %s", type(e).__name__)
 
 
 def _get_endpoint_metadata_cache_path() -> Path:
@@ -275,8 +275,8 @@ def _warn_context_length_fallback(model: str, base_url: str) -> None:
     key = (model, base_url or "")
     if key not in _FALLBACK_WARNED:
         _FALLBACK_WARNED.add(key)
-        logger.warning("Could not determine context length for model %r (base_url=%s) — falling back to %s tokens. "
-                       "Set model.context_length in config.yaml to override.", model, base_url or "default", f"{DEFAULT_FALLBACK_CONTEXT:,}")
+        logger.warning("Could not determine context length for model %r, falling back to %s tokens. "
+                       "Set model.context_length in config.yaml to override.", model, f"{DEFAULT_FALLBACK_CONTEXT:,}")
 
 
 # Sessions, model switches and cron jobs reject models below this (too little working memory).
@@ -519,10 +519,7 @@ def _strip_openrouter_routing_variant(
     base = openrouter_variant_base(model)
     if base is None:
         return model
-    logger.debug(
-        "Resolving context length for OpenRouter routing variant %r via base id %r",
-        model, base,
-    )
+    logger.debug("Resolving OpenRouter routing variant context length via its base model")
     return base
 
 
@@ -674,9 +671,10 @@ def _reconcile_local_cached_context_length(model: str, base_url: str, cached: in
     if not (live_ctx and live_ctx > 0 and live_ctx != cached):
         return cached
     if live_ctx < MINIMUM_CONTEXT_LENGTH:
-        logger.info("Live local probe for %s@%s reports %s (< minimum %s); invalidating stale cache — agent init should reject", model, base_url, f"{live_ctx:,}", f"{MINIMUM_CONTEXT_LENGTH:,}")
+        logger.info("Live local probe reports %s tokens below the minimum of %s. Invalidating stale cache.",
+                    f"{live_ctx:,}", f"{MINIMUM_CONTEXT_LENGTH:,}")
     else:
-        logger.info("Reconciling stale local cache entry %s@%s: %s -> %s (live probe)", model, base_url, f"{cached:,}", f"{live_ctx:,}")
+        logger.info("Updating cached context length from %s to %s tokens after live probe", f"{cached:,}", f"{live_ctx:,}")
     _invalidate_cached_context_length(model, base_url)
     if live_ctx >= MINIMUM_CONTEXT_LENGTH:
         _maybe_cache_local_context_length(model, base_url, live_ctx)
@@ -938,7 +936,7 @@ def fetch_model_metadata(force_refresh: bool = False) -> dict[str, dict[str, Any
         logger.debug("Fetched metadata for %s models from OpenRouter", len(cache))
         return cache
     except Exception as e:
-        logger.warning("Failed to fetch model metadata from OpenRouter: %s", e)
+        logger.warning("Failed to fetch model metadata from OpenRouter: %s", type(e).__name__)
         if _model_metadata_cache:
             return _model_metadata_cache
         disk_cache = _load_model_metadata_disk_cache()
@@ -1015,13 +1013,13 @@ def fetch_endpoint_model_metadata(base_url: str, api_key: object = "", force_ref
     candidates = [normalized] + ([alternate] if alternate != normalized else [])
     headers = _auth_headers(api_key, normalized)
     verify = model_metadata_http.resolve_verify(normalized)
-    last_error: Optional[Exception] = None
+    last_error_type = None
     if local:
         try:
             if detect_local_server_type(normalized, api_key=api_key) == "lm-studio":
                 return _remember_endpoint_models(memo_key, _lmstudio_native_models(normalized, headers))
         except Exception as exc:
-            last_error = exc
+            last_error_type = type(exc).__name__
             _note_if_connect_timeout(exc, normalized)
     for candidate in candidates:
         # A connect timeout condemns the host, not the path.
@@ -1033,7 +1031,7 @@ def fetch_endpoint_model_metadata(base_url: str, api_key: object = "", force_ref
             params = _MODELS_QUERY_BY_HOST.get(base_url_hostname(normalized))
             with model_metadata_http.stream(url, headers=headers, params=params, timeout=(5, 10), verify=verify) as response:
                 if response.status_code in (401, 403):
-                    logger.debug("Model metadata probe received HTTP %s from %s; stopping candidate probing", response.status_code, url)
+                    logger.debug("Model metadata probe received HTTP %s. Stopping probes.", response.status_code)
                     break
                 response.raise_for_status()
                 response.read()
@@ -1046,10 +1044,10 @@ def fetch_endpoint_model_metadata(base_url: str, api_key: object = "", force_ref
                 _endpoint_disk_cache_put(disk_slot, cache)
             return _remember_endpoint_models(memo_key, cache)
         except Exception as exc:
-            last_error = exc
+            last_error_type = type(exc).__name__
             _note_if_connect_timeout(exc, normalized)
-    if last_error:
-        logger.debug("Failed to fetch model metadata from %s/models: %s", normalized, last_error)
+    if last_error_type:
+        logger.debug("Failed to fetch model metadata (%s)", last_error_type)
     return _remember_endpoint_models(memo_key, {})
 
 
@@ -1088,7 +1086,7 @@ def _load_context_cache_document() -> dict:
             return data
         return data.get("context_lengths") or {}
     except Exception as e:
-        logger.debug("Failed to load context length cache: %s", e)
+        logger.debug("Failed to load context length cache: %s", type(e).__name__)
         return {}
 
 
@@ -1107,7 +1105,7 @@ def save_context_length(model: str, base_url: str, length: int, *, source: str =
     """Persist a discovered context length under ``model@base_url`` (same model, different providers, different limits)."""
     # 0/negative is always a bug and would make get_model_context_length() return 0 (`0 is not None`).
     if length <= 0:
-        logger.warning("Refusing to cache non-positive context length %s -> %s tokens", f"{model}@{base_url}", length)
+        logger.warning("Refusing to cache non-positive context length: %s tokens", length)
         return
     key = _context_cache_key(model, base_url)
     document = _load_context_cache_document()
@@ -1126,9 +1124,9 @@ def save_context_length(model: str, base_url: str, length: int, *, source: str =
     cache[key] = length
     try:
         _write_context_cache(cache, confirmed)
-        logger.info("Cached context length %s -> %s tokens", key, f"{length:,}")
+        logger.info("Cached context length: %s tokens", f"{length:,}")
     except Exception as e:
-        logger.debug("Failed to save context length cache: %s", e)
+        logger.debug("Failed to save context length cache: %s", type(e).__name__)
 
 
 def save_provider_context_length(model: str, base_url: str, length: int, provider: str = "") -> None:
@@ -1624,7 +1622,7 @@ def _query_anthropic_context_length(model: str, base_url: str, api_key: Any) -> 
             if isinstance(ctx, int) and ctx > 0:
                 return ctx
     except Exception as e:
-        logger.debug("Anthropic /v1/models query failed: %s", e)
+        logger.debug("Anthropic /v1/models query failed: %s", type(e).__name__)
     return None
 
 
@@ -1830,7 +1828,7 @@ def _fetch_codex_oauth_context_lengths_with_source(access_token: str, base_url: 
             logger.debug("Codex /models probe returned HTTP %s; falling back to hardcoded defaults", status)
             return _remember_no_codex_catalog(cache_key), False
     except Exception as exc:
-        logger.debug("Codex /models probe failed: %s", exc)
+        logger.debug("Codex /models probe failed (%s)", type(exc).__name__)
         return _remember_no_codex_catalog(cache_key), False
     from agent.codex_service_tiers import remember_catalog
     remember_catalog(cache_key, entries)
@@ -1902,7 +1900,7 @@ def _resolve_nous_context_length(model: str, base_url: str = "", api_key: str = 
         """Context length minus the known stale 32K underreports (same guard as step 6)."""
         ctx = entry.get("context_length")
         if ctx is not None and ctx <= 32768 and _model_name_suggests_stale_32k_underreport(or_id):
-            logger.info("Rejecting OpenRouter metadata context=%s for %r (known 32K underreport, Nous path); falling through to hardcoded defaults", ctx, or_id)
+            logger.info("Ignoring known 32K OpenRouter underreport on the Nous route. Checking defaults.")
             return None
         return ctx
     model_lower, normalized = model.lower(), _normalize_model_version(model).lower()
@@ -2000,8 +1998,7 @@ def _resolve_custom_endpoint_context_length(model: str, base_url: str, api_key: 
         _save_unless_skipped(model, base_url, ctx, provider)
         return ctx
     # 3. Probe-down fallback after endpoint-specific detection failed
-    logger.info("Could not detect context length for model %r at %s — defaulting to %s tokens (probe-down). "
-                "Set model.context_length in config.yaml to override.", model, base_url, f"{DEFAULT_FALLBACK_CONTEXT:,}")
+    logger.info("Endpoint probes could not determine context length. Checking the model catalog.")
     return _catalog_or_fallback(model, base_url)
 
 
@@ -2014,7 +2011,7 @@ def _catalog_or_fallback(model: str, base_url: str) -> int:
         if model_metadata_http.is_offline():  # offline it is the resolver's guess outright
             mark_context_defaulted()
         (logger.debug if model_metadata_http.is_offline() else logger.info)(
-            "Using hardcoded context length %s for model %r (custom endpoint, catalog match on %r)", f"{hit[1]:,}", model, hit[0])
+            "Using catalog context length %s for a custom endpoint (matched %r)", f"{hit[1]:,}", hit[0])
         return hit[1]
     _warn_context_length_fallback(model, base_url)  # same silent-256K bug class as the step-9 fallback
     return DEFAULT_FALLBACK_CONTEXT
@@ -2034,10 +2031,10 @@ def _resolve_custom_codex_route_context_length(model: str, base_url: str, api_ke
         _fetch_codex_oauth_context_lengths_with_source(api_key, base_url)
         cap = _cached_codex_catalog_max(api_key, base_url, _bare_codex_slug(strip_codex_context_variant_suffix(model)))
         if cap and cap < ctx:
-            logger.info("Route catalog at %s caps %r at max_context_window %s", base_url, model, f"{cap:,}")
+            logger.info("Route catalog caps max_context_window at %s", f"{cap:,}")
             ctx = cap
     if ctx:
-        logger.info("Using Codex OAuth context length %s for model %r (codex_responses route at %s)", f"{ctx:,}", model, base_url)
+        logger.info("Using Codex OAuth context length %s for the codex_responses route", f"{ctx:,}")
         return ctx
     return _resolve_custom_endpoint_context_length(model, base_url, api_key, provider)
 
@@ -2062,8 +2059,8 @@ def _resolve_moa_context_length(model: str, custom_providers: list | None) -> Op
                 agg_model, base_url=rt.get("base_url", "") or "", api_key=rt.get("api_key", "") or "",
                 provider=rt.get("provider") or agg_provider, custom_providers=custom_providers,
             )
-    except Exception:
-        logger.debug("MoA aggregator context-length resolution failed", exc_info=True)
+    except Exception as exc:  # health: allow BLE001 -- aggregator lookup is advisory and provider tracebacks can expose credentials
+        logger.debug("MoA aggregator context-length resolution failed (%s)", type(exc).__name__)
     return None
 
 
@@ -2142,7 +2139,7 @@ def _resolve_provider_aware_context_length(model: str, base_url: str, api_key: s
             # MiniMax M3: models.dev reports 512K but actual context is 1M — prefer the hardcoded catalog.
             catalog = DEFAULT_CONTEXT_LENGTHS.get("minimax-m3") if _model_name_suggests_minimax_m3(model) else None
             if catalog and ctx < catalog:
-                logger.info("Rejecting models.dev context=%s for %r (MiniMax-M3 underreport); using hardcoded default %s", ctx, model, f"{catalog:,}")
+                logger.info("Ignoring models.dev MiniMax-M3 underreport. Using catalog default %s", f"{catalog:,}")
                 ctx = catalog
             return ctx
     return None
@@ -2249,7 +2246,7 @@ def get_model_context_length(
         if model in metadata:
             or_ctx = metadata[model].get("context_length", DEFAULT_FALLBACK_CONTEXT)
             if or_ctx == 32768 and _model_name_suggests_stale_32k_underreport(model):
-                logger.info("Rejecting OpenRouter metadata context=%s for %r (known 32K underreport); falling through to hardcoded defaults", or_ctx, model)
+                logger.info("Ignoring known 32K OpenRouter underreport. Checking defaults.")
             else:
                 return or_ctx
     # 7. Local server before hardcoded defaults: vLLM's ``--max-model-len`` beats the ``llama`` 131072 row.

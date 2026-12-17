@@ -158,3 +158,58 @@ def test_config_lookup_failure_omits_sensitive_details_from_probe_log(monkeypatc
     assert "Probe credential lookup failed" in caplog.text
     assert "query-marker" not in caplog.text
     assert "config-error-marker" not in caplog.text
+
+
+@pytest.mark.parametrize("denied", [False, True])
+def test_endpoint_probe_logs_outcome_without_credentials(monkeypatch, caplog, denied):
+    import contextlib
+    import httpx
+    from agent import model_metadata as metadata
+
+    endpoint = "https://marker-user:marker-password@marker-host.invalid/marker-path/v1"
+    attempts = []
+
+    def stream(url, **kwargs):
+        attempts.append(url)
+        if denied:
+            return contextlib.nullcontext(httpx.Response(401))
+        raise RuntimeError("marker-diagnostic")
+
+    monkeypatch.setattr(metadata.model_metadata_http, "stream", stream)
+    with caplog.at_level("DEBUG", logger=metadata.__name__):
+        assert metadata.fetch_endpoint_model_metadata(endpoint, KEY, force_refresh=True) == {}
+    assert len(attempts) == (1 if denied else 2)
+    assert ("HTTP 401" if denied else "Failed to fetch model metadata") in caplog.text
+    assert "marker-" not in caplog.text
+    assert KEY not in caplog.text
+
+
+def test_context_logs_keep_limits_without_printing_endpoint_keys(monkeypatch, caplog):
+    from agent import model_metadata as metadata
+
+    endpoint = "http://127.0.0.1:8080/marker-private/v1"
+    model = "test-context-log"
+    monkeypatch.setattr(metadata, "_FALLBACK_WARNED", set())
+    monkeypatch.setattr(metadata, "_query_local_context_length", lambda *args, **kwargs: 8192)
+    with caplog.at_level("INFO", logger=metadata.__name__):
+        metadata.save_context_length(model, endpoint, 0)
+        metadata.save_context_length(model, endpoint, 128000)
+        assert metadata.get_cached_context_length(model, endpoint) == 128000
+        assert metadata._reconcile_local_cached_context_length(model, endpoint, 128000) == 8192
+        metadata._warn_context_length_fallback(model, endpoint)
+    assert "128,000" in caplog.text and "8,192" in caplog.text
+    assert "model.context_length" in caplog.text
+    assert "marker-private" not in caplog.text
+
+
+def test_aggregator_failure_still_falls_back_without_a_traceback(monkeypatch, caplog):
+    from agent import model_metadata as metadata
+
+    def fail_lookup(*args, **kwargs):
+        raise RuntimeError("marker-provider-credential")
+
+    monkeypatch.setattr("hermes_cli.moa_config.resolve_moa_preset", fail_lookup)
+    with caplog.at_level("DEBUG", logger=metadata.__name__):
+        assert metadata._resolve_moa_context_length("preset", []) is None
+    assert "RuntimeError" in caplog.text
+    assert "marker-provider-credential" not in caplog.text
