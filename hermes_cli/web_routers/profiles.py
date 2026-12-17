@@ -34,6 +34,7 @@ import anyio
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
+from hermes_cli.chat_launch import hermes_command
 from hermes_cli.session_listing import subagent_listing_scope
 from hermes_cli.web_deps import late
 from hermes_cli.config import get_process_hermes_home
@@ -110,11 +111,10 @@ def _profile_to_dict(info) -> dict[str, Any]:
         "has_alias": attr("alias_path", None) is not None}
 
 
-def _profile_setup_command(name: str) -> str:
-    """Return the shell command used to configure a profile in the CLI."""
+def _profile_setup_args(name: str) -> list[str]:
+    """Target the validated profile explicitly, even when another profile is active."""
     _resolve_profile_dir(name)
-    # The name runs in a shell (open-terminal); validated ids pass through shlex.quote unchanged.
-    return "hermes setup" if name == "default" else f"{shlex.quote(name)} setup"
+    return ["-p", name, "setup"]
 
 
 # Returned by the offloaded file readers below to mean "the file is not there", which a plain
@@ -1096,10 +1096,10 @@ async def set_active_profile_endpoint(body: ProfileActiveUpdate):
 
 @router.get("/api/profiles/{name}/setup-command")
 async def get_profile_setup_command(name: str):
-    return {"command": _profile_setup_command(name)}
+    return {"command": shlex.join(["hermes", *_profile_setup_args(name)])}
 
 
-# (executable, flag): None = takes one quoted `sh -lc '…'` string after -e; "" = argv follows
+# (executable, flag): None = takes one command string after -e; "" = argv follows
 # the executable directly (kitty).
 _LINUX_TERMINALS = (
     ("x-terminal-emulator", "-e"), ("gnome-terminal", "--"), ("konsole", "-e"),
@@ -1107,34 +1107,45 @@ _LINUX_TERMINALS = (
     ("tilix", "-e"), ("alacritty", "-e"), ("kitty", ""), ("xterm", "-e"))
 
 
-def _linux_terminal_commands(command: str) -> list:
-    sh = ["sh", "-lc", command]
-    quoted = f"sh -lc '{command}'"
+def _linux_terminal_commands(argv: list[str]) -> list[tuple[str, list[str]]]:
+    quoted = shlex.join(argv)
     return [
-        (exe, [exe, "-e", quoted] if flag is None else [exe, *([flag] if flag else []), *sh])
+        (exe, [exe, "-e", quoted] if flag is None else [exe, *([flag] if flag else []), *argv])
         for exe, flag in _LINUX_TERMINALS]
+
+
+# Terminal accepts shell text. Pass values as osascript arguments, never as AppleScript source.
+_MAC_SETUP_SCRIPT = """on run argv
+    set setupCommand to ""
+    repeat with arg in argv
+        set setupCommand to setupCommand & " " & quoted form of (contents of arg)
+    end repeat
+    tell application "Terminal"
+        activate
+        do script setupCommand
+    end tell
+end run"""
 
 
 @router.post("/api/profiles/{name}/open-terminal")
 async def open_profile_terminal_endpoint(name: str):
     with _profile_errors("POST /api/profiles/%s/open-terminal failed", name):
-        command = _profile_setup_command(name)
+        args = _profile_setup_args(name)
+        argv = await asyncio.to_thread(hermes_command, args)
 
         if sys.platform.startswith("win"):
-            subprocess.Popen(["cmd.exe", "/c", "start", "", command])  # noqa: ASYNC220 -- fire-and-forget spawn; Popen returns immediately and callers need the Popen object
+            await asyncio.to_thread(subprocess.Popen, argv, creationflags=subprocess.CREATE_NEW_CONSOLE)
         elif sys.platform == "darwin":
-            escaped = command.replace("\\", "\\\\").replace('"', '\\"')
-            subprocess.Popen(["osascript", "-e",  # noqa: ASYNC220 -- fire-and-forget spawn; Popen returns immediately and callers need the Popen object
-                              f'tell application "Terminal"\nactivate\ndo script "{escaped}"\nend tell'])
+            await asyncio.to_thread(subprocess.Popen, ["osascript", "-e", _MAC_SETUP_SCRIPT, *argv])
         else:
-            for executable, popen_args in _linux_terminal_commands(command):
+            for executable, popen_args in _linux_terminal_commands(argv):
                 if await asyncio.to_thread(subprocess.call, ["which", executable], stdout=subprocess.DEVNULL,
                                            stderr=subprocess.DEVNULL) == 0:
-                    subprocess.Popen(popen_args)  # noqa: ASYNC220 -- fire-and-forget spawn; Popen returns immediately and callers need the Popen object
+                    await asyncio.to_thread(subprocess.Popen, popen_args)
                     break
             else:
                 raise HTTPException(status_code=400, detail="No supported terminal emulator found")
-    return {"ok": True, "command": command}
+    return {"ok": True, "command": shlex.join(["hermes", *args])}
 
 
 @router.patch("/api/profiles/{name}")
