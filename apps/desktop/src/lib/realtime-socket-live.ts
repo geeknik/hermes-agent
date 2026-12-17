@@ -354,7 +354,11 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
       return
     }
 
-    this.eventHandlers[String(event.type ?? '')]?.(event)
+    const type = event?.type
+
+    if (typeof type === 'string' && Object.hasOwn(this.eventHandlers, type)) {
+      this.eventHandlers[type]?.(event)
+    }
   }
 
   private onConfigured(): void {
@@ -522,7 +526,7 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
       this.turns.requestResponse()
     }
 
-    this.handlers.onDelegation(delegationId, this.contextWindow(), {
+    void this.handlers.onDelegation(delegationId, this.contextWindow(), {
       action: tool.action,
       ...(request ? { request } : {})
     })

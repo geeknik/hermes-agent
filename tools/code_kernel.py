@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, TypedDict
 
 from agent import deadline as agent_deadline
+from agent.delegation_context import current_delegation_id, is_delegated_child_context
 from tools.code_execution_rpc import dispatch_sandbox_call
 from tools.context import prompt_callback_accessors
 from tools.terminal_tool_result import _cwd_fallback_note
@@ -462,6 +463,9 @@ class SessionKernel:
         self.attached: int = 0
         # Owned by a live delegate_task child: exempt from LRU eviction (the child's teardown disposes it).
         self.pinned: bool = False
+        # Why the kernel this one replaces lost its state; reported by the cell that spawns it, which
+        # under parallel cells need not be the cell whose acquire created it.
+        self.lost_why: str = ""
         self.response_q: queue.Queue[dict] = queue.Queue()
         self.raw, self.stderr = _BoundedBuffer(), _BoundedBuffer()
         self.execution_count, self.last_used = 0, time.monotonic()
@@ -502,24 +506,51 @@ class KernelRegistry:
 
     def __init__(self, teardown: Callable[[Any], None]):
         self.kernels: dict[tuple, Any] = {}
+        # key -> why the registry dropped that key's kernel on its own (cap eviction, idle reap,
+        # death). The owner's next call reports the loss instead of silently starting fresh.
+        self.lost: dict[tuple, str] = {}
         self.lock, self._teardown = threading.Lock(), teardown
+
+    def mark_lost(self, key: tuple, why: str) -> None:
+        """Remember that *key*'s state is gone and why (caller holds the lock). Bounded: owners that
+        never come back must not grow the map for the host's life."""
+        self.lost.pop(key, None)
+        self.lost[key] = why
+        while len(self.lost) > _LOST_KEYS_LIMIT:
+            self.lost.pop(next(iter(self.lost)))
+
+    def pop_lost(self, key: tuple, why: str) -> Any:
+        """Pop *key*'s kernel and remember why (caller holds the lock)."""
+        self.mark_lost(key, why)
+        return self.kernels.pop(key)
+
+    def take_lost(self, key: tuple) -> str:
+        """Why *key*'s previous kernel was dropped, or ``""``; consumed (caller holds the lock)."""
+        return self.lost.pop(key, "")
 
     def shutdown(self, owner: Optional[str] = None, *, owner_matches: Optional[Callable[[str], bool]] = None) -> None:
         """Tear down every kernel, every kernel one owner (key[0]) holds, or every kernel whose owner
-        satisfies ``owner_matches``."""
+        satisfies ``owner_matches``. A deliberate disposal: pending loss reports for those owners go too."""
+        def matches(key: tuple) -> bool:
+            return ((owner is None and owner_matches is None) or key[0] == owner
+                    or (owner_matches is not None and owner_matches(key[0])))
         with self.lock:
-            doomed = [self.kernels.pop(key) for key in list(self.kernels)
-                      if (owner is None and owner_matches is None) or key[0] == owner
-                      or (owner_matches is not None and owner_matches(key[0]))]
+            doomed = [self.kernels.pop(key) for key in list(self.kernels) if matches(key)]
+            for key in [key for key in self.lost if matches(key)]:
+                del self.lost[key]
         for kernel in doomed:
             self._teardown(kernel)
 
-    def discard(self, key: tuple, kernel: Any) -> None:
+    def discard(self, key: tuple, kernel: Any, *, lost: str = "") -> None:
         """Drop *kernel*'s registry entry (only if it is still the one registered under *key* —
-        never a replacement) and tear the kernel down."""
+        never a replacement) and tear the kernel down. With *lost*, the loss is recorded in the
+        same critical section as the drop: a concurrent acquire cannot spawn a replacement
+        between them without the report, and a kernel a shutdown already removed leaves none."""
         with self.lock:
             if self.kernels.get(key) is kernel:
                 self.kernels.pop(key, None)
+                if lost:
+                    self.mark_lost(key, lost)
         self._teardown(kernel)
 
 
@@ -532,6 +563,23 @@ _KERNELS: dict[tuple, SessionKernel] = _REGISTRY.kernels
 # See #88637.
 DEFAULT_MAX_SESSION_KERNELS = 4
 DEFAULT_KERNEL_IDLE_TIMEOUT = 1800
+_LOST_KEYS_LIMIT = 256
+
+_LOST_STATE_NOTES = {
+    "evicted": ("The previous session kernel was evicted to stay under code_execution.max_session_kernels "
+                "(other sessions needed kernels); state from earlier calls was lost and a fresh kernel was started."),
+    "idle": ("The previous session kernel was reaped after code_execution.kernel_idle_timeout seconds idle; "
+             "state from earlier calls was lost and a fresh kernel was started."),
+    "died": ("The previous session kernel had exited; state from earlier calls was lost and a fresh "
+             "kernel was started."),
+    "failed": ("The previous session kernel was discarded after an internal error; state from earlier "
+               "calls was lost and a fresh kernel was started."),
+}
+
+
+def lost_state_note(why: str) -> str:
+    """The model-facing note for a kernel the registry dropped on its own (``KernelRegistry.lost``)."""
+    return _LOST_STATE_NOTES.get(why, _LOST_STATE_NOTES["died"])
 
 
 def _lifecycle_limits() -> tuple[int, int]:
@@ -556,7 +604,8 @@ def _resolve_owner(task_id: str) -> str:
 
     Delegated children INHERIT the parent's approval session key — without the ``::child::``
     qualifier a child's execute_code would attach to the parent's kernel and read its state
-    (verified live, both directions). Children get their own kernels keyed by delegation session id.
+    (verified live, both directions). Children get their own kernels keyed by delegation id, which
+    stays fixed when compression rotates the child's session id mid-run.
     """
     try:
         from approval.context import get_current_session_key
@@ -569,10 +618,9 @@ def _resolve_owner(task_id: str) -> str:
         # Session keys are not unique across hosted agents; a kernel belongs to one agent's sandbox.
         owner = f"{sandbox}:{owner}"
     try:
-        from agent.delegation_context import is_delegated_child_context
         if is_delegated_child_context():
             from gateway.session_context import get_session_env
-            child_id = get_session_env("HERMES_SESSION_ID", "") or (task_id or "")
+            child_id = current_delegation_id() or get_session_env("HERMES_SESSION_ID", "") or (task_id or "")
             owner = f"{owner}{_CHILD_OWNER_QUALIFIER}{child_id}"
     except Exception:
         pass
@@ -814,12 +862,14 @@ def _spawn(kernel: SessionKernel, *, child_python: str, child_cwd: str,
 def _pop_idle_expired(now: float, idle_timeout: float) -> list[SessionKernel]:
     """Pop (caller holds ``_REGISTRY.lock``) every kernel idle past *idle_timeout*. Kernels with
     attached cells are skipped: the last cell out tears them down."""
-    return [_KERNELS.pop(k) for k in list(_KERNELS)
+    return [_REGISTRY.pop_lost(k, "idle") for k in list(_KERNELS)
             if _KERNELS[k].attached == 0 and now - _KERNELS[k].last_used > idle_timeout]
 
 
 def _acquire_kernel(key: tuple, reset: bool, *, pinned: bool = False) -> tuple[SessionKernel, bool]:
-    """Look up or register the kernel for *key*; returns (kernel, state_reset). Every entry also
+    """Look up or register the kernel for *key*; returns (kernel, state_reset). A kernel registered
+    here in place of one whose state is gone without a reset carries the reason in ``lost_why``
+    (``reset=True`` reports ``state_reset`` instead). Every entry also
     sweeps idle-expired kernels and enforces the process-wide LRU cap (doomed kernels are popped
     under the lock, torn down outside it), so a long-lived host stays bounded. ``pinned`` kernels
     (live delegate_task children) are exempt from the cap: their lifetime is the child's, ended by
@@ -828,21 +878,25 @@ def _acquire_kernel(key: tuple, reset: bool, *, pinned: bool = False) -> tuple[S
     with _REGISTRY.lock:
         expired = _pop_idle_expired(time.monotonic(), idle_timeout)
         kernel = _KERNELS.get(key)
-        state_reset = kernel is not None and (reset or kernel.dead())
-        if state_reset:
+        lost_why = _REGISTRY.take_lost(key)
+        state_reset = kernel is not None and reset
+        if kernel is not None and (reset or kernel.dead()):
+            lost_why = "died"
             dropped = _KERNELS.pop(key)
             if dropped.attached == 0:
                 expired.append(dropped)
             kernel = None
+        if reset:
+            lost_why = ""
         if kernel is None:
             kernel = _KERNELS[key] = SessionKernel(key)
-            kernel.pinned = pinned
+            kernel.pinned, kernel.lost_why = pinned, lost_why
         kernel.last_used = time.monotonic()
         kernel.attached += 1
         unpinned = [k for k in _KERNELS if not _KERNELS[k].pinned]
         by_age = sorted((k for k in unpinned if k != key and _KERNELS[k].attached == 0),
                         key=lambda k: _KERNELS[k].last_used)
-        expired.extend(_KERNELS.pop(k) for k in by_age[: max(0, len(unpinned) - cap)])
+        expired.extend(_REGISTRY.pop_lost(k, "evicted") for k in by_age[: max(0, len(unpinned) - cap)])
     for doomed in expired:
         doomed.teardown()
     return kernel, state_reset
@@ -1012,7 +1066,7 @@ def _sanitize_cell_spill(kernel: SessionKernel, cell_spill: str) -> str:
 
 def _cell_result(kernel: SessionKernel, key: tuple, status: str, payload: dict[str, Any], *,
                  timeout: int, sandbox_tools: frozenset, reused: bool,
-                 state_reset: bool, exec_start: float) -> dict[str, Any]:
+                 state_reset: bool, exec_start: float, lost_why: str = "") -> dict[str, Any]:
     """Assemble the tool result for one settled cell (disposing the kernel where the contract says so)."""
     from tools.code_execution_tool import (
         _sandbox_failure_hint, _sanitize_output_text, _truncate_stdout_text,
@@ -1034,6 +1088,8 @@ def _cell_result(kernel: SessionKernel, key: tuple, status: str, payload: dict[s
         "kernel": {"mode": "session", "reused": reused,
                    "execution_count": kernel.execution_count, "state_reset": state_reset},
     }
+    if lost_why:
+        result["kernel"].update(state_lost=True, note=lost_state_note(lost_why))
     result.update(stdout_metadata)
     from tools.code_execution_rpc import tool_errors_since
     tool_errors = tool_errors_since(kernel.tool_call_log, kernel.cell_log_start)
@@ -1131,7 +1187,6 @@ def execute_in_session_kernel(
         child_python = os.path.join(child_cwd or os.getcwd(), child_python)
     key = (_resolve_owner(task_id) or "", mode, child_python, tuple(sorted(sandbox_tools)))
     exec_start = time.monotonic()
-    from agent.delegation_context import is_delegated_child_context
     kernel, state_reset = _acquire_kernel(key, reset, pinned=is_delegated_child_context())
     try:
         return _run_cell(kernel, key, code, task_id=task_id, child_python=child_python, child_cwd=child_cwd,
@@ -1155,13 +1210,15 @@ def _run_cell(kernel: SessionKernel, key: tuple, code: str, *, task_id: str, chi
               is_interrupted, exec_start: float, state_reset: bool,
               session_id: str | None = None, turn_id: str | None = None,
               conversation_id: str | None = None, missing_cwd: str = "") -> str:
-    reused = kernel.proc is not None
+    reused, lost_why = True, ""
     # Captured on the calling thread BEFORE the cell runs (the snapshot a per-call RPC thread
     # would get) and installed on the kernel so RPC dispatches under THIS cell's identity.
     authority = CellAuthority(task_id, session_id, turn_id, conversation_id)
     with kernel.lock:
         try:
             if kernel.proc is None:
+                # The spawning cell owns the report, so it always rides on a reused=false result.
+                reused, lost_why, kernel.lost_why = False, kernel.lost_why, ""
                 _spawn(kernel, task_id=task_id, child_python=child_python, child_cwd=child_cwd,
                        sandbox_tools=sandbox_tools, max_tool_calls=max_tool_calls)
             assert kernel.proc is not None and kernel.proc.stdin is not None
@@ -1180,14 +1237,15 @@ def _run_cell(kernel: SessionKernel, key: tuple, code: str, *, task_id: str, chi
             result = _cell_result(
                 kernel, key, status, payload,
                 timeout=timeout, sandbox_tools=sandbox_tools, reused=reused,
-                state_reset=state_reset, exec_start=exec_start,
+                state_reset=state_reset, lost_why=lost_why, exec_start=exec_start,
             )
             result.update(_cwd_fallback_fields(missing_cwd, payload.get("cwd"), child_cwd, staging_dir))
             return json.dumps(result, ensure_ascii=False)
         except Exception as exc:  # pragma: no cover - defensive parity with per-call
             from tools.code_execution_tool import _error_result
             logger.error("session kernel failed: %s: %s", type(exc).__name__, exc, exc_info=True)
-            _REGISTRY.discard(key, kernel)
+            # The error result carries no kernel report: leave it for this key's next call.
+            _REGISTRY.discard(key, kernel, lost=(lost_why or "failed") if (lost_why or reused) else "")
             return _error_result(str(exc), tool_calls_made=kernel.tool_call_counter[0],
                                  duration=round(time.monotonic() - exec_start, 2))
         finally:

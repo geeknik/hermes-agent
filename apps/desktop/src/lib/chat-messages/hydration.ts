@@ -10,9 +10,11 @@ import { extractImageRefs } from '@/lib/embedded-images'
 import { parseErrorSurface } from '@/lib/error-surface'
 import { dedupeGeneratedImageEchoesInParts } from '@/lib/generated-images'
 import { splitFencedCode } from '@/lib/markdown-preprocess'
+import { liftMediaHints } from '@/lib/media-attachments'
 import { isTodoToolName } from '@/lib/todos'
 import type { MessageReaction, SessionMessage } from '@/types/hermes'
 
+import { startsHiddenTurn } from './hidden-turn'
 import {
   assistantTextPart,
   chatMessageText,
@@ -24,11 +26,12 @@ import {
 } from './parts'
 import { parsePluginCard } from './plugin-card'
 import { storedRendererId, storedRowId } from './stored-ids'
+import { storedSubmissionIds } from './submission-ids'
+import { textFromUnknown } from './text-coerce'
 import {
   applyStoredToolResult,
   applyStoredToolResultToParts,
   storedToolMessagePart,
-  textFromUnknown,
   toolPartFromStoredCall,
   withUniqueToolCallIds
 } from './tool-parts'
@@ -114,10 +117,11 @@ function persistedMediaRefs(text: string) {
 /** A stored user prompt's text minus the refs its bubble shows in the attachment row below it:
  *  the leading `@file:` block, voice notes and other `MEDIA:` files, then `@image:` refs. */
 function userTurnAttachmentRefs(text: string) {
-  const images = persistedImageRefs(text)
+  const clips = liftMediaHints(text, formatRefValue)
+  const images = persistedImageRefs(clips.text)
   const media = persistedMediaRefs(images.cleanedText)
   const files = splitLeadingAttachmentRefs(media?.cleanedText ?? images.cleanedText)
-  const refs = [...files.refs, ...(media?.refs ?? []), ...images.refs]
+  const refs = [...files.refs, ...(media?.refs ?? []), ...images.refs, ...clips.refs]
 
   return { refs: refs.length ? refs : undefined, text: files.text }
 }
@@ -433,10 +437,10 @@ function timelineDisplayText(metadata: SessionMessage['display_metadata']): stri
   return typeof text === 'string' && text.trim() ? text : undefined
 }
 
-function promptSubmission(message: SessionMessage): Pick<ChatMessage, 'submissionId'> {
-  const id = message.role === 'user' ? parseDisplayMetadata(message.display_metadata)?.submission_id : undefined
+function promptSubmission(message: SessionMessage): Pick<ChatMessage, 'submissionId' | 'submissionIds'> {
+  const [first, ...rest] = message.role === 'user' ? storedSubmissionIds(message.display_metadata) : []
 
-  return typeof id === 'string' && id ? { submissionId: id } : {}
+  return first ? { submissionId: first, ...(rest.length > 0 ? { submissionIds: [first, ...rest] } : {}) } : {}
 }
 
 // `session_rules/turns.py::VOICE_ASIDE_DISPLAY_METADATA_KEY`.
@@ -658,6 +662,7 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
   // prompt), it was not stopped for the reader: the mark comes off. A visible user or system
   // row (the user writing next, the "resumed interrupted turn" notice) keeps it.
   let stoppedBubble: ChatMessage | null = null
+  let hiddenTurn = false
 
   /** `bubble` takes output that continues the reply, so a stopped bubble before it did not end there. */
   const wentOn = (bubble: ChatMessage) => {
@@ -665,7 +670,12 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
       delete stoppedBubble.interrupted
     }
 
+    if (hiddenTurn) {
+      bubble.afterHiddenPrompt = true
+    }
+
     stoppedBubble = bubble.interrupted ? bubble : null
+    hiddenTurn = false
   }
 
   /** A row drawn on its own: assistant output goes on with the reply, anything else stands between. */
@@ -674,6 +684,7 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
       wentOn(bubble)
     } else {
       stoppedBubble = null
+      hiddenTurn = false
     }
   }
 
@@ -832,7 +843,10 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
     const rawReasoning =
       message.reasoning || message.reasoning_content || reasoningTextFromDetails(message.reasoning_details)
 
-    const reasoning = message.display_reasoning !== undefined ? message.display_reasoning : rawReasoning
+    // The gateway passes stored reasoning through as it was written, so it is made text here.
+    const reasoning = textFromUnknown(
+      message.display_reasoning !== undefined ? message.display_reasoning : rawReasoning
+    )
 
     if (reasoning && message.role === 'assistant') {
       parts.push(reasoningPart(reasoning, message.timestamp))
@@ -874,6 +888,7 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
       } else {
         flushPendingTools(index)
         activeAssistantIndex = null
+        hiddenTurn = startsHiddenTurn(rawDisplayContent, content, stoppedBubble, hiddenTurn)
         emptyRow(message)
       }
 

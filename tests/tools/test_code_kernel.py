@@ -524,6 +524,38 @@ class TestKernelOwnershipAndLifecycle(unittest.TestCase):
                 still = self._run_as("conv", "print(v)", task_id="child-live")
         self.assertIn("2", still["output"])
 
+    def test_child_kernel_survives_compression_rotation_and_dies_with_the_child(self):
+        """Compression rotates a child's session id mid-run (``agent.session_id = new`` then
+        ``_rebind_session_context``). The child kept its state only until then: the next call got a
+        fresh kernel (NameError), and teardown by the final id left the first kernel pinned until idle expiry."""
+        from types import SimpleNamespace
+
+        from agent.conversation_compression import _rebind_session_context
+        from agent.delegation_context import delegated_child_context
+        from agent.subagents.child_run import _ChildRun, _kernel_owner_session_id
+
+        child = SimpleNamespace(session_id="child-r", _delegation_id="batch", close=lambda: None)
+        sibling = SimpleNamespace(session_id="child-s", _delegation_id="batch", close=lambda: None)
+        with _kernel_config():
+            with delegated_child_context(child.session_id, delegation_id=_kernel_owner_session_id(child)):
+                self._run_as("conv", "v = 41", task_id="child-r")
+                child.session_id = "child-r-rotated"
+                _rebind_session_context(child.session_id)
+                after = self._run_as("conv", "print(v + 1)", task_id="child-r")
+            with delegated_child_context(sibling.session_id, delegation_id=_kernel_owner_session_id(sibling)):
+                isolated = self._run_as("conv", "print('v' in globals()); v = 17", task_id="child-s")
+            _ChildRun.close_resources(SimpleNamespace(child=child))
+            with delegated_child_context(sibling.session_id, delegation_id=_kernel_owner_session_id(sibling)):
+                survived = self._run_as("conv", "print(v)", task_id="child-s")
+            _ChildRun.close_resources(SimpleNamespace(child=sibling))
+            self.assertEqual(isolated["output"].strip(), "False")
+            self.assertEqual(survived["output"].strip(), "17")
+            self.assertEqual((child._delegation_id, sibling._delegation_id), ("batch", "batch"))
+            leftover = [k.owner for k in _KERNELS.values() if "::child::" in k.owner]
+        self.assertEqual(after["status"], "success", after)
+        self.assertIn("42", after["output"])
+        self.assertEqual(leftover, [])
+
     def test_session_clear_disposes_the_owners_kernels(self):
         from approval.gate import clear_session
 
@@ -574,6 +606,40 @@ class TestKernelOwnershipAndLifecycle(unittest.TestCase):
             self.assertNotIn(stale.key, _KERNELS)
             stale.proc.wait(timeout=10)
             self.assertFalse(stale.alive())
+
+    def _assert_lost(self, result, note_fragment):
+        self.assertEqual(result["status"], "success", result)
+        self.assertIn("False", result["output"])  # earlier state really is gone
+        self.assertFalse(result["kernel"]["reused"])
+        self.assertFalse(result["kernel"]["state_reset"])
+        self.assertTrue(result["kernel"].get("state_lost"), result["kernel"])
+        self.assertIn(note_fragment, result["kernel"].get("note", ""))
+
+    def test_an_evicted_owner_is_told_its_state_was_lost(self):
+        with _kernel_config(max_session_kernels=2):
+            for index in range(3):
+                self._run_as(f"conv-{index}", "x = 1", task_id=f"turn-{index}")
+            after = self._run_as("conv-0", "print('x' in dir())", task_id="turn-3")
+            self._assert_lost(after, "max_session_kernels")
+            # Reported once: the next call reuses the new kernel without a loss note.
+            again = self._run_as("conv-0", "print(1)", task_id="turn-4")
+        self.assertTrue(again["kernel"]["reused"])
+        self.assertNotIn("state_lost", again["kernel"])
+
+    def test_deliberate_disposal_reports_no_loss(self):
+        from approval.gate import clear_session
+
+        with _kernel_config(max_session_kernels=1):
+            self._run_as("conv-a", "x = 1", task_id="turn-1")
+            self._run_as("conv-b", "x = 1", task_id="turn-2")  # evicts conv-a
+            reset = self._run_as("conv-a", "print(1)", task_id="turn-3", reset=True)
+            follow_up = self._run_as("conv-a", "print(1)", task_id="turn-4")
+            self._run_as("conv-b", "x = 1", task_id="turn-5")  # evicts conv-a again
+            clear_session("conv-a")  # /new: the user asked for a fresh start
+            after_clear = self._run_as("conv-a", "print(1)", task_id="turn-6")
+        for result in (reset, follow_up, after_clear):
+            self.assertEqual(result["status"], "success", result)
+            self.assertNotIn("state_lost", result["kernel"])
 
     def test_parallel_cells_share_one_kernel_process(self):
         """Parallel cells for one owner race the first spawn. Each racer
