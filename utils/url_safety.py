@@ -17,11 +17,14 @@ import socket
 import asyncio
 import re
 from contextlib import contextmanager
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 from urllib.parse import quote, unquote, urljoin, urlparse, urlsplit, urlunsplit
 
 from hermes_constants import get_hermes_home_override
 from utils import is_truthy_value
+
+if TYPE_CHECKING:
+    import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -546,7 +549,28 @@ class SSRFConnectionBlocked(ValueError):
     """Raised when connect-time DNS resolution violates the URL safety policy."""
 
 
-def _resolved_http_connect_ips(host: str, port: int, scheme: str, *, public_only: bool = False) -> list[str]:
+def checked_http_url(url: str) -> "httpx.URL":
+    """Parse as httpx will, rejecting ambiguous authorities and literal metadata targets.
+    DNS answers still require a guarded transport at connect time.
+    """
+    import httpx  # health: allow PLC0415 -- importing httpx costs 62 ms for URL policy users without HTTP clients
+
+    try:
+        if _authority_ambiguity(url) is not None:
+            raise ValueError
+        parsed = httpx.URL(url)
+    except (ValueError, httpx.InvalidURL) as exc:
+        raise SSRFConnectionBlocked("Invalid HTTP URL") from exc
+    host = _normalize_hostname(parsed.raw_host.decode("ascii"))
+    ip = _parse_ip(host)
+    if (parsed.scheme not in _HTTP_SCHEMES or not host or host in _BLOCKED_HOSTNAMES
+            or (ip is not None and _is_always_blocked_ip(ip))):
+        raise SSRFConnectionBlocked("Disallowed HTTP destination")
+    return parsed
+
+
+def _resolved_http_connect_ips(host: str, port: int, scheme: str, *, public_only: bool = False,
+                               private_host: str = "") -> list[str]:
     """Resolve and validate *host* at TCP-connect time; return dialable IP strings. Closes the
     DNS-rebinding gap between pre-flight validation and connect for direct httpx clients. The
     result is capped at ``_MAX_SSRF_CONNECT_IPS``, but EVERY answer is validated."""
@@ -555,7 +579,11 @@ def _resolved_http_connect_ips(host: str, port: int, scheme: str, *, public_only
         raise SSRFConnectionBlocked("Blocked request with empty hostname")
     if hostname in _BLOCKED_HOSTNAMES:
         raise SSRFConnectionBlocked(f"Blocked request to internal hostname: {hostname}")
-    allow_private = not public_only and (_global_allow_private_urls() or _allows_private_ip_resolution(hostname, scheme))
+    if private_host:
+        allow_private = not public_only and hostname == private_host
+        public_only = not allow_private
+    else:
+        allow_private = not public_only and (_global_allow_private_urls() or _allows_private_ip_resolution(hostname, scheme))
     try:
         addr_info = _getaddrinfo(hostname, port)
     except socket.gaierror as exc:
@@ -583,14 +611,17 @@ class _SSRFGuardedBackendBase:
     Host/SNI stay on the original hostname; Unix sockets are refused outright. Candidate IPs are
     tried in order and the last connect error is re-raised so callers see the real failure."""
 
-    def __init__(self, backend: Any, schemes_by_origin_var: Any, *, public_only: bool = False):
+    def __init__(self, backend: Any, schemes_by_origin_var: Any, *, public_only: bool = False,
+                 private_host: str = ""):
+        self._private_host = _normalize_hostname(private_host)
         self._public_only = public_only
         self._backend = backend
         self._schemes_by_origin_var = schemes_by_origin_var
 
     def _connect_ips(self, host: str, port: int) -> list[str]:
         scheme = self._schemes_by_origin_var.get({}).get((host, port)) or ("https" if port == 443 else "http")
-        return _resolved_http_connect_ips(host, port, scheme, public_only=self._public_only)
+        return _resolved_http_connect_ips(host, port, scheme, public_only=self._public_only,
+                                          private_host=self._private_host)
 
     @staticmethod
     def _connect_errors() -> tuple:
@@ -608,9 +639,9 @@ class _SSRFGuardedBackendBase:
 
 
 class _SSRFGuardedAsyncNetworkBackend(_SSRFGuardedBackendBase):
-    def __init__(self, schemes_by_origin_var: Any, *, public_only: bool = False):
+    def __init__(self, schemes_by_origin_var: Any, *, public_only: bool = False, private_host: str = ""):
         from httpcore._backends.auto import AutoBackend
-        super().__init__(AutoBackend(), schemes_by_origin_var, public_only=public_only)
+        super().__init__(AutoBackend(), schemes_by_origin_var, public_only=public_only, private_host=private_host)
 
     async def connect_tcp(self, host: str, port: int, timeout: float | None = None,
                           local_address: str | None = None, socket_options: Any = None) -> Any:
@@ -665,7 +696,8 @@ def _origin_scope(schemes_by_origin_var: Any, request: Any):
         schemes_by_origin_var.reset(token)
 
 
-def _install_ssrf_guard_on_transport(transport: Any, schemes_by_origin_var: Any, *, is_async: bool = False, public_only: bool = False) -> None:
+def _install_ssrf_guard_on_transport(transport: Any, schemes_by_origin_var: Any, *, is_async: bool = False,
+                                     public_only: bool = False, private_host: str = "") -> None:
     """Swap the transport's pool network backend for the SSRF-guarded one (idempotent). Only the
     direct transport is guarded; proxy mounts delegate final-target resolution to the trusted proxy."""
     state = getattr(transport, "__dict__", {}) if transport is not None else {}
@@ -675,8 +707,11 @@ def _install_ssrf_guard_on_transport(transport: Any, schemes_by_origin_var: Any,
     pool = state.get("_pool")
     if pool is None or not hasattr(pool, "_network_backend"):
         raise SSRFConnectionBlocked(f"Unsupported {label} cannot be made SSRF-safe")
-    backend_cls = _SSRFGuardedAsyncNetworkBackend if is_async else _SSRFGuardedNetworkBackend
-    pool._network_backend = backend_cls(schemes_by_origin_var, public_only=public_only)
+    if is_async:
+        pool._network_backend = _SSRFGuardedAsyncNetworkBackend(
+            schemes_by_origin_var, public_only=public_only, private_host=private_host)
+    else:
+        pool._network_backend = _SSRFGuardedNetworkBackend(schemes_by_origin_var, public_only=public_only)
     method_name = "handle_async_request" if is_async else "handle_request"
     handle = getattr(transport, method_name, None)
     if handle is None:
@@ -693,13 +728,14 @@ def _install_ssrf_guard_on_transport(transport: Any, schemes_by_origin_var: Any,
     transport._hermes_ssrf_guarded = True
 
 
-def _install_ssrf_guard_on_client(client: Any, *, is_async: bool = False, public_only: bool = False) -> None:
+def _install_ssrf_guard_on_client(client: Any, *, is_async: bool = False,
+                                     public_only: bool = False, private_host: str = "") -> None:
     """Guard ``client._transport`` only; ``_mounts`` (env/explicit proxies) stay untouched."""
     import contextvars
     var_name = "hermes_ssrf_async_origin_schemes" if is_async else "hermes_ssrf_origin_schemes"
     _install_ssrf_guard_on_transport(
         getattr(client, "__dict__", {}).get("_transport"), contextvars.ContextVar(var_name),
-        is_async=is_async, public_only=public_only)
+        is_async=is_async, public_only=public_only, private_host=private_host)
 
 
 # Identifying UA for Hermes-owned direct downloads: CDNs with basic bot detection
@@ -717,14 +753,16 @@ def _with_default_user_agent(kwargs: dict) -> dict:
     return {**kwargs, "headers": headers}
 
 
-def create_ssrf_safe_async_client(**kwargs: Any) -> Any:
+def create_ssrf_safe_async_client(*, public_only: bool = False, private_host: str = "", **kwargs: Any) -> Any:
     """``httpx.AsyncClient`` with connect-time SSRF validation: direct HTTP(S) connections are
     resolved, validated, and dialed by IP while the hostname is preserved for Host, SNI, and
-    certificate verification. Proxied requests delegate resolution to the proxy. Sends
+    certificate verification. public_only overrides private address exemptions. private_host
+    permits private addresses for just one operator-selected host, subject to the metadata floor.
+    Proxied requests delegate resolution to the proxy. Sends
     ``DEFAULT_USER_AGENT`` unless the caller sets a ``User-Agent``."""
     import httpx
     client = httpx.AsyncClient(**_with_default_user_agent(kwargs))
-    _install_ssrf_guard_on_client(client, is_async=True)
+    _install_ssrf_guard_on_client(client, is_async=True, public_only=public_only, private_host=private_host)
     return client
 
 

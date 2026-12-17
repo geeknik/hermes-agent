@@ -23,7 +23,7 @@ import tempfile
 import urllib.parse
 from datetime import datetime
 from pathlib import Path, PurePath, PurePosixPath
-from typing import Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -56,6 +56,10 @@ from hermes_cli.web_models import (
 )
 from hermes_cli.web_fs_rename import AtomicRenameUnsupportedError, rename_local, validate_rename_name
 from utils import atomic_write_bytes, atomic_write_text
+from utils.url_safety import SSRFConnectionBlocked, checked_http_url, create_ssrf_safe_async_client
+
+if TYPE_CHECKING:
+    import httpx
 
 # v0.23.3 and earlier gateways cache agent.file_safety at boot before hermes_credential_homes existed.
 _file_safety = importlib.import_module("agent.file_safety")
@@ -632,24 +636,25 @@ def _media_proxy_host_allowed(host: str) -> bool:
     )
 
 
-async def _media_proxy_get(url: str):
-    """GET ``url``, following up to ``_MEDIA_PROXY_MAX_REDIRECTS`` redirects only while each hop
-    stays on the allowlist (httpx's ``follow_redirects`` would chase a 30x to any host, e.g. a
-    link-local metadata or RFC1918 address). A redirect still pending after the cap is returned
-    as-is and fails the caller's 200 check."""
-    import httpx
+def _media_destination(url: str) -> "httpx.URL":
+    parsed = checked_http_url(url)
+    if not _media_proxy_host_allowed(parsed.raw_host.decode("ascii")):
+        raise HTTPException(status_code=403, detail="Image host not allowed")
+    return parsed
 
-    async with httpx.AsyncClient(timeout=_MEDIA_PROXY_TIMEOUT_S, follow_redirects=False) as client:
-        response = await client.get(url)
+
+async def _media_proxy_get(destination: "httpx.URL") -> "httpx.Response":
+    """Check each redirect before requesting it. Only direct connections can enforce public DNS."""
+    async with create_ssrf_safe_async_client(
+        timeout=_MEDIA_PROXY_TIMEOUT_S, follow_redirects=False, public_only=True, trust_env=False,
+    ) as client:
+        response = await client.get(destination)
         for _ in range(_MEDIA_PROXY_MAX_REDIRECTS):
             location = response.headers.get("location")
             if response.status_code not in _MEDIA_PROXY_REDIRECT_CODES or not location:
                 break
-            url = urllib.parse.urljoin(url, location)
-            hop = urllib.parse.urlparse(url)
-            if hop.scheme not in ("http", "https") or not _media_proxy_host_allowed(hop.hostname or ""):
-                raise HTTPException(status_code=403, detail="Image redirect host not allowed")
-            response = await client.get(url)
+            destination = _media_destination(urllib.parse.urljoin(str(destination), location))
+            response = await client.get(destination)
     return response
 
 
@@ -660,13 +665,9 @@ async def proxy_remote_media(url: str, request: Request):
     allowlisted image CDNs; the bytes stay behind the size cap."""
     _require_token(request)
     try:
-        parsed = urllib.parse.urlparse((url or "").strip())
-    except ValueError as exc:
+        parsed = _media_destination(url.strip())
+    except SSRFConnectionBlocked as exc:
         raise HTTPException(status_code=400, detail="A remote image URL is required") from exc
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise HTTPException(status_code=400, detail="A remote image URL is required")
-    if not _media_proxy_host_allowed(parsed.hostname):
-        raise HTTPException(status_code=403, detail="Image host not allowed")
     if not parsed.path or Path(parsed.path).suffix.lower() not in _MEDIA_CONTENT_TYPES:
         # Generated-image CDN URLs are content-hash paths with no extension;
         # a missing extension is expected, so only reject explicit non-image
@@ -675,11 +676,13 @@ async def proxy_remote_media(url: str, request: Request):
             raise HTTPException(status_code=415, detail="Unsupported media type")
 
     try:
-        response = await _media_proxy_get(url)
+        response = await _media_proxy_get(parsed)
+    except SSRFConnectionBlocked as exc:
+        raise HTTPException(status_code=403, detail="Image destination not allowed") from exc
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Image fetch failed: {exc}")
+        raise HTTPException(status_code=502, detail="Image fetch failed") from exc
 
     if response.status_code != 200:
         raise HTTPException(status_code=502, detail=f"Image fetch returned HTTP {response.status_code}")

@@ -92,7 +92,7 @@ def test_bare_root_probe_resolves_to_the_v1_base_that_served_models(route, monke
 
         async def get(self, url, *a, **k):
             seen.append(url)
-            return _Resp(200 if url.endswith("/v1/models") else 404)
+            return _Resp(200 if str(url).endswith("/v1/models") else 404)
 
     monkeypatch.setattr(mod, "_endpoint_probe_client", lambda url, timeout: _Client())
     monkeypatch.setattr(mod, "_require_token", lambda request: None)
@@ -130,7 +130,7 @@ def test_bare_root_probe_reports_the_v1_key_rejection_not_the_root_404(route, mo
             return False
 
         async def get(self, url, *a, **k):
-            return _Resp(401 if url.endswith("/v1/models") else 404)
+            return _Resp(401 if str(url).endswith("/v1/models") else 404)
 
     monkeypatch.setattr(mod, "_endpoint_probe_client", lambda url, timeout: _Client())
     monkeypatch.setattr(mod, "_require_token", lambda request: None)
@@ -219,3 +219,46 @@ def test_custom_endpoint_probe_passes_on_a_json_models_reply(monkeypatch):
     assert data["ok"] is True and data["reachable"] is True
     assert data["models"] == ["gpt-4o", "gpt-4o-mini"]
     assert data["message"] == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("host,answer,allowed", [
+    ("ollama.local", "192.168.1.20", True),
+    ("localhost", "127.0.0.1", True),
+    ("ollama.local", "169.254.169.254", False),
+    ("api.example.invalid", "127.0.0.1", False),
+])
+async def test_probe_dials_only_permitted_addresses(monkeypatch, host, answer, allowed):
+    from httpcore._backends.auto import AutoBackend
+    from hermes_cli.web_routers.config_env import _probe_openai_compatible_models
+    from utils import url_safety
+
+    dialed = []
+
+    async def record(self, host, port, **kwargs):
+        dialed.append(host)
+        raise RuntimeError("offline")
+
+    monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setattr(AutoBackend, "connect_tcp", record)
+    monkeypatch.setattr(url_safety, "_getaddrinfo", lambda host, port: [(2, 1, 6, "", (answer, port))])
+    _, response = await _probe_openai_compatible_models(f"http://{host}:8080", None)
+    assert response is None
+    assert dialed == ([answer, answer] if allowed else [])
+
+
+@pytest.mark.parametrize("url", [
+    "file:///invalid",
+    "https://user@example.invalid/v1",
+    "https://example.invalid:bad",
+    "http://169.254.169.254",
+    "https://metadata.google.internal",
+])
+def test_invalid_probe_destinations_are_rejected_before_client_creation(url):
+    from fastapi import HTTPException
+    from hermes_cli.web_routers.config_env import _endpoint_probe_client
+
+    with pytest.raises(HTTPException) as exc:
+        _endpoint_probe_client(url, 1.0)
+    assert exc.value.status_code == 400
+    assert url not in exc.value.detail

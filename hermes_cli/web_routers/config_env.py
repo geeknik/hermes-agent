@@ -25,6 +25,7 @@ from hermes_cli.web_server_profiles import (
     _approval_mode_of, _broadcast_gateway_session_info, _is_other_profile, _parse_model_entries,
 )
 from fastapi import HTTPException, Request
+from utils.url_safety import SSRFConnectionBlocked, checked_http_url, create_ssrf_safe_async_client
 from hermes_cli.config import DEFAULT_CONFIG, format_managed_message, is_managed, OPTIONAL_ENV_VARS, read_raw_config, require_readable_config_before_write, custom_endpoint_key_env, coerce_provider_id, find_provider_entry, get_compatible_custom_providers, _ENV_REF_RE, _deep_merge
 from hermes_cli.config_providers import (
     _CAMEL_ALIASES, ENDPOINT_ADDRESS_FIELDS, _canonical_api_mode, _custom_provider_entry_to_provider_config,
@@ -1156,7 +1157,8 @@ async def _probe_openai_compatible_models(base_url: str, headers: Optional[dict]
     async with _endpoint_probe_client(base, 8.0) as client:
         for candidate in (base, alternate):
             try:
-                candidate_resp = await client.get(candidate + "/models", headers=headers)
+                target = checked_http_url(candidate + "/models")
+                candidate_resp = await client.get(target, headers=headers)
             except Exception:
                 continue
             # Keep the most telling failure: a 401/403 from the /v1 alternate says "server is
@@ -1198,7 +1200,8 @@ async def _probe_transport_route(client, base_url: str, mode: str, model: str, h
     else:
         payload = {"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}
     try:
-        resp = await client.post(base_url + route, json=payload, headers=headers)
+        target = checked_http_url(base_url + route)
+        resp = await client.post(str(target), json=payload, headers=headers)
     except Exception:
         return ""
     if resp.status_code not in (404, 405, 501):
@@ -1214,7 +1217,15 @@ def _endpoint_probe_client(url: str, timeout: float):
     page and the GUI reported "advertised no models" while the CLI saw the model (#63472)."""
     import httpx
     from agent.model_metadata import is_local_endpoint
-    return httpx.AsyncClient(timeout=httpx.Timeout(timeout), trust_env=not is_local_endpoint(url))
+    try:
+        destination = checked_http_url(url)
+    except SSRFConnectionBlocked as exc:
+        raise HTTPException(status_code=400, detail="Invalid provider destination") from exc
+    local = is_local_endpoint(str(destination))
+    return create_ssrf_safe_async_client(
+        timeout=httpx.Timeout(timeout), trust_env=not local, follow_redirects=False,
+        public_only=not local, private_host=destination.raw_host.decode("ascii") if local else "",
+    )
 
 
 @router.post("/api/providers/validate")
