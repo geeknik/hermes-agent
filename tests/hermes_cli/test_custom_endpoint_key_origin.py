@@ -26,6 +26,61 @@ def test_custom_endpoint_does_not_display_saved_key(monkeypatch, capsys):
     assert "QZMARKER" not in output
 
 
+@pytest.mark.parametrize("result", ["success", "fallback", "failure"])
+def test_blank_url_reuses_saved_endpoint_without_echoing_secrets(monkeypatch, capsys, result):
+    from hermes_cli.config import save_env_value
+
+    url = "https://user:marker-pass@example.invalid:8443/marker-path?key=marker-query#marker-fragment"
+    save_env_value("OPENAI_BASE_URL", url)
+    answers = iter(["", "probe-model", "4096", ""])
+
+    def answer(prompt):
+        print(prompt)
+        return next(answers)
+
+    def probe(key, endpoint):
+        assert endpoint == url
+        return {"models": None if result == "failure" else [], "probed_url": endpoint,
+                "used_fallback": result == "fallback", "resolved_base_url": endpoint + "/v1",
+                "suggested_base_url": endpoint + "/v1"}
+
+    monkeypatch.setattr("builtins.input", answer)
+    monkeypatch.setattr("hermes_cli.secret_prompt.masked_secret_prompt", lambda prompt: "")
+    monkeypatch.setattr("hermes_cli.models.probe_api_models", probe)
+    monkeypatch.setattr("hermes_cli.main_provider_setup._prompt_custom_api_mode_selection",
+                        lambda *args, **kwargs: "chat_completions")
+    config = {}
+    hermes_main._model_flow_custom(config)
+    assert config["model"]["base_url"] == (url + "/v1" if result == "fallback" else url)
+    output = capsys.readouterr().out.lower()
+    assert "marker-" not in output
+    assert "example.invalid:8443" in output
+    assert "enter" in output
+
+
+@pytest.mark.parametrize("url,label", [
+    ("https://marker-user@[::1]:9443/marker-path", "[::1]:9443"),
+    ("https://host.invalid:marker-port", "custom endpoint"),
+    ("https://[marker-invalid", "custom endpoint"),
+])
+def test_aux_endpoint_reuses_url_but_only_displays_host_and_port(monkeypatch, capsys, url, label):
+    from hermes_cli import main_provider_setup as setup
+
+    saved = {}
+
+    def keep(prompt, **kwargs):
+        print(prompt)
+        return ""
+
+    monkeypatch.setattr(setup, "_ask", keep)
+    monkeypatch.setattr(setup, "_save_aux_choice", lambda task, **kwargs: saved.update(kwargs))
+    setup._aux_flow_custom_endpoint("vision", {"base_url": url})
+    assert saved["base_url"] == url
+    output = capsys.readouterr().out
+    assert "marker-" not in output
+    assert label in output
+
+
 def _drive_cli_custom_flow(monkeypatch, url: str, secret_answers: list[str]) -> list[str]:
     """Run ``hermes model`` → Custom endpoint against the real temp HERMES_HOME; return the
     keys the endpoint probe was handed."""

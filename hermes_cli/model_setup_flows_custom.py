@@ -58,18 +58,17 @@ def _probe_custom_endpoint(effective_key: str, effective_url: str) -> tuple[dict
     from hermes_cli.models import probe_api_models
     probe = probe_api_models(effective_key, effective_url)
     if probe.get("used_fallback") and probe.get("resolved_base_url"):
-        print(f"Warning: endpoint verification worked at {probe['resolved_base_url']}/models, "
-              f"not the exact URL you entered. Saving the working base URL instead.")
+        print("Warning: only the fallback endpoint verified. Saving the working base URL instead.")
         effective_url = probe["resolved_base_url"]
     elif probe.get("models") is not None:
-        print(f"Verified endpoint via {probe.get('probed_url')} ({len(probe.get('models') or [])} model(s) visible)")
+        print(f"Verified endpoint ({len(probe.get('models') or [])} model(s) visible)")
     else:
-        print(f"Warning: could not verify this endpoint via {probe.get('probed_url')}. Hermes will still save it.")
+        print("Warning: could not verify this endpoint. Hermes will still save it.")
         suggested = probe.get("suggested_base_url")
         if suggested and suggested.endswith("/v1"):
-            print(f"  If this server expects /v1 in the path, try base URL: {suggested}")
+            print("  Try adding /v1 to the base URL.")
         elif suggested:
-            print(f"  If /v1 should not be in the base URL, try: {suggested}")
+            print("  Try removing /v1 from the base URL.")
     return probe, effective_url
 
 
@@ -127,12 +126,11 @@ def _model_flow_custom(config):
     current_key = get_env_value("OPENAI_API_KEY") or ""
 
     print("Custom OpenAI-compatible endpoint configuration:")
-    if current_url:
-        print(f"  Current URL: {current_url}")
     print()
 
     try:
-        base_url = line_input(f"API base URL [{current_url or 'e.g. https://api.example.com/v1'}]: ").strip()
+        url_hint = "Enter to keep saved URL" if current_url else "e.g. https://api.example.com/v1"
+        base_url = line_input(f"API base URL [{url_hint}]: ").strip()
         key_hint = "saved" if current_key else "optional"
         api_key = masked_secret_prompt(f"API key [{key_hint}]: ").strip()
     except (KeyboardInterrupt, EOFError):
@@ -144,7 +142,7 @@ def _model_flow_custom(config):
         return
     effective_url = base_url or current_url
     if not effective_url.startswith(_HTTP):
-        print(f"Invalid URL: {effective_url} (must start with http:// or https://)")
+        print("Invalid URL: must start with http:// or https://")
         return
     effective_key = _key_for_endpoint(api_key, current_key, current_url, effective_url)
     if effective_key is None:
@@ -156,10 +154,10 @@ def _model_flow_custom(config):
     _looks_local = any(h in _url_lower for h in ("localhost", "127.0.0.1", "0.0.0.0", ":11434", ":8080", ":5000"))
     if _looks_local and not _url_lower.endswith("/v1"):
         _say("", "  Hint: Did you mean to add /v1 at the end?",
-             "  Most local model servers (Ollama, vLLM, llama.cpp) require it.", f"  e.g. {effective_url.rstrip('/')}/v1")
+             "  Most local model servers (Ollama, vLLM, llama.cpp) require it.")
         if _ask("  Add /v1? [Y/n]: ", raw=True, cancel_msg=None, on_cancel="n").lower() in {"", "y", "yes"}:
             effective_url = effective_url.rstrip("/") + "/v1"
-            print(f"  Updated URL: {effective_url}")
+            print("  Added /v1 to the base URL.")
         print()
 
     probe, effective_url = _probe_custom_endpoint(effective_key, effective_url)
@@ -231,7 +229,7 @@ def _model_flow_custom(config):
         # Sync the caller's config dict so the setup wizard's final save_config(config)
         # doesn't overwrite model.provider/base_url with its stale values.
         config["model"] = dict(model)
-        print(f"Default model set to: {model_name} (via {effective_url})")
+        print(f"Default model set to: {model_name}")
     else:
         if base_url or api_key:
             deactivate_provider()
@@ -398,7 +396,7 @@ def _model_flow_named_custom(config, provider_info):
     explicit_catalog = _models_config_is_allowlist(cfg_models, _entry_models_discovered(provider_info))
     configured_models = _configured_model_ids(cfg_models)
 
-    _say(f"  Provider: {name}", f"  URL:      {base_url}")
+    print(f"  Provider: {name}")
     if saved_model:
         print(f"  Current:  {saved_model}")
     print()
@@ -480,4 +478,4 @@ def _model_flow_named_custom(config, provider_info):
         # Save model name to the custom_providers entry for next time
         _save_custom_provider(base_url, config_api_key, model_name, api_mode=api_mode)
 
-    _say(f"\n✅ Model set to: {model_name}", f"   Provider: {name} ({base_url})")
+    _say(f"\n✅ Model set to: {model_name}", f"   Provider: {name}")

@@ -5,6 +5,7 @@ Split out of ``hermes_cli/main.py``. Names that still live in main are imported 
 """
 
 import contextlib
+from urllib.parse import urlsplit
 
 from typing import Optional
 from hermes_cli.model_setup_flows_common import _ask, _ensure_dict_section, _print_numbered, _radiolist, _say
@@ -29,8 +30,16 @@ _GENERIC_API_KEY_PROVIDERS = frozenset({
 
 
 def _short_url(url: str) -> str:
-    """``https://host/path/`` -> ``host/path`` for menu labels."""
-    return url.replace("https://", "").replace("http://", "").rstrip("/")
+    """Menu label only. Credentials can occur anywhere outside the host and port."""
+    try:
+        parsed = urlsplit(url)
+        host, port = parsed.hostname, parsed.port
+    except ValueError:
+        return "custom endpoint"
+    if parsed.scheme not in {"http", "https"} or not host or not host.isprintable():
+        return "custom endpoint"
+    label = f"[{host}]" if ":" in host else host
+    return f"{label}:{port}" if port is not None else label
 
 
 def _clear_stale_openai_base_url():
@@ -362,7 +371,7 @@ def _aux_flow_custom_endpoint(task: str, task_cfg: dict) -> None:
 
     _say("", f"  Custom endpoint for {display_name}",
          "  Provide an OpenAI-compatible base URL (e.g. http://localhost:11434/v1)", "")
-    url = _ask(f"Base URL [{current_base_url}]: " if current_base_url else "Base URL: ", cancel_msg="")
+    url = _ask("Base URL [Enter to keep saved URL]: " if current_base_url else "Base URL: ", cancel_msg="")
     if url is None:
         return
     url = url or current_base_url
@@ -476,8 +485,7 @@ def _prompt_custom_api_mode_selection(base_url: str, current_api_mode: str = "")
 def _auto_provider_name(base_url: str) -> str:
     """Display name from a custom endpoint URL, e.g. "Local (localhost:11434)" or
     "RunPod (xyz.runpod.io)" — the default offered during custom endpoint setup."""
-    import re
-    name = re.sub(r"/v1/?$", "", _short_url(base_url)).split("/")[0]
+    name = _short_url(base_url)
     if "localhost" in name or "127.0.0.1" in name:
         return f"Local ({name})"
     if "runpod" in name.lower():
