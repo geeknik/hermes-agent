@@ -225,7 +225,7 @@ def _ratio(count: int, total: int) -> float | None:
     return round(count / total, 4) if total else None
 
 
-def _week(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dict:
+def _week(conn: sqlite3.Connection, end: int, tag: bytes | None, *, has_inference: bool = True) -> dict:
     bounds = (end - _WEEK, end)
     row = conn.execute(
         "SELECT count(*) turns, min(recorded) first_turn, max(recorded) last_turn,"
@@ -253,8 +253,13 @@ def _week(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dict:
         "verified_rate": _ratio(result["verified"], result["reviewed"]),
         "skills": activity,
         "lean": lean.report(conn, bounds),
-        "inference": inference.report(conn, bounds),
+        "inference": inference.report(conn, bounds) if has_inference else None,
     }
+
+
+def _readiness(home, args):
+    with database(home) as conn:
+        return inference.readiness(conn, int(time.time()))
 
 
 def _benchmark(home, args):
@@ -274,6 +279,7 @@ def _weekly(home: Path, args) -> dict:
 def setup_parser(parser):
     actions = parser.add_subparsers(dest="improve_action")
     actions.add_parser("status", help="Aggregate coding measurements over up to 30 days")
+    actions.add_parser("readiness", help="Find measured coding turns to review or match for a benchmark")
     bench = actions.add_parser("benchmark", help="Compare reviewed turns on matched tasks without model calls")
     bench.add_argument("--matched", action="store_true", required=True,
                        help="Confirm identical task, starting state, model, budget and checks within each pair")
@@ -413,6 +419,7 @@ _ACTIONS = {
     "status": lambda home, args: status(home),
     "weekly": _weekly,
     "benchmark": _benchmark,
+    "readiness": _readiness,
 }
 
 

@@ -1,3 +1,7 @@
+import argparse
+import json
+import sqlite3
+import time
 from types import SimpleNamespace
 
 from hermes_constants import get_hermes_home
@@ -45,3 +49,71 @@ def test_skill_edits_and_loads_are_independent_counts():
     observe_skill("edited", "alpha")
     observe_skill("loaded", "beta")
     assert "2 skill edits, 1 skill load" in next(row["message"] for row in attention() if row["id"] == "coding")
+
+
+def _metered_turn(group, requests, duration=1, cached=60, tokens=120):
+    turn = Turn(group, requests=requests, metered=requests, tokens=requests * tokens)
+    for _ in range(requests):
+        turn.inference.observe({"prompt_tokens": 100, "cache_read_tokens": cached}, tokens,
+                               duration, 100, 100 + duration / 4)
+    return turn
+
+
+def test_inference_trends_need_two_well_measured_windows():
+    home = get_hermes_home()
+    for i in range(5):
+        record(home, _metered_turn(str(i), 4), "completed", 1)
+    with database(home) as conn:
+        conn.execute("UPDATE turns SET recorded=recorded-604801, verdict='verified'")
+    for i in range(5):
+        record(home, _metered_turn(str(i), 4, 1.5, 45, 180), "completed", 1)
+    with database(home) as conn:
+        conn.execute("UPDATE turns SET verdict='verified'")
+    row = next(item for item in attention() if item["id"] == "inference")
+    assert row["weekly"] and row["command"] == "hermes improve weekly"
+    assert len(row["message"]) <= 220
+    for label in ("response", "first chunk", "cache", "tokens/verified"):
+        assert label in row["message"].lower()
+    record(home, Turn("legacy", requests=20), "completed", 1)
+    with database(home) as conn:
+        conn.execute("UPDATE turns SET verdict='unrated'")
+    assert "inference" not in {item["id"] for item in attention()}
+
+
+def test_benchmark_readiness_requires_complete_distinct_turns(capsys):
+    home = get_hermes_home()
+    for i in range(19):
+        record(home, _metered_turn(str(i), 1), "completed", 1)
+    record(home, _metered_turn("paused", 1), "interrupted", 1)
+    record(home, Turn("missing", requests=1), "completed", 1)
+    assert "benchmark" not in {item["id"] for item in attention()}
+    record(home, _metered_turn("last", 1), "completed", 1)
+    row = next(item for item in attention() if item["id"] == "benchmark")
+    assert row["weekly"] and row["command"] == "hermes improve readiness"
+    assert "20" in row["message"] and "review" in row["message"].lower()
+    with database(home) as conn:
+        conn.execute("UPDATE turns SET verdict='verified'")
+    row = next(item for item in attention() if item["id"] == "benchmark")
+    assert "confirm" in row["message"].lower() and "2 projects" in row["message"]
+    cli = {}
+    register(SimpleNamespace(register_hook=lambda *args: None, register_cli_command=cli.update))
+    parser = argparse.ArgumentParser()
+    cli["setup_fn"](parser)
+    cli["handler_fn"](parser.parse_args(["readiness"]))
+    result = json.loads(capsys.readouterr().out)
+    assert result["reviewed"] == 20 and result["unrated"] == 0
+    assert result["minimum_pairs"] == 10 and result["minimum_projects"] == 2
+    assert result["recent_reviewed_ids"] == [22, *range(19, 0, -1)]
+    with database(home) as conn:
+        conn.execute("UPDATE turns SET recorded=?", (int(time.time()) - 30 * 86400 - 1,))
+    assert "benchmark" not in {item["id"] for item in attention()}
+
+
+def test_pre_inference_digest_does_not_migrate_ledger():
+    home = get_hermes_home()
+    record(home, Turn("legacy", calls=2), "completed", 1)
+    with database(home) as conn:
+        conn.execute("DROP TABLE inference_turns")
+    assert [item["id"] for item in attention()] == ["coding"]
+    with sqlite3.connect(home / "experience-ledger" / "turns.sqlite3") as conn:
+        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='inference_turns'").fetchone()

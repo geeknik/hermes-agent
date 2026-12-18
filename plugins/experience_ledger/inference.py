@@ -80,14 +80,46 @@ def report(conn, bounds=None):
     }
 
 
+# The read-only reminder and the benchmark must agree on usable measurements.
+_MEASURED = (
+    " FROM turns JOIN inference_turns ON id = turn_id"
+    " WHERE requests > 0 AND requests = positive_usage AND requests = timed_responses"
+    " AND api_ms > 0 AND state != 'interrupted'"
+    " AND (verdict != 'verified' OR state = 'completed')"
+)
+
+
+def readiness(conn: sqlite3.Connection, now: int) -> dict:
+    """Count individual turns only. Project and task equivalence require operator input."""
+    reviewed, unrated = [], []
+    rows = conn.execute(
+        "SELECT id, verdict" + _MEASURED + " AND recorded BETWEEN ? AND ? ORDER BY id DESC LIMIT 5000",
+        (now - 30 * 86400, now),
+    )
+    for number, verdict in rows:
+        (unrated if verdict == "unrated" else reviewed).append(number)
+    minimum = int(_CRITERIA["minimum_pairs"])
+    projects = int(_CRITERIA["minimum_projects"])
+    if len(reviewed) >= 2 * minimum:
+        step = "Confirm matched tasks across projects before running hermes improve benchmark --help"
+    elif unrated:
+        step = "Inspect hermes improve observations --id NUMBER, then hermes improve review NUMBER VERDICT"
+    else:
+        step = "Collect more metered coding turns"
+    return {
+        "minimum_pairs": minimum, "minimum_projects": projects,
+        "reviewed": len(reviewed), "unrated": len(unrated),
+        "recent_reviewed_ids": reviewed[:20], "recent_unrated_ids": unrated[:20],
+        "next_step": step,
+    }
+
+
 def _observation(conn, number):
     row = conn.execute(
         "SELECT state, verdict, tokens, api_ms, requests, cache_samples, prompt_tokens, cache_read_tokens"
-        " FROM turns JOIN inference_turns ON id = turn_id"
-        " WHERE id = ? AND requests > 0 AND requests = positive_usage AND requests = timed_responses"
-        " AND api_ms > 0 AND verdict != 'unrated' AND state != 'interrupted'", (number,)
+        + _MEASURED + " AND id = ? AND verdict != 'unrated'", (number,)
     ).fetchone()
-    if not row or (row["verdict"] == "verified" and row["state"] != "completed"):
+    if not row:
         raise TrialError("Each turn needs a consistent review and complete response timing and token usage")
     return row
 

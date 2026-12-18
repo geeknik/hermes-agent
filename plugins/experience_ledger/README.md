@@ -49,6 +49,26 @@ Older turns have no timing or cache samples. Use the sample counts to check cove
   One coding turn represents one task. Without a verified task or complete
   positive token counts for every reviewed response, this value is `null`.
 
+### Weekly reminders
+
+`/attention weekly` compares the last seven days with the preceding seven.
+The inference reminder reports changes in either direction. Workloads may
+differ, so these observations alone cannot establish an improvement.
+
+* Response time and first chunk time must change by at least 20% and by
+  at least 100 ms and 50 ms respectively. Cache share must change by at
+  least 10 percentage points. Each metric needs at least 20 samples covering
+  at least 80% of responses in each week.
+* Tokens per verified task must change by at least 20%, with complete usage
+  for reviewed turns and at least five verified tasks in each week.
+
+After 20 fully timed and metered eligible turns, a separate reminder points
+to `hermes improve readiness`. It counts up to 5,000 recent turns within
+30 days and lists up to 20 local IDs per review group. Interrupted turns
+are excluded. You still need to review outcomes and confirm ten matched
+pairs across at least two projects. Neither reminder runs a benchmark,
+authorizes spending, or changes settings.
+
 ### Compare matched tasks
 
 Run the same held-out task twice from identical project state with the same

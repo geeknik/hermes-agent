@@ -6,6 +6,7 @@ from contextlib import closing
 
 from hermes_constants import get_hermes_home
 
+from . import inference
 from .ledger import _MIN_GROUPS, _MIN_TURNS, _WEEK, _week
 
 
@@ -50,9 +51,53 @@ def _recommend(conn: sqlite3.Connection, end: int):
                     "patterns")
 
 
+def _covered(window: dict, samples: str) -> bool:
+    return window[samples] >= 20 and window[samples] * 5 >= window["responses"] * 4
+
+
+def _trends(current: dict, previous: dict):
+    changes = []
+    for label, metric, samples, floor in (
+        ("response", "mean_response_ms", "timed_responses", 100),
+        ("first chunk", "mean_first_chunk_ms", "streamed_samples", 50),
+        ("tokens/verified", "tokens_per_verified_task", None, 0),
+    ):
+        if samples:
+            if not (_covered(current, samples) and _covered(previous, samples)):
+                continue
+        elif min(current["verified_tasks"], previous["verified_tasks"]) < 5:
+            continue
+        old, new = previous[metric], current[metric]
+        if old and new is not None and abs(new - old) >= max(floor, old * 0.2):
+            delta = (new - old) / old
+            change = f"{delta:+.0%}" if delta <= 99 else ">9900%"
+            changes.append(f"{label} {change}")
+    if all(_covered(window, "cache_samples") for window in (current, previous)):
+        old, new = previous["cache_read_fraction"], current["cache_read_fraction"]
+        if old is not None and new is not None:
+            points = round((new - old) * 100, 6)
+            if abs(points) >= 10:
+                changes.append(f"cache {points:+.0f} pp")
+    if changes:
+        yield _item("inference", "Vs prior week, " + ", ".join(changes) + ". Workloads may differ.", weekly=True)
+
+
+def _benchmark(info: dict):
+    pairs, projects = info["minimum_pairs"], info["minimum_projects"]
+    reviewed = info["reviewed"]
+    total = reviewed + info["unrated"]
+    if total < 2 * pairs:
+        return
+    if reviewed < 2 * pairs:
+        message = f"{total} measured turns, {reviewed} reviewed. Review outcomes before matching tasks."
+    else:
+        message = f"{reviewed} reviewed turns. Confirm {pairs} matched task pairs across {projects} projects before benchmarking."
+    yield _item("benchmark", message, "readiness", True)
+
+
 def _advice(conn: sqlite3.Connection):
     tables = {row[0] for row in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('hypotheses','automation','lean_turns','skill_events')"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('hypotheses','automation','lean_turns','skill_events','inference_turns')"
     )}
     if "automation" in tables:
         row = conn.execute("SELECT decision, outcome, permit FROM automation WHERE singleton=1").fetchone()
@@ -69,7 +114,13 @@ def _advice(conn: sqlite3.Connection):
     if {"lean_turns", "skill_events"} <= tables:
         end = int(time.time())
         yield from _recommend(conn, end)
-        yield from _digest(_week(conn, end, None), _week(conn, end - _WEEK, None))
+        available = "inference_turns" in tables
+        current = _week(conn, end, None, has_inference=available)
+        previous = _week(conn, end - _WEEK, None, has_inference=available)
+        yield from _digest(current, previous)
+        if available:
+            yield from _trends(current["inference"], previous["inference"])
+            yield from _benchmark(inference.readiness(conn, end))
 
 
 def attention() -> list[dict]:
