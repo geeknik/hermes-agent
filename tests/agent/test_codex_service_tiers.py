@@ -138,3 +138,17 @@ def test_ultrafast_is_offered_on_the_codex_plan_only_when_its_catalog_lists_it(m
     assert ultrafast_offered("gpt-6.1-sol", provider="openai-api", base_url="https://api.openai.com/v1")
     monkeypatch.setattr(mm.model_metadata_http, "get", lambda url, **kw: SimpleNamespace(status_code=503, json=dict))
     assert ultrafast_offered("gpt-6.1-sol", **codex, access_token=token("C"))
+
+
+def test_named_route_failure_keeps_private_config_out_of_logs(monkeypatch, caplog):
+    from agent import codex_service_tiers as tiers
+
+    def unreadable(*args):
+        raise ValueError("private-route-config")
+
+    monkeypatch.setattr(tiers, "_named_route", unreadable)
+    with caplog.at_level("DEBUG"):
+        assert not tiers.persistent_offered("gpt-6.3-astra", provider="private-route-label")
+    assert "named route lookup failed" in caplog.text
+    assert "private-route-" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records if "named route lookup" in record.msg)

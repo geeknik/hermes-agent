@@ -255,8 +255,8 @@ def persistent_offered(
     if (normalized_provider or "") not in _PERSISTENT_ROUTE_PROVIDERS:
         try:
             named = _named_route(str(provider), base_url)
-        except Exception:  # an unreadable config never offers it on an unknown route
-            logger.debug("named route lookup failed for %s", provider, exc_info=True)
+        except Exception as exc:  # health: allow BLE001 -- route lookup must fail closed without logging private configuration
+            logger.debug("named route lookup failed (%s)", type(exc).__name__)
             named = None
         if named is None:
             return False

@@ -90,3 +90,56 @@ def test_mark_dead_refresh_grant_redacts_exception_text(monkeypatch):
     row = pool._entries[0]
     assert row.last_status == cp.STATUS_DEAD
     assert _KEY not in row.last_error_message and "invalid_grant" in row.last_error_message
+
+
+def test_refresh_failure_keeps_exception_for_recovery_only(monkeypatch, caplog):
+    entry = PooledCredential(id="e1", provider="anthropic", auth_type="oauth", access_token="a",
+                             refresh_token="r", label="e1", source="manual:hermes_pkce", priority=0)
+    pool = CredentialPool("anthropic", [entry])
+    failure = RuntimeError("private-refresh-response")
+    recovered = []
+
+    def fail_refresh(_entry):
+        raise failure
+
+    monkeypatch.setattr(pool, "_store_can_save_rotation", lambda _: True)
+    monkeypatch.setattr(pool, "_refresh_anthropic", fail_refresh)
+    monkeypatch.setattr(pool, "_recover_failed_refresh", lambda row, exc: recovered.append((row, exc)))
+    with caplog.at_level("DEBUG"):
+        pool._refresh_entry_impl(entry, force=True)
+    assert recovered == [(entry, failure)]
+    assert "Credential refresh failed" in caplog.text
+    assert str(failure) not in caplog.text
+
+
+def test_oauth_discovery_omits_auth_store_errors(monkeypatch, caplog):
+    from agent.credential_pool import seeding
+
+    def unreadable(*args, **kwargs):
+        raise ValueError("private-discovery-response")
+
+    monkeypatch.setattr(seeding, "_load_auth_store", dict)
+    monkeypatch.setattr("hermes_cli.auth.resolve_qwen_runtime_credentials", unreadable)
+    monkeypatch.setattr("hermes_cli.auth.get_provider_auth_state", unreadable)
+    with caplog.at_level("DEBUG"):
+        for provider in ("qwen-oauth", "minimax-oauth"):
+            entries = []
+            seeding._seed_from_singletons(provider, entries)
+            assert entries == []
+    assert caplog.text.count("OAuth token seed failed") == 2
+    assert "private-discovery-response" not in caplog.text
+
+
+def test_terminal_refresh_warns_with_code_without_provider_description(monkeypatch, caplog):
+    from agent.anthropic_credentials import AnthropicOAuthError
+
+    entry = PooledCredential(id="e1", provider="anthropic", auth_type="oauth", access_token="access",
+                             refresh_token="refresh", label="e1", source="manual:hermes_pkce", priority=0)
+    pool = CredentialPool("anthropic", [entry])
+    monkeypatch.setattr(pool, "_sync_entry_from_pool_store", lambda row: row)
+    monkeypatch.setattr(pool, "_persist", lambda *args, **kwargs: None)
+    failure = AnthropicOAuthError(400, "invalid_grant", "private-oauth-description", what="refresh")
+    assert pool._recover_failed_refresh(entry, failure) is None
+    assert pool._entries[0].last_status == cp.STATUS_DEAD
+    assert "invalid_grant" in caplog.text and "hermes auth add anthropic" in caplog.text
+    assert "private-oauth-description" not in caplog.text

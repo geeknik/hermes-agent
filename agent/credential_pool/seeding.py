@@ -322,7 +322,7 @@ def _seed_qwen_singleton(seed: _Seeder) -> None:
                 "label": creds.get("auth_file", source_name),
             })
     except Exception as exc:
-        logger.debug("Qwen OAuth token seed failed: %s", exc)
+        logger.debug("Qwen OAuth token seed failed: %s", type(exc).__name__)
 
 
 def _seed_minimax_singleton(seed: _Seeder) -> None:
@@ -349,7 +349,7 @@ def _seed_minimax_singleton(seed: _Seeder) -> None:
             "label": state.get("label", "") or label_from_token(state.get("access_token", ""), "oauth"),
         })
     except Exception as exc:
-        logger.debug("MiniMax OAuth token seed failed: %s", exc)
+        logger.debug("MiniMax OAuth token seed failed: %s", type(exc).__name__)
 
 
 def _seed_tokens_singleton(seed: _Seeder, auth_store: dict[str, Any]) -> None:

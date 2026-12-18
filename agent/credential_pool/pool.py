@@ -142,7 +142,15 @@ def _write_through_provider_state_to_global_root(
     try:
         auth_mod._persist_provider_state_to_store(provider_id, state, global_path, set_active=False)
     except Exception as exc:  # pragma: no cover - best effort
-        logger.debug("%s pool refresh: write-through to global root failed: %s", provider_id, exc)
+        logger.debug("%s pool refresh: write-through to global root failed: %s", provider_id, type(exc).__name__)
+
+
+def _refresh_failure_reason(exc: Exception) -> str:
+    """Keep known OAuth codes actionable without logging a provider response."""
+    for value in (getattr(exc, "code", None), *exc.args[:1]):
+        if type(value) is str and value in _TERMINAL_AUTH_REASONS:
+            return value
+    return type(exc).__name__
 
 
 def _singleton_target_for_entry(pool: CredentialPool, entry: PooledCredential) -> Optional[Path]:
@@ -276,7 +284,7 @@ def persist_pool_entries(
             logger.warning(
                 "%s pool: write-through of borrowed root grant failed (%s); "
                 "not materializing a profile-local copy",
-                provider, exc,
+                provider, type(exc).__name__,
             )
         return None
     return write_credential_pool(  # owned rows: the caller takes the store's order under its lock before writing
@@ -594,7 +602,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                     **_CLEAR_STATUS,
                 )
         except Exception as exc:
-            logger.debug("Failed to sync from credentials file: %s", exc)
+            logger.debug("Failed to sync from credentials file: %s", type(exc).__name__)
         return entry
 
     def _sync_entry_from_pool_store(self, entry: PooledCredential) -> PooledCredential:
@@ -643,7 +651,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 self._replace_entry(entry, stored)
                 return stored
         except Exception as exc:
-            logger.debug("Failed to sync %s OAuth entry from credential pool: %s", display, exc)
+            logger.debug("Failed to sync %s OAuth entry from credential pool: %s", display, type(exc).__name__)
         return entry
 
     _sync_anthropic_entry_from_pool_store = _sync_entry_from_pool_store
@@ -725,7 +733,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                     field_updates["last_refresh"] = state["last_refresh"]
                 return self._adopt(entry, **field_updates)
         except Exception as exc:
-            logger.debug("Failed to sync %s entry from auth.json: %s", display, exc)
+            logger.debug("Failed to sync %s entry from auth.json: %s", display, type(exc).__name__)
         return entry
 
     def _sync_nous_entry_from_auth_store(self, entry: PooledCredential) -> PooledCredential:
@@ -760,7 +768,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             )
             return self._adopt(entry, extra=extra_updates, **field_updates)
         except Exception as exc:
-            logger.debug("Failed to sync Nous entry from auth.json: %s", exc)
+            logger.debug("Failed to sync Nous entry from auth.json: %s", type(exc).__name__)
         return entry
 
     def _sync_device_code_entry_to_auth_store(self, entry: PooledCredential, *, spent: Optional[str] = None) -> bool:
@@ -803,7 +811,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                     _store_provider_state(auth_store, self.provider, state, set_active=False)
                     _save_auth_store(auth_store)
         except Exception as exc:
-            logger.debug("Failed to sync %s pool entry back to auth store: %s", self.provider, exc)
+            logger.debug("Failed to sync %s pool entry back to auth store: %s", self.provider, type(exc).__name__)
         return True
 
     def _apply_entry_to_singleton_state(self, entry: PooledCredential, state: dict[str, Any]) -> bool:
@@ -919,7 +927,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             "Anthropic %s refresh rotated the single-use token but could not commit it "
             "to %s (%s) — failing closed and quarantining the credential; "
             "re-authenticate to recover",
-            entry.source, store, exc,
+            entry.source, store, type(exc).__name__,
         )
         try:
             from agent.anthropic_credentials import (
@@ -936,8 +944,8 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 entry.refresh_token,
                 source_path=spent_rotation_source_path(entry.source),
             )
-        except Exception:  # pragma: no cover - never block the quarantine
-            logger.debug("Failed to record consumed rotation fingerprints", exc_info=True)
+        except Exception as exc:  # health: allow BLE001 -- quarantine must proceed without logging credential-bearing tracebacks
+            logger.debug("Failed to record consumed rotation fingerprints (%s)", type(exc).__name__)
         self._mark_exhausted(
             entry,
             None,
@@ -1055,7 +1063,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         except _RefreshDone as done:
             return done.result
         except Exception as exc:
-            logger.debug("Credential refresh failed for %s/%s: %s", self.provider, entry.id, exc)
+            logger.debug("Credential refresh failed for %s/%s: %s", self.provider, entry.id, type(exc).__name__)
             return self._recover_failed_refresh(entry, exc)
 
         return self._commit_rotation(entry, updated)
@@ -1108,7 +1116,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                     except _RefreshDone as done:
                         return done.result
                     except Exception as retry_exc:
-                        logger.debug("Retry refresh also failed: %s", retry_exc)
+                        logger.debug("Retry refresh also failed: %s", type(retry_exc).__name__)
                 elif not plugin_row_is_expiring(synced, unreadable=True):  # claude_code rows are always OAuth
                     logger.debug("Credentials file has valid token, using without refresh")
                     return synced
@@ -1127,7 +1135,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 logger.warning(
                     "Anthropic OAuth refresh token for %s is terminally invalid (%s); the credential "
                     "leaves rotation. Re-run 'hermes auth add anthropic' to sign in again.",
-                    entry.label or entry.id[:8], exc)
+                    entry.label or entry.id[:8], _refresh_failure_reason(exc))
                 self._mark_dead_refresh_grant(entry, exc)
                 return None
         elif self.provider in _TOKENS_SINGLETON_PROVIDERS:
@@ -1144,7 +1152,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 # silent quarantine looked like "I logged in once and Hermes keeps failing" (#113023).
                 logger.warning(
                     "%s OAuth refresh token is terminally invalid (%s); clearing local token state. "
-                    "Re-run 'hermes auth add %s' to sign in again.", display, exc, self.provider)
+                    "Re-run 'hermes auth add %s' to sign in again.", display, _refresh_failure_reason(exc), self.provider)
                 # A source label is not a grant (#120741): drop the singleton-seeded rows only when the singleton
                 # held this rejected grant; an independent ``manual:device_code`` login leaves them alone.
                 if self._clear_terminal_tokens_state(entry, exc):
@@ -1166,7 +1174,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             if auth_mod._is_terminal_nous_refresh_error(exc):
                 logger.warning(
                     "Nous refresh token is terminally invalid (%s); clearing local token state. "
-                    "Re-run 'hermes auth add nous' to sign in again.", exc)
+                    "Re-run 'hermes auth add nous' to sign in again.", _refresh_failure_reason(exc))
                 self._clear_terminal_nous_state(entry, exc)
                 self._quarantine_sources(
                     entry,
@@ -1230,7 +1238,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                         _save_auth_store(auth_store)
                         return True
         except Exception as clear_exc:
-            logger.debug("Failed to clear terminal %s OAuth state: %s", display, clear_exc)
+            logger.debug("Failed to clear terminal %s OAuth state: %s", display, type(clear_exc).__name__)
         return False
 
     def _clear_terminal_nous_state(self, entry: PooledCredential, exc: Exception) -> None:
@@ -1252,7 +1260,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                     _save_provider_state(auth_store, "nous", state)
                     _save_auth_store(auth_store)
         except Exception as clear_exc:
-            logger.debug("Failed to clear terminal Nous OAuth state: %s", clear_exc)
+            logger.debug("Failed to clear terminal Nous OAuth state: %s", type(clear_exc).__name__)
 
     def _entry_needs_refresh(self, entry: PooledCredential) -> bool:
         if entry.auth_type != AUTH_TYPE_OAUTH:
@@ -1304,7 +1312,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             row = persisted_row(read_credential_pool(self.provider), entry.id)
             cleared = _parse_absolute_timestamp(row.get("status_cleared_at"))
         except Exception as exc:
-            logger.debug("Pool entry %s: could not read reset marker: %s", entry.id, exc)
+            logger.debug("Pool entry %s: could not read reset marker: %s", entry.id, type(exc).__name__)
             return None
         if not cleared or cleared <= (entry.last_status_at or 0.0):
             return None
