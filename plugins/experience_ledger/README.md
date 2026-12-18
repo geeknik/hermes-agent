@@ -30,6 +30,54 @@ Each turn counts once per skill, up to 32 distinct names, stored as profile-loca
 hashes. Interrupted turns and turns crossing the edit are excluded. No history
 is inferred for older clients. A missing edit gives `null`.
 
+### Inference measurements
+
+`hermes improve status` and both windows of `hermes improve weekly` include
+an `inference` section. The plugin keeps local counters for each coding turn.
+It never stores prompts, model names, provider names or response bodies for these metrics.
+Older turns have no timing or cache samples. Use the sample counts to check coverage.
+
+* `cache_read_fraction` divides total reported cache reads by prompt tokens
+  across responses with valid cache and prompt counts. Prompt tokens include
+  cache reads and writes. A provider that normalizes missing reads to zero
+  cannot be distinguished from a genuine cache miss.
+* `mean_response_ms` averages main-loop API durations. `mean_first_chunk_ms`
+  uses only responses with a valid first chunk timestamp. Neither measures
+  tool execution or the full time to finish a task.
+* `tokens_per_verified_task` divides all reviewed turns' reported tokens,
+  including unsuccessful attempts, by completed turns marked `verified`.
+  One coding turn represents one task. Without a verified task or complete
+  positive token counts for every reviewed response, this value is `null`.
+
+### Compare matched tasks
+
+Run the same held-out task twice from identical project state with the same
+model, budget and acceptance checks. Change one setting. Alternate which arm
+runs first. Use `hermes improve observations` to find turn numbers and
+`hermes improve review NUMBER verified`, `needs_correction` or `rejected`
+to record each outcome after checking the work.
+
+Supply one `--pair PROJECT TASK BASELINE CANDIDATE` per task. Project and
+task numbers are positive labels you assign for this comparison. The last
+two numbers are retained observation IDs. Replace these example numbers.
+
+```sh
+hermes improve benchmark --matched \
+  --pair 1 1 1 2 --pair 1 2 4 3 --pair 1 3 5 6 --pair 1 4 8 7 --pair 1 5 9 10 \
+  --pair 2 1 12 11 --pair 2 2 13 14 --pair 2 3 16 15 --pair 2 4 17 18 --pair 2 5 20 19
+```
+
+`--matched` is your attestation of equal conditions. The ledger cannot
+verify task content. It requires 10–2,500 distinct pairs across at least
+two projects, no reused observation, complete timing and token counts,
+and reviewed, uninterrupted turns. A single verified task losing that
+verdict rejects the candidate even if another task improves. Passing also
+requires at least one candidate success, no increase in total tokens or
+total API milliseconds, and a reduction in at least one. Inspect the JSON
+`state` and `reasons`. Repeat measurements to check for timing noise.
+The command makes no model calls, changes no settings and grants no rollout
+permission.
+
 ### Lean proof work
 
 Each weekly window includes a `lean` section, or `null` when no qualifying

@@ -18,6 +18,7 @@ from hermes_constants import get_hermes_home
 
 from . import evidence, hypotheses, rollout
 from .attention import attention
+from .inference import Metrics
 from .lean import LeanCounts
 from .ledger import database, observe_skill, record, run_command, setup_parser
 from .shadow import ReadShadow
@@ -48,6 +49,7 @@ class Turn:
     tool_ms: int = 0
     rollout_id: str | None = None
     shadow: ReadShadow = field(default_factory=ReadShadow)
+    inference: Metrics = field(default_factory=Metrics)
     lean: LeanCounts = field(default_factory=LeanCounts)
     failures: Counter = field(default_factory=Counter)
     loaded_skills: set[str] = field(default_factory=set)
@@ -168,6 +170,8 @@ class Observer:
                 return
             turn.requests += 1
             total = usage.get("total_tokens") if isinstance(usage, dict) else None
+            turn.inference.observe(usage, total, kwargs.get("api_duration"), kwargs.get("started_at"),
+                                   kwargs.get("first_chunk_at"))
             if type(total) is int and 0 <= total <= 1_000_000_000:
                 turn.metered += 1
                 turn.tokens += total

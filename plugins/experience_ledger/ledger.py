@@ -16,7 +16,7 @@ from pathlib import Path
 
 from hermes_constants import get_hermes_home
 
-from . import automation, evidence, lean, priorities, rollout, shadow
+from . import automation, evidence, inference, lean, priorities, rollout, shadow
 from .hypotheses import (
     Trial, TrialError, evaluate, history, plan_identity, propose, record_replay, replays, run_suite,
 )
@@ -61,6 +61,7 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
             conn.execute(_SCHEMA)
             shadow.ensure_table(conn)
             lean.ensure_table(conn)
+            inference.ensure_table(conn)
             evidence.ensure_table(conn)
             conn.execute("CREATE TABLE IF NOT EXISTS skill_turns ("
                          "turn_id INTEGER REFERENCES turns(id) ON DELETE CASCADE, tag BLOB NOT NULL,"
@@ -98,6 +99,7 @@ def record(home, turn, state, elapsed_ms):
         if turn.reads and state != "interrupted":
             turn.shadow.save(conn, number)
         turn.lean.save(conn, number)
+        turn.inference.save(conn, number)
         conn.execute("DELETE FROM turns WHERE id <= (SELECT id FROM turns ORDER BY id DESC LIMIT 1 OFFSET 5000)")
 
 
@@ -112,6 +114,7 @@ def status(home: Path) -> dict:
             " sum(tool_ms) tool_ms FROM turns"
         ).fetchone()
         report = {key: value or 0 for key, value in dict(totals).items()}
+        report["inference"] = inference.report(conn)
         report["turn_states"] = dict(conn.execute("SELECT state, count(*) FROM turns GROUP BY state"))
         report["operator_outcomes"] = dict(conn.execute("SELECT verdict, count(*) FROM turns GROUP BY verdict"))
         findings = _patterns(conn)
@@ -178,7 +181,10 @@ def observations(home: Path, number: int | None = None) -> list[dict]:
             "SELECT id, datetime(recorded, 'unixepoch') utc, state, verdict, calls, errors, reads, repeats,"
             " edits, command_failures, test_passes, test_failures, requests, metered, tokens, elapsed_ms,"
             " checks_zero_exit, checks_nonzero_exit, builds_zero_exit, builds_nonzero_exit, axiom_reports,"
-            " sorry_checks, proof FROM turns LEFT JOIN lean_turns ON turns.id = lean_turns.turn_id"
+            " sorry_checks, proof, timed_responses, api_ms, streamed_samples, first_chunk_ms, cache_samples,"
+            " prompt_tokens, cache_read_tokens, positive_usage FROM turns"
+            " LEFT JOIN lean_turns ON turns.id = lean_turns.turn_id"
+            " LEFT JOIN inference_turns ON turns.id = inference_turns.turn_id"
             " WHERE (? IS NULL OR id = ?) ORDER BY id DESC LIMIT 20", (number, number),
         )]
 
@@ -247,7 +253,13 @@ def _week(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dict:
         "verified_rate": _ratio(result["verified"], result["reviewed"]),
         "skills": activity,
         "lean": lean.report(conn, bounds),
+        "inference": inference.report(conn, bounds),
     }
+
+
+def _benchmark(home, args):
+    with database(home) as conn:
+        return inference.benchmark(conn, args.pair)
 
 
 def _weekly(home: Path, args) -> dict:
@@ -262,6 +274,12 @@ def _weekly(home: Path, args) -> dict:
 def setup_parser(parser):
     actions = parser.add_subparsers(dest="improve_action")
     actions.add_parser("status", help="Aggregate coding measurements over up to 30 days")
+    bench = actions.add_parser("benchmark", help="Compare reviewed turns on matched tasks without model calls")
+    bench.add_argument("--matched", action="store_true", required=True,
+                       help="Confirm identical task, starting state, model, budget and checks within each pair")
+    bench.add_argument("--pair", action="append", type=int, nargs=4, required=True,
+                       metavar=("PROJECT", "TASK", "BASELINE", "CANDIDATE"),
+                       help="Repeat for at least ten tasks across two projects. Use numeric IDs.")
     weekly = actions.add_parser("weekly", help="Compare the last seven days with the preceding seven")
     weekly.add_argument("--skill", help="Limit skill activity to one exact name. Coding totals stay profile-wide.")
     actions.add_parser("rollouts", help="Show active and retired coding hints")
@@ -394,6 +412,7 @@ _ACTIONS = {
     "patterns": lambda home, args: patterns(home),
     "status": lambda home, args: status(home),
     "weekly": _weekly,
+    "benchmark": _benchmark,
 }
 
 
