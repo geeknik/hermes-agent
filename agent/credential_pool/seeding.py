@@ -425,15 +425,18 @@ def _warn_env_ingestion_once(provider: str, env_var: str) -> None:
     if provider in _ENV_INGESTION_WARNED:
         return
     _ENV_INGESTION_WARNED.add(provider)
-    logger.warning(
-        "Ingested %s from environment into the %s credential pool — this "
-        "enables %s spend. Remove the key or run "
-        "hermes auth remove %s <n> to suppress.",
-        env_var,
-        provider,
-        "OpenRouter" if provider == "openrouter" else provider,
-        provider,
-    )
+    if provider == "openrouter":
+        logger.warning(
+            "Ingested %s from the environment into the OpenRouter credential pool. This enables OpenRouter spend. "
+            "Remove the key or run hermes auth remove openrouter <n> to suppress.",
+            env_var,
+        )
+    else:
+        logger.warning(
+            "An environment credential was added to a paid pool. This enables provider spend. "
+            "Remove the key or run hermes auth remove <provider> <n> to suppress."
+        )
+
 
 
 def _env_payload(*, env_var: str, token: str, base_url: str) -> dict[str, Any]:

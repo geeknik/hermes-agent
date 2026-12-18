@@ -95,7 +95,7 @@ def external_process_client_credentials(provider: str, main_runtime: Optional[Ma
     try:
         creds = resolve_external_process_provider_credentials(provider)
     except AuthError as exc:
-        logger.info("Auxiliary client: %s unavailable: %s", provider, exc)
+        logger.info("Auxiliary client unavailable: %s", type(exc).__name__)
         return None
     if creds["source"] == "pool" and (entry := main_login_entry(provider, main_runtime)) is not None:
         return {**creds, "api_key": entry.runtime_api_key}
@@ -146,7 +146,7 @@ def _expiry_skew_ms(provider: str) -> int:
         if margin is not None and int(margin) > 0:
             return int(margin) * 1000
     except (AttributeError, ImportError, TypeError, ValueError):
-        logger.debug("Using default expiry skew for provider %s", provider, exc_info=True)
+        logger.debug("Using default expiry skew after provider lookup failure")
     return _EXPIRY_SKEW_MS
 
 
@@ -169,9 +169,8 @@ def plugin_row_is_expiring(entry: PooledCredential, *, unreadable: bool = False)
                 _UNREADABLE_EXPIRY_WARNED.clear()
             _UNREADABLE_EXPIRY_WARNED.add((entry.provider, entry.id))
             logger.warning(
-                "%s credential %s (%s) has an unreadable expires_at_ms, so Hermes cannot renew it ahead of expiry. "
-                "Sign in to that credential again to repair it.", entry.provider, entry.label or entry.id[:8],
-                entry.source,
+                "A credential has an unreadable expires_at_ms, so Hermes cannot renew it ahead of expiry. "
+                "Sign in to that credential again to repair it."
             )
         return unreadable
 
@@ -221,15 +220,14 @@ def recover_failed_plugin_refresh(
 
     synced = pool._sync_entry_from_pool_store(entry)
     if synced.refresh_token != entry.refresh_token and (synced.access_token or "").strip():
-        logger.debug("%s refresh failed but the pool store has newer tokens — adopting", pool.provider)
+        logger.debug("Refresh failed but the pool store has newer tokens; adopting them")
         return True, pool._adopt(synced, **_MARK_OK)
     if is_terminal_plugin_refresh_error(exc):
         # WARNING, not debug: this is the moment a login is lost. Benching for a TTL would replay
         # the dead token every cooldown at DEBUG with no trace for the user.
         logger.warning(
-            "%s refresh token for %s is terminally invalid (%s); the credential leaves rotation. "
-            "Re-run 'hermes auth add %s' to sign in again.",
-            pool.provider, entry.label or entry.id[:8], exc, pool.provider,
+            "Plugin refresh token is terminally invalid. The credential leaves rotation. "
+            "Run `hermes auth list` to identify the login, then `hermes auth add <provider>` to sign in again."
         )
         pool._mark_dead_refresh_grant(entry, exc)
         return True, None

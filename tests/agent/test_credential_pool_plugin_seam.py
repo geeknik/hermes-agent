@@ -97,7 +97,7 @@ def _raise_transient(entry):
 
 
 def _raise_terminal(entry):
-    raise AuthError("invalid_grant", provider="example-oauth", code="example_refresh_failed",
+    raise AuthError("private-provider-response", provider="example-oauth", code="example_refresh_failed",
                     relogin_required=True)
 
 
@@ -108,17 +108,21 @@ def _raise_terminal(entry):
 ], ids=["token-endpoint-shape-rotates", "transient-error-benches", "relogin-required-is-terminal"])
 def test_plugin_refresh_outcome(plugin_profiles, caplog, hook, status, tokens, extra_key):
     _register_hook(hook)
-    entry = _entry(expires_at_ms=1)
+    entry = _entry(expires_at_ms=1, label="private-login-label")
     pool = CredentialPool("example-oauth", [entry])
     pool._persist()
-    with caplog.at_level(logging.WARNING, logger="agent.credential_pool"):
+    caplog.set_level(logging.DEBUG, logger="agent.credential_pool_plugin")
+    with caplog.at_level(logging.DEBUG, logger="agent.credential_pool"):
         pool._refresh_entry(entry, force=True)
     row = PooledCredential.from_dict("example-oauth", read_credential_pool("example-oauth")[0])
     assert (row.last_status, row.access_token, row.refresh_token) == (status, *tokens)
+    assert "private-provider-response" not in caplog.text
+    assert "private-login-label" not in caplog.text
+    assert "example-oauth" not in caplog.text
     if extra_key:
         assert row.extra[extra_key] == 3600 and row.expires_at_ms == 4102444800000
     if status == STATUS_DEAD:
-        assert "hermes auth add example-oauth" in caplog.text
+        assert "hermes auth add <provider>" in caplog.text
     else:
         assert "hermes auth add" not in caplog.text
 
@@ -141,3 +145,16 @@ def test_plugin_refresh_adopts_peer_rotation_without_spending_token(plugin_profi
     adopted = second._refresh_entry(second.entries()[0], force=True)
     assert (adopted.access_token, adopted.refresh_token) == ("tok-2", "rt-2")
     assert calls == ["rt-1"]
+
+
+def test_auxiliary_login_failure_omits_provider_and_error(monkeypatch, caplog):
+    from agent.credential_pool_plugin import external_process_client_credentials
+
+    def unavailable(provider):
+        raise AuthError("private-login-response", provider=provider, code="pool_signed_out")
+
+    monkeypatch.setattr("hermes_cli.auth.resolve_external_process_provider_credentials", unavailable)
+    with caplog.at_level(logging.INFO, logger="agent.credential_pool_plugin"):
+        assert external_process_client_credentials("private-plugin-name") is None
+    assert "Auxiliary client unavailable" in caplog.text
+    assert "private-" not in caplog.text

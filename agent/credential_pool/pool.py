@@ -142,7 +142,7 @@ def _write_through_provider_state_to_global_root(
     try:
         auth_mod._persist_provider_state_to_store(provider_id, state, global_path, set_active=False)
     except Exception as exc:  # pragma: no cover - best effort
-        logger.debug("%s pool refresh: write-through to global root failed: %s", provider_id, type(exc).__name__)
+        logger.debug("Pool refresh: write-through to global root failed: %s", type(exc).__name__)
 
 
 def _refresh_failure_reason(exc: Exception) -> str:
@@ -282,9 +282,9 @@ def persist_pool_entries(
             # Fail closed on the FORK, not on the save: never fall back to writing a local copy (that IS the bug).
             # The in-memory pool still holds the rotated pair for this process.
             logger.warning(
-                "%s pool: write-through of borrowed root grant failed (%s); "
-                "not materializing a profile-local copy",
-                provider, type(exc).__name__,
+                "Credential pool: write-through of borrowed root grant failed (%s). "
+                "No profile-local copy was created.",
+                type(exc).__name__,
             )
         return None
     return write_credential_pool(  # owned rows: the caller takes the store's order under its lock before writing
@@ -300,8 +300,8 @@ _TOKENS_SINGLETON_PROVIDERS: dict[str, tuple[str, str, str, str]] = {
     "openai-codex": ("Codex", "Codex", "refresh_codex_oauth_pure", "_is_terminal_codex_oauth_refresh_error"),
     "xai-oauth": ("xAI OAuth", "xAI", "refresh_xai_oauth_pure", "_is_terminal_xai_oauth_refresh_error"),
 }
-# Built-in providers whose pool rows are re-read under the store lock before a refresh (log name).
-_POOL_ROW_SYNC_DISPLAY = {"anthropic": "Anthropic", "openai-codex": "Codex", "xai-oauth": "xAI"}
+# Built-in providers whose pool rows are re-read under the store lock before a refresh.
+_POOL_ROW_SYNC_PROVIDERS = frozenset({"anthropic", *_TOKENS_SINGLETON_PROVIDERS})
 
 # Built-in providers whose pooled OAuth entries ``_refresh_entry_impl`` can actually refresh. Plugin
 # providers are refreshable when their profile ships ``refresh_credential`` (see
@@ -616,11 +616,10 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         Anthropic borrowed rows (``claude_code``) are excluded: their secrets are stripped before reaching auth.json,
         so re-reading would adopt empty tokens and blank a usable credential; a token-less row is refused likewise.
         """
-        if self.provider not in _POOL_ROW_SYNC_DISPLAY and plugin_refresh_hook(self.provider) is None:
+        if self.provider not in _POOL_ROW_SYNC_PROVIDERS and plugin_refresh_hook(self.provider) is None:
             return entry
         is_anthropic = self.provider == "anthropic"
         is_xai = self.provider == "xai-oauth"
-        display = _POOL_ROW_SYNC_DISPLAY.get(self.provider, self.provider)
         if is_anthropic and is_borrowed_credential_source(entry.source, self.provider):
             return entry
         try:
@@ -645,13 +644,13 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             if tokens_changed or (entry.last_status != STATUS_DEAD  # a status-only sync keeps our DEAD verdict
                                   and stored.last_status in {STATUS_DEAD, STATUS_EXHAUSTED} - {entry.last_status}):
                 logger.debug(
-                    "Pool entry %s: adopting the %s row %s by another pool instance",
-                    entry.id, display, "rotated" if tokens_changed else f"marked {stored.last_status}",
+                    "Adopting pool row %s by another pool instance",
+                    "rotated" if tokens_changed else "updated",
                 )
                 self._replace_entry(entry, stored)
                 return stored
         except Exception as exc:
-            logger.debug("Failed to sync %s OAuth entry from credential pool: %s", display, type(exc).__name__)
+            logger.debug("Failed to sync OAuth entry from credential pool: %s", type(exc).__name__)
         return entry
 
     _sync_anthropic_entry_from_pool_store = _sync_entry_from_pool_store
@@ -811,7 +810,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                     _store_provider_state(auth_store, self.provider, state, set_active=False)
                     _save_auth_store(auth_store)
         except Exception as exc:
-            logger.debug("Failed to sync %s pool entry back to auth store: %s", self.provider, type(exc).__name__)
+            logger.debug("Failed to sync pool entry back to auth store: %s", type(exc).__name__)
         return True
 
     def _apply_entry_to_singleton_state(self, entry: PooledCredential, state: dict[str, Any]) -> bool:
@@ -1063,7 +1062,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         except _RefreshDone as done:
             return done.result
         except Exception as exc:
-            logger.debug("Credential refresh failed for %s/%s: %s", self.provider, entry.id, type(exc).__name__)
+            logger.debug("Credential refresh failed: %s", type(exc).__name__)
             return self._recover_failed_refresh(entry, exc)
 
         return self._commit_rotation(entry, updated)
@@ -1133,9 +1132,10 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 # hour at DEBUG, so the lost login left no trace (#113023). Never touch the external
                 # CLI's credentials file here — only Hermes' own row goes DEAD.
                 logger.warning(
-                    "Anthropic OAuth refresh token for %s is terminally invalid (%s); the credential "
-                    "leaves rotation. Re-run 'hermes auth add anthropic' to sign in again.",
-                    entry.label or entry.id[:8], _refresh_failure_reason(exc))
+                    "Anthropic OAuth refresh token is terminally invalid (%s). The credential leaves rotation. "
+                    "Run `hermes auth add anthropic` to sign in again.",
+                    _refresh_failure_reason(exc),
+                )
                 self._mark_dead_refresh_grant(entry, exc)
                 return None
         elif self.provider in _TOKENS_SINGLETON_PROVIDERS:
@@ -1151,8 +1151,15 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 # WARNING, not debug: this is the moment a login is lost. At the default log level a
                 # silent quarantine looked like "I logged in once and Hermes keeps failing" (#113023).
                 logger.warning(
-                    "%s OAuth refresh token is terminally invalid (%s); clearing local token state. "
-                    "Re-run 'hermes auth add %s' to sign in again.", display, _refresh_failure_reason(exc), self.provider)
+                    "%s OAuth refresh token is terminally invalid (%s). Clearing local token state. "
+                    "Run `%s` to sign in again.",
+                    display,
+                    _refresh_failure_reason(exc),
+                    {
+                        "openai-codex": "hermes auth add openai-codex",
+                        "xai-oauth": "hermes auth add xai-oauth",
+                    }.get(self.provider, "hermes auth add <provider>"),
+                )
                 # A source label is not a grant (#120741): drop the singleton-seeded rows only when the singleton
                 # held this rejected grant; an independent ``manual:device_code`` login leaves them alone.
                 if self._clear_terminal_tokens_state(entry, exc):
@@ -1378,12 +1385,9 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                     dead_at = entry.last_status_at or 0
                     if dead_at and now - dead_at > DEAD_MANUAL_PRUNE_TTL_SECONDS:
                         logger.warning(
-                            "credential pool: pruning DEAD manual entry %s "
-                            "(reason=%s, age=%.1fh) — re-add via `hermes auth add %s`",
-                            entry.label or entry.id[:8],
-                            entry.last_error_reason or "unknown",
+                            "Credential pool: pruning a DEAD manual entry (age=%.1fh). "
+                            "Re-add via `hermes auth add <provider>`.",
                             (now - dead_at) / 3600.0,
-                            self.provider,
                         )
                         entries_to_prune.append(entry.id)  # can't mutate while iterating
                         cleared_any = True
@@ -1437,7 +1441,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         if last is not None and (now - last) < NO_AVAILABLE_ENTRIES_LOG_THROTTLE_SECONDS:
             return
         self._last_no_entries_log_at = now
-        logger.info("credential pool %s: no available entries (all exhausted or empty)", self.provider)
+        logger.info("credential pool: no available entries (all exhausted or empty)")
 
     # ---- rotation ----------------------------------------------------------
 
@@ -1456,11 +1460,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 hint_entry = self._find(lambda e: e.runtime_api_key == api_key_hint)
                 if hint_entry is not None:
                     logger.info(
-                        "credential pool: credential_id %s runtime key "
-                        "does not match api_key_hint; attributing failure "
-                        "to key-matched entry %s instead (#79156)",
-                        (entry.label or entry.id[:8]),
-                        (hint_entry.label or hint_entry.id[:8]),
+                        "Credential ID does not match the runtime key. Attributing failure to the key-matched entry."
                     )
                 # Otherwise the id is stale and the request key is not in the
                 # pool — drop the id so we do not mark the wrong entry.
@@ -1500,7 +1500,6 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             entry = self._current_unlocked() or self._select_unlocked(refresh=False)[0]
         if entry is None:
             return None
-        _label = entry.label or entry.id[:8]
         if self._is_model_scoped_failure(status_code, model, failure_reason, error_context):
             # A generic Anthropic 429 (per-model rate limit) or a Codex account model
             # entitlement rejection: bench this model only, the credential stays
@@ -1508,7 +1507,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             # not come back with this pool's older cooldowns.
             with self._store_synced():
                 self._cool_down_model(entry, model, error_context, failure_reason=failure_reason)
-            logger.info("credential pool: %s unavailable for model %s; other models stay available", _label, model)
+            logger.info("Credential unavailable for the requested model. Other models stay available.")
             self._current_id = None
             return frozenset(), model
         self._mark_exhausted(entry, status_code, error_context, failure_reason=failure_reason, bench=bench)
@@ -1534,12 +1533,12 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
         updated_entry = self._find(lambda e: e.id == entry.id) or entry
         if updated_entry.last_status == STATUS_DEAD:
             logger.warning(
-                "credential pool: marking %s DEAD (status=%s, reason=%s) — "
-                "permanently failed, will NOT re-enter rotation until re-auth",
-                _label, status_code, updated_entry.last_error_reason or "unknown",
+                "Credential pool: marking entry DEAD (status=%s). "
+                "The entry will not re-enter rotation until re-authentication.",
+                status_code,
             )
         else:
-            logger.info("credential pool: marking %s exhausted (status=%s), rotating", _label, status_code)
+            logger.info("Credential pool: marking entry exhausted (status=%s), rotating", status_code)
             if self.provider == "openai-codex":  # a live 429 outranks a cached early-reopen verdict (#134327)
                 _record_codex_quota_exhausted(updated_entry)
         self._current_id = None
