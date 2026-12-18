@@ -429,14 +429,17 @@ def _replay(home, args, ctx):
         raise TrialError("Replay requires an interactive terminal and explicit model access")
     with database(home) as conn:
         if scheduled:
-            after = automation.status(conn)["evidence_after"]
+            budget = automation.status(conn)
+            if automation.reconcile(conn, budget):
+                return automation.status(conn)
+            after = budget["evidence_after"]
             queue = priorities.rank(conn, _patterns(conn, after))
             key = automation.select_recovery(conn, queue) if after is not None else automation.select(conn, queue)
             if key is None:
                 return automation.status(conn)
         else:
             key = args.hypothesis_id
-        plan, started = automation.reserve(conn, key)
+        plan, started = automation.reserve(conn, key, scheduled=scheduled)
     # Commit the reservation before any remote work. A crash never restores credit.
     try:
         complete = automation.bounded(ctx.llm.complete)
@@ -444,9 +447,9 @@ def _replay(home, args, ctx):
         with database(home) as conn:
             automation.finish(conn, key, started, report["state"] if scheduled else None)
             return record_replay(conn, key, report)
-    except (TrialError, OSError, sqlite3.Error, ValueError):
+    except (TrialError, OSError, sqlite3.Error, ValueError) as exc:
         with database(home) as conn:
-            automation.finish(conn, key, started, "failed" if scheduled else None)
+            automation.finish(conn, key, started, "failed" if scheduled else None, reason=automation.classify(exc))
         raise
 
 

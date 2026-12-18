@@ -319,7 +319,16 @@ checks still apply. No real files or conversations are sent to the model.
 
 - `hermes improve automation` shows the last decision, attempt outcome and unused
   allowance. Times are Unix seconds. `reserved` means a run started and no final
-  outcome has been recorded, including after an abrupt stop.
+  outcome has been recorded. Overlapping cycles leave a live reservation alone.
+  After one hour, the next cycle reconciles an unfinished attempt as its only
+  action. It releases only the matching expired lock and records a failure.
+  It never restores credit, retries a request, or assumes the provider did
+  not charge. Older attempts without lock identity retain normal lock expiry.
+- Failed scheduled runs expose a fixed failure category and a suggested check
+  in `hermes improve automation` and `/attention`. The ledger retains only the
+  latest scheduled attempt, without provider text, prompts or exception details.
+  Previous failures without a diagnosis remain unknown. Check possible charges
+  before authorizing another replay.
 - `hermes improve automation --allow-one-replay` in a terminal authorizes one
   attempt on the current read plan within 30 days. Repeating the command replaces
   the allowance. The default is zero. Each attempt allows at most 100 completions

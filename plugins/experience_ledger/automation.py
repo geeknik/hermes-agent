@@ -9,6 +9,40 @@ from .evidence import RECOVERY_CAUSES
 from .hypotheses import _SUITES, TrialError, history, plan_identity, propose, replay_plan
 
 _VALID_SECONDS = 30 * 86400
+_LOCK_NS = 3600 * 10**9
+_ADVICE = {
+    "model_request": "Model request failed. Check provider availability and access.",
+    "metering": "Incomplete or inconsistent model attribution or usage. Check provider reporting.",
+    "response": "Invalid model response. Check the replay format and model compatibility.",
+    "storage": "Local storage error. Check disk space and ledger access.",
+    "interrupted": "Reservation expired without a result. Check scheduler health and possible charges.",
+    "validation": "Replay validation failed. Check the experiment and its controls.",
+    "unknown": "Failure details unavailable. Inspect scheduler health and provider access.",
+}
+
+
+def classify(error: Exception) -> str:
+    if isinstance(error, (sqlite3.Error, OSError)):
+        return "storage"
+    if not isinstance(error, TrialError):
+        return "unknown"
+    return {
+        "Replay model request failed": "model_request",
+        "Missing model attribution": "metering",
+        "Model or provider changed during replay": "metering",
+        "Incomplete replay metering": "metering",
+        "Invalid replay response": "response",
+        "Invalid recovery action or premature answer": "response",
+        "No recovery attempt": "response",
+        "Replay arm had no eligible read": "response",
+    }.get(str(error), "validation")
+
+
+def diagnosis(conn: sqlite3.Connection) -> dict:
+    """Allowlist on read too, including databases created before diagnostics."""
+    row = conn.execute("SELECT reason FROM scheduled_attempt WHERE singleton=1").fetchone()
+    code = row[0] if row and row[0] in _ADVICE else "unknown"
+    return {"failure_reason": code, "next_step": _ADVICE[code]}
 
 
 def _recovery_key() -> str:
@@ -23,6 +57,10 @@ def _ensure(conn: sqlite3.Connection) -> None:
         " attempted INTEGER, outcome TEXT)"
     )
     conn.execute("INSERT OR IGNORE INTO automation(singleton) VALUES (1)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS scheduled_attempt (singleton INTEGER PRIMARY KEY CHECK(singleton=1),"
+        " id TEXT NOT NULL, started INTEGER NOT NULL, reason TEXT)"
+    )
 
 
 def status(conn: sqlite3.Connection) -> dict:
@@ -38,6 +76,7 @@ def status(conn: sqlite3.Connection) -> dict:
         "expires_at": issued + _VALID_SECONDS if allowed else None,
         "last_check": row["checked"], "decision": row["decision"], "selected": row["selected"],
         "last_attempt": row["attempted"], "outcome": row["outcome"],
+        **(diagnosis(conn) if row["outcome"] == "failed" else {}),
     }
 
 
@@ -107,20 +146,47 @@ def select(conn: sqlite3.Connection, queue: dict) -> str | None:
     return None
 
 
-def reserve(conn: sqlite3.Connection, key: str) -> tuple[dict, int]:
+def reconcile(conn: sqlite3.Connection, budget: dict) -> bool:
+    """Finish stale bookkeeping as the cycle's sole action. Never refund a claim."""
+    if budget["outcome"] != "reserved":
+        return False
+    cutoff = time.time_ns() - _LOCK_NS
+    row = conn.execute("SELECT id, started FROM scheduled_attempt WHERE singleton=1").fetchone()
+    if row is None:
+        # Older ledgers lack the exact lock identity. Leave those locks alone.
+        if not budget["last_attempt"] or budget["last_attempt"] >= cutoff // 10**9:
+            return True
+    else:
+        if row["started"] >= cutoff:
+            return True
+        conn.execute("DELETE FROM replay_lock WHERE id=? AND started=?", (row["id"], row["started"]))
+        conn.execute("UPDATE scheduled_attempt SET reason='interrupted'")
+    conn.execute("UPDATE automation SET outcome='failed'")
+    _decision(conn, "reconciled")
+    return True
+
+
+def reserve(conn: sqlite3.Connection, key: str, *, scheduled: bool = False) -> tuple[dict, int]:
     plan = replay_plan(conn, key)
     conn.execute("CREATE TABLE IF NOT EXISTS replay_lock (id TEXT PRIMARY KEY, started INTEGER)")
     started = time.time_ns()
-    conn.execute("DELETE FROM replay_lock WHERE started < ?", (started - 3600 * 10**9,))
+    conn.execute("DELETE FROM replay_lock WHERE started < ?", (started - _LOCK_NS,))
     if not conn.execute("INSERT OR IGNORE INTO replay_lock VALUES (?, ?)", (key, started)).rowcount:
         raise TrialError("Replay already running")
+    if scheduled:
+        conn.execute("INSERT OR REPLACE INTO scheduled_attempt(singleton, id, started) VALUES (1, ?, ?)",
+                     (key, started))
     return plan, started
 
 
-def finish(conn: sqlite3.Connection, key: str, started: int, outcome: str | None) -> None:
+def finish(conn: sqlite3.Connection, key: str, started: int, outcome: str | None,
+           *, reason: str | None = None) -> None:
     if not conn.execute("DELETE FROM replay_lock WHERE id = ? AND started = ?", (key, started)).rowcount:
         raise TrialError("Replay reservation expired")
     if outcome is not None:
+        if not conn.execute("UPDATE scheduled_attempt SET reason=? WHERE id=? AND started=?",
+                            (reason, key, started)).rowcount:
+            raise TrialError("Replay reservation expired")
         conn.execute("UPDATE automation SET outcome = ?", (outcome,))
 
 

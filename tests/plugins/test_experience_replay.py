@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+import time
 from collections import Counter
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ import pytest
 from agent.plugin_llm import _TrustPolicy, make_plugin_llm_for_test
 from hermes_constants import get_hermes_home
 from plugins.experience_ledger import Turn, register
+from plugins.experience_ledger.attention import attention
 from plugins.experience_ledger.ledger import database, record
 
 
@@ -152,7 +154,8 @@ def test_cycle_claims_once_before_call_and_never_promotes(commands, monkeypatch,
     def caller(messages, max_tokens, **kwargs):
         if not calls:
             assert invoke("automation")["replays_remaining"] == 0
-            assert invoke("cycle")["decision"] == "awaiting_budget"
+            active = invoke("cycle")
+            assert active["outcome"] == "reserved" and active["selected"] == key
         calls.append(max_tokens)
         if failure:
             raise RuntimeError("private failure")
@@ -165,7 +168,12 @@ def test_cycle_claims_once_before_call_and_never_promotes(commands, monkeypatch,
     if failure:
         with pytest.raises(SystemExit, match="Replay model request failed"):
             invoke("cycle")
-        assert invoke("automation")["outcome"] == "failed"
+        status = invoke("automation")
+        assert status["outcome"] == "failed"
+        assert status["failure_reason"] == "model_request"
+        assert "private failure" not in json.dumps(status)
+        reminder = next(item for item in attention() if item["id"] == "replay")
+        assert "model request" in reminder["message"].lower()
         assert invoke("history")["replays"] == {}
     else:
         result = invoke("cycle")
@@ -331,3 +339,33 @@ def test_scheduled_recovery_uses_only_fresh_ranked_evidence_once(commands, monke
     assert calls == [64] * 60
     with pytest.raises(SystemExit, match="interactive"):
         invoke("automation", "--allow-one-recovery")
+
+
+def test_interrupted_cycle_recovers_only_expired_attempt(commands, monkeypatch):
+    invoke, ctx = commands
+    observed_reads("aab")
+    key = invoke("cycle")["selected"]
+    with database(get_hermes_home()) as conn:
+        conn.execute("UPDATE hypotheses SET proposed = proposed - 60")
+    observed_reads("cde")
+    invoke("automation", "--allow-one-replay")
+
+    def stop(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    ctx.llm = SimpleNamespace(complete=stop)
+    with pytest.raises(KeyboardInterrupt):
+        invoke("cycle")
+    assert invoke("cycle")["outcome"] == "reserved"
+    future = time.time_ns() + 3700 * 10**9
+    monkeypatch.setattr(time, "time_ns", lambda: future)
+    with database(get_hermes_home()) as conn:
+        conn.execute("INSERT INTO replay_lock VALUES ('other', ?)", (future,))
+    recovered = invoke("cycle")
+    assert recovered["outcome"] == "failed"
+    assert recovered["failure_reason"] == "interrupted"
+    assert recovered["replays_remaining"] == 0
+    assert invoke("cycle")["failure_reason"] == "interrupted"
+    with database(get_hermes_home()) as conn:
+        assert [row[0] for row in conn.execute("SELECT id FROM replay_lock")] == ["other"]
+    assert key not in invoke("history")["replays"]

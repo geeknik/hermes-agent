@@ -6,7 +6,7 @@ from contextlib import closing
 
 from hermes_constants import get_hermes_home
 
-from . import inference
+from . import automation, inference
 from .ledger import _MIN_GROUPS, _MIN_TURNS, _WEEK, _week
 
 
@@ -97,12 +97,13 @@ def _benchmark(info: dict):
 
 def _advice(conn: sqlite3.Connection):
     tables = {row[0] for row in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('hypotheses','automation','lean_turns','skill_events','inference_turns')"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('hypotheses','automation','scheduled_attempt','lean_turns','skill_events','inference_turns')"
     )}
     if "automation" in tables:
         row = conn.execute("SELECT decision, outcome, permit FROM automation WHERE singleton=1").fetchone()
         if row and row["outcome"] == "failed":
-            yield _item("replay", "Last scheduled replay failed. Review the outcome", "automation")
+            advice = automation.diagnosis(conn)["next_step"] if "scheduled_attempt" in tables else "No diagnosis recorded."
+            yield _item("replay", f"Last scheduled replay failed. {advice} Retry requires authorization.", "automation")
         if row and row["decision"] == "awaiting_budget" and not row["permit"]:
             yield _item("budget", "Replay awaits optional paid authorization. Check the allowance", "automation")
         elif row and row["decision"] == "awaiting_fresh_evidence":
