@@ -97,15 +97,7 @@ wsl --shutdown
 
 ### 在 WSL 内安装 Hermes
 
-打开 WSL2 shell 后执行：
-
-```bash
-curl -fsSL https://hermesagent.com/install.sh | bash
-source ~/.bashrc
-hermes
-```
-
-安装程序将 WSL2 视为普通 Linux —— 无需任何 WSL 专属配置。完整目录结构请参阅[安装说明](../getting-started/installation.md)。
+在 WSL2 终端中按[Linux 源码安装步骤](../getting-started/installation.md#linux--macos--wsl2)操作。安装命令应指定仓库 `geeknik/hermes-agent` 和更新通道 `main`。完成后重新打开 WSL2 终端，运行 `hermes doctor` 检查安装，再运行 `hermes` 开始对话。
 
 ## 文件系统：跨越 Windows ↔ WSL2 边界
 

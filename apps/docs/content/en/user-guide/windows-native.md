@@ -9,7 +9,7 @@ sidebar_position: 3
 
 Hermes runs natively on Windows 10 and Windows 11 — no WSL, no Cygwin, no Docker. This page is the deep dive: what works natively, what's WSL-only, what the installer actually does, and the Windows-specific knobs you might need to touch.
 
-If you just want to install, the one-liner on the [landing page](../index.mdx) or [Installation page](../getting-started/installation#windows-native) is all you need. Come back here when something surprises you.
+For basic setup, follow the [Windows installation steps](../getting-started/installation.md#windows-native).
 
 :::tip[Want WSL instead?]
 If you prefer a POSIX environment for `fork` semantics or Linux-style file watchers, see the **[Windows (WSL2) Guide](./windows-wsl-quickstart.md)**. Both coexist cleanly: native data lives under `%LOCALAPPDATA%\hermes`, WSL data lives under `~/.hermes`.
@@ -17,23 +17,23 @@ If you prefer a POSIX environment for `fork` semantics or Linux-style file watch
 
 ## Quick install
 
-Open **PowerShell** (or Windows Terminal) and run:
+Follow the [Windows installation steps](../getting-started/installation.md#windows-native)
+to download and review `hermes-fork-install.ps1`. If you want to skip
+interactive setup, run this command in **PowerShell** from the download
+directory instead of the final installation step.
 
 ```powershell
-iex (irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1)
+$env:HERMES_REPO_URL = 'https://github.com/geeknik/hermes-agent.git'
+.\hermes-fork-install.ps1 -NonInteractive -Channel main
 ```
 
-No admin rights required. The installer goes to `%LOCALAPPDATA%\hermes\` and adds `hermes` to your **User PATH** — open a new terminal after it finishes.
-
-**Installer options** use a scriptblock:
-
-```powershell
-& ([scriptblock]::Create((irm https://hermesagent.com/install.ps1))) -NonInteractive -Channel main
-```
+The installer uses `%LOCALAPPDATA%\hermes` and adds `hermes` to your user
+PATH. Open a new terminal after installation. Administrator rights are
+unnecessary for the default location.
 
 | Parameter | Purpose |
 |---|---|
-| `-Channel stable\|main` | `stable` (default): the latest published release. `main`: every commit, saved like `hermes update --set-channel main`. `$env:HERMES_INSTALL_CHANNEL` sets it for a plain `irm \| iex`. |
+| `-Channel stable\|main` | Use `main` for the fork. The official repository defaults to `stable` for published releases. |
 | `-Branch NAME` | Select the source branch; default `main`. Another branch is installed at its tip. |
 | `-Commit SHA` | Select a commit after the branch checkout. |
 | `-HermesHome PATH` | Select the data directory. |
@@ -112,10 +112,6 @@ The runtime launcher executes PM's store Python and selects the dependency
 environment before imports. PM can publish a new writable environment without
 replacing libraries already loaded by a running process. There is no tiered
 pip fallback to silently reduce the installed feature set.
-
-:::tip[Skip provider hunting on Windows]
-On Windows, per-tool API key setup (Firecrawl, FAL, Browser Use, OpenAI TTS) is the highest-friction part of getting a useful agent. A [Nous Portal](./features/tool-gateway.mdx) subscription covers the model **and** all of those tools through one OAuth login. After the installer finishes, run `hermes setup --portal` to wire everything up.
-:::
 
 ## Feature matrix
 
@@ -410,8 +406,9 @@ Open a new PowerShell window. The installer added `%LOCALAPPDATA%\hermes\bin` to
 **`WinError 193: %1 is not a valid Win32 application` when running a tool.**
 You hit a shebang-script invocation that bypassed the `.cmd` shim. Hermes resolves commands through `shutil.which(cmd, path=local_bin)` so PATHEXT picks up `.CMD` — if you're invoking the tool via a hardcoded path instead, switch to the `.cmd` variant (e.g., `npx.cmd`, not `npx`).
 
-**`[scriptblock]::Create(...)` fails with `The assignment expression is not valid`.**
-Your download of `install.ps1` picked up a UTF-8 BOM. The `irm | iex` form strips BOMs automatically; `[scriptblock]::Create((irm ...))` does not. Re-run with the simple `irm | iex` form, or download the script manually and save it without a BOM via `[IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))`.
+**PowerShell reports an assignment expression error when loading a script block.**
+Use the downloaded PowerShell file directly as described in [Quick install](#quick-install).
+A byte order mark in downloaded text can interfere with script block parsing.
 
 **Gateway won't stay running after restart.**
 Check `hermes gateway status` — it merges the schtasks entry, the Startup-folder shortcut (if used), and the live PID. If schtasks is registered but not running, group policy may be blocking `ONLOGON` triggers. Run `schtasks /Query /TN Hermes_Gateway /V /FO LIST` (`Hermes_Gateway_<profile>` for a named agent) to see the task's failure reason. The Startup-folder fallback engages automatically only when `schtasks` itself fails to register the task; there is no environment variable or flag to force it.

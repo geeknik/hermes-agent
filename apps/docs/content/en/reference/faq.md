@@ -205,14 +205,10 @@ source ~/.bashrc
 
 **Cause:** Insufficient permissions to write to the install directory.
 
-**Solution:**
-```bash
-# Don't use sudo with the installer — it installs to ~/.local/bin
-# If you previously installed with sudo, clean up:
-sudo rm /usr/local/bin/hermes
-# Then re-run the standard installer
-curl -fsSL https://hermesagent.com/install.sh | bash
-```
+**Solution:** Run the [fork installer](../getting-started/installation.md)
+as your normal user. If a previous installation used `sudo`, run
+`type -a hermes` in Bash to check which launcher takes precedence.
+Check file ownership and your PATH before removing any system-wide launcher.
 
 ---
 
@@ -790,10 +786,8 @@ Skills with very long descriptions are truncated to 40 characters in the Telegra
 
 **Solution:**
 
-1. Install Hermes Agent on the new machine:
-   ```bash
-   curl -fsSL https://hermesagent.com/install.sh | bash
-   ```
+1. Follow the [fork installation guide](../getting-started/installation.md)
+   on the new machine. Verify the installation with `hermes doctor`.
 
 2. On the **source machine**, create a full backup:
    ```bash

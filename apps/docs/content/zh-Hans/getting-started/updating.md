@@ -8,7 +8,7 @@ description: "如何将 Hermes Agent 更新至最新版本或将其卸载"
 
 ## 更新
 
-使用单条命令更新至最新版本：
+按[分支安装指南](https://github.com/geeknik/hermes-agent#install-this-fork)安装的源码版本跟踪 `geeknik/hermes-agent` 的 `main` 分支。更新前请核对安装目录的 Git 远程仓库 `origin`。切换更新渠道不会改变仓库地址。如需保留本分支的修改，请拒绝直接合并上游的提示。
 
 ```bash
 hermes update
@@ -41,14 +41,14 @@ hermes update --set-channel stable   # 恢复为仅正式版本
 运行 `hermes update` 时，将依次执行以下步骤：
 
 1. **更新前快照** — Hermes 在每个智能体的 `state-snapshots/` 目录中保存指定的状态文件，包括配对数据、cron 任务、`config.yaml`、`.env` 和 `auth.json`。自动快速快照会跳过单个大于 1 GiB 的文件。`updates.pre_update_backup` 可选择 `quick`、`full` 或 `off`。完整归档遵循[备份排除规则](../reference/faq.md#hermes-backup-vs-hermes-profile-export)。恢复方法见[快照与回滚](../user-guide/checkpoints-and-rollback.md)。快速快照恢复的是状态文件，不是应用程序代码。
-2. **代码更新** — 检出所选渠道的目标（默认最新 stable 版本）并更新子模块
+2. **代码更新** — 检出所选渠道的目标（本分支默认使用 `origin/main`）并更新子模块
 3. **依赖安装** — 运行 `python -m pm.cli install` 以获取新增或变更的依赖项
 4. **配置迁移** — 检测自当前版本以来新增的配置选项并提示设置
 5. **Gateway 自动重启** — 更新完成后刷新正在运行的 gateway，使新代码立即生效。由服务管理的 gateway（Linux 上的 systemd、macOS 上的 launchd）通过服务管理器重启；手动启动的 gateway 在 Hermes 能将运行中的 PID 映射回某个智能体时会自动重新启动。
 
 ### 仅预览：`hermes update --check`
 
-想在拉取前确认是否有更新？运行 `hermes update --check` — 它会与所选渠道的目标（默认最新 stable 版本，main 渠道为 `origin/main`）比较。不修改任何文件，不重启 gateway。适合在以"是否有更新"为条件的脚本和 cron 任务中使用。
+想在拉取前确认是否有更新？运行 `hermes update --check` — 它会与所选渠道的目标（本分支默认使用 `origin/main`）比较。不修改任何文件，不重启 gateway。适合在以"是否有更新"为条件的脚本和 cron 任务中使用。
 
 ### 无人值守更新：`--yes`
 
@@ -151,7 +151,7 @@ tail -f ~/.hermes/logs/update.log
 hermes --version
 ```
 
-与 [GitHub releases 页面](https://github.com/NousResearch/hermes-agent/releases) 上的最新版本进行比较。
+用 `hermes update --check` 检查更新，或在源码目录中用 `git rev-parse HEAD` 查看提交，再与[本分支的提交记录](https://github.com/geeknik/hermes-agent/commits/main/)比较。
 
 ### 从消息平台更新
 

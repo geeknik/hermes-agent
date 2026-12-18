@@ -9,7 +9,7 @@ sidebar_position: 3
 
 Hermes 可在 Windows 10 和 Windows 11 上原生运行——无需 WSL、Cygwin 或 Docker。本页是深度指南：原生支持哪些功能、哪些仅限 WSL、安装程序实际做了什么，以及你可能需要调整的 Windows 专属配置项。
 
-如果你只是想安装，[首页](../index.mdx) 或[安装页面](../getting-started/installation#windows-native)上的一行命令就够了。遇到意外情况时再回来查阅本页。
+首次安装请参阅[原生 Windows 安装指南](../getting-started/installation.md#windows-native)。
 
 :::tip[想用 WSL？]
 如果你更倾向于真正的 POSIX 环境（用于 dashboard 内嵌终端、`fork` 语义、Linux 风格文件监视器等），请参阅 **[Windows（WSL2）指南](./windows-wsl-quickstart.md)**。两者可以干净共存：原生数据存放在 `%LOCALAPPDATA%\hermes`，WSL 数据存放在 `~/.hermes`。
@@ -17,22 +17,18 @@ Hermes 可在 Windows 10 和 Windows 11 上原生运行——无需 WSL、Cygwin
 
 ## 快速安装
 
-打开 **PowerShell**（或 Windows Terminal）并运行：
+按[安装指南](../getting-started/installation.md#windows-native)下载并检查脚本。如果需要跳过交互式设置，请用以下 PowerShell 命令代替指南中的最后一步。
 
 ```powershell
-iex (irm https://hermesagent.com/install.ps1)
+$env:HERMES_REPO_URL = 'https://github.com/geeknik/hermes-agent.git'
+.\hermes-fork-install.ps1 -NonInteractive -Channel main
 ```
 
-无需管理员权限。安装程序会写入 `%LOCALAPPDATA%\hermes\`，并将 `hermes` 添加到你的**用户 PATH**——安装完成后打开新终端即可使用。
-
-**安装程序选项：**
-
-```powershell
-& ([scriptblock]::Create((irm https://hermesagent.com/install.ps1))) -NonInteractive -Branch main
-```
+默认安装目录为 `%LOCALAPPDATA%\hermes`，无需管理员权限。安装程序会更新用户 PATH，完成后请打开新终端。
 
 | 参数 | 用途 |
 |---|---|
+| `-Channel main` | 让此分支跟踪 `main` 更新通道。 |
 | `-Branch NAME` | 选择源码分支，默认 `main`。 |
 | `-Commit SHA` | 在分支检出后固定到指定 commit。 |
 | `-HermesHome PATH` | 选择数据目录。 |
@@ -76,10 +72,6 @@ Hermes 先下载本地描述文件，再停止自己的后端、退出并等待�
 PM 通过 `pm/lock.json` 管理工具版本，不使用旧的 winget/分层 pip 回退。
 启动器运行工具存储中的 Python，并在导入依赖前选择完整环境。
 可选依赖由 PM 管理，不再调用 `install.ps1 -Ensure`。
-
-:::tip[在 Windows 上跳过繁琐的提供商配置]
-在 Windows 上，逐个配置工具 API key（Firecrawl、FAL、Browser Use、OpenAI TTS）是获得可用 agent 摩擦最大的部分。[Nous Portal](./features/tool-gateway.md) 订阅通过一次 OAuth 登录即可覆盖模型**以及**所有这些工具。安装程序完成后，运行 `hermes setup --portal` 完成配置。
-:::
 
 ## 功能矩阵
 
@@ -283,8 +275,8 @@ hermes uninstall
 **运行工具时出现 `WinError 193: %1 is not a valid Win32 application`。**
 你触发了绕过 `.cmd` 垫片的 shebang 脚本调用。Hermes 通过 `shutil.which(cmd, path=local_bin)` 解析命令，使 PATHEXT 能识别 `.CMD`——如果你通过硬编码路径调用工具，请切换到 `.cmd` 变体（例如使用 `npx.cmd` 而非 `npx`）。
 
-**`[scriptblock]::Create(...)` 失败，提示 `The assignment expression is not valid`。**
-你下载的 `install.ps1` 携带了 UTF-8 BOM。`irm | iex` 形式会自动剥离 BOM；`[scriptblock]::Create((irm ...))` 不会。请改用简单的 `irm | iex` 形式，或手动下载脚本并通过 `[IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))` 保存为不带 BOM 的纯 UTF-8。
+**解析脚本块时出现 `The assignment expression is not valid`。**
+下载内容中的 UTF-8 字节顺序标记可能会影响脚本块解析。请按上面的快速安装步骤直接运行下载的脚本文件。
 
 **重启后 gateway 无法持续运行。**
 运行 `hermes gateway status`——它会合并 schtasks 条目、Startup 文件夹快捷方式（如有）和运行中的 PID。如果 schtasks 已注册但未运行，组策略可能阻止了 `ONLOGON` 触发器。运行 `schtasks /Query /TN HermesGateway /V /FO LIST` 查看任务失败原因，或通过卸载后使用 `HERMES_GATEWAY_FORCE_STARTUP=1` 重新安装来回退到 Startup 文件夹路径。

@@ -23,7 +23,7 @@ Hermes Agent 可与任何兼容 OpenAI 的 API 配合使用。支持的提供商
 - **Nous Portal** — Nous Research 自有推理端点
 - **OpenAI** — GPT-5.4、GPT-5-codex、GPT-4.1、GPT-4o 等
 - **Anthropic** — Claude 模型（直接 API、通过 `hermes auth add anthropic` 进行 OAuth、OpenRouter 或任何兼容代理）
-- **Google** — Gemini 模型（通过 `gemini` 提供商直接调用 API、OpenRouter 或兼容代理）
+- **Gemini**：可通过 OpenRouter 或 Google Cloud Vertex AI 使用。请参阅 [Gemini 迁移指南](../guides/google-gemini.md)。
 - **z.ai / ZhipuAI** — GLM 模型
 - **Kimi / Moonshot AI** — Kimi 模型
 - **MiniMax** — 全球及中国区端点
@@ -33,11 +33,7 @@ Hermes Agent 可与任何兼容 OpenAI 的 API 配合使用。支持的提供商
 
 ### 支持 Windows 吗？
 
-**原生不支持。** Hermes Agent 需要类 Unix 环境。在 Windows 上，请安装 [WSL2](https://learn.microsoft.com/en-us/windows/wsl/install) 并在其中运行 Hermes。标准安装命令在 WSL2 中可完美运行：
-
-```bash
-curl -fsSL https://hermesagent.com/install.sh | bash
-```
+支持原生 Windows（PowerShell）和 WSL2。请按[分支安装指南](https://github.com/geeknik/hermes-agent#install-this-fork)选择对应的脚本，并指定 `geeknik/hermes-agent` 和 `main` 分支。
 
 ### 我在 WSL2 中运行 Hermes，如何控制 Windows 上的普通 Chrome？
 
@@ -204,14 +200,7 @@ source ~/.bashrc
 
 **原因：** 对安装目录的写入权限不足。
 
-**解决方案：**
-```bash
-# 不要对安装程序使用 sudo — 它安装到 ~/.local/bin
-# 如果之前使用 sudo 安装，请先清理：
-sudo rm /usr/local/bin/hermes
-# 然后重新运行标准安装程序
-curl -fsSL https://hermesagent.com/install.sh | bash
-```
+**解决方案：** 用 `type -a hermes` 查看启动器路径，确认是否存在旧版本。请使用当前用户按[分支安装指南](https://github.com/geeknik/hermes-agent#install-this-fork)安装，避免用 `sudo` 运行安装脚本。重新打开终端后运行 `hermes doctor` 检查安装结果。
 
 ---
 
@@ -733,10 +722,7 @@ skills:
 
 **解决方案：**
 
-1. 在新机器上安装 Hermes Agent：
-   ```bash
-   curl -fsSL https://hermesagent.com/install.sh | bash
-   ```
+1. 在新机器上按[分支安装指南](https://github.com/geeknik/hermes-agent#install-this-fork)安装，并用 `hermes doctor` 检查安装结果。
 
 2. 在**源机器**上创建完整备份：
    ```bash
@@ -856,6 +842,6 @@ hermes chat -q "hello" --model anthropic/claude-opus-4.7
 
 如果您的问题未在此处涵盖：
 
-1. **搜索现有 issue：** [GitHub Issues](https://github.com/NousResearch/hermes-agent/issues)
-2. **向社区提问：** [Nous Research Discord](https://discord.gg/nousresearch)
-3. **提交 bug 报告：** 请包含您的操作系统、Python 版本（`python3 --version`）、Hermes 版本（`hermes --version`）以及完整的错误信息
+1. 搜索[本分支的现有问题](https://github.com/geeknik/hermes-agent/issues)。
+2. 提交问题时请附上复现步骤、操作系统、Python 版本和 Hermes 版本。请先删除凭据和个人信息。
+3. 如涉及安全漏洞，请按照[安全报告流程](https://github.com/geeknik/hermes-agent/blob/main/SECURITY.md)私下报告。

@@ -50,11 +50,11 @@ fallback:
 |-----|---------|--------|
 | `fallback.min_switch_reset_seconds` | `0` (off) | A rate-limited primary whose declared reset is sooner than this many seconds is not swapped for a fallback; the retry backoff waits out the window instead. |
 
-Gemini fallback entries accept `gemini`, `google`, `google-gemini`, and
-`google-ai-studio` (provided by the official `google` plugin, which new installs
-get by default; run `hermes plugins install google` if it is missing). On Google's native API endpoint, all use the native Gemini
-client, including its `generationConfig.thinkingConfig` translation. A custom
-OpenAI-compatible base URL continues to use the compatible client instead.
+This fork disables the Google model plugin. Replace fallback entries that use
+`gemini`, `google`, `google-gemini` or `google-ai-studio` with a configured
+provider and a model it offers. For example, `google/` in an OpenRouter
+model ID identifies the vendor. The provider remains `openrouter`.
+See [Gemini migration](../../guides/google-gemini.md).
 
 :::note[`fallback_model` vs `fallback_providers`]
 `fallback_providers` (plural, list) is the current config shape and supports multiple fallbacks tried in order. `fallback_model` (singular) is the legacy single-fallback key — Hermes still honors it for back-compat, but `hermes fallback` writes the current `fallback_providers` key and migrates legacy config on write. When both are set, `fallback_providers` takes priority.
@@ -93,7 +93,6 @@ The command exits with status 1 when any entry is not ready, so cron jobs and CI
 | Upstage Solar | `upstage` (alias `solar`) | `UPSTAGE_API_KEY` (optional: `UPSTAGE_BASE_URL`) |
 | StepFun | `stepfun` | `STEPFUN_API_KEY` (optional: `STEPFUN_BASE_URL`) |
 | Ollama Cloud | `ollama-cloud` | `OLLAMA_API_KEY` |
-| Google AI Studio (official `google` plugin) | `gemini` | `GOOGLE_API_KEY` (alias: `GEMINI_API_KEY`) |
 | xAI (Grok) | `xai` (alias `grok`) | `XAI_API_KEY` (optional: `XAI_BASE_URL`) |
 | xAI Grok OAuth (SuperGrok) | `xai-oauth` (alias `grok-oauth`) | `hermes model` → xAI Grok OAuth (browser login; SuperGrok subscription) |
 | AWS Bedrock | `bedrock` | Standard boto3 auth (`AWS_REGION` + `AWS_PROFILE` or `AWS_ACCESS_KEY_ID`) |

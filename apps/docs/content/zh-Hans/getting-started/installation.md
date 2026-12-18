@@ -6,30 +6,29 @@ description: "在 Linux、macOS、WSL2 或原生 Windows 上安装 Hermes Agent"
 
 # 安装
 
-使用一行安装命令，两分钟内即可启动并运行 Hermes Agent。
+要安装 geeknik 维护的分支，请先下载并检查脚本，再运行安装命令。即使脚本来自此分支，也需要指定 `HERMES_REPO_URL`。省略该变量时，脚本默认使用上游仓库。
 
 ## 快速安装
 
 <a id="一行安装命令linux--macos--wsl2"></a>
 
-### 一行安装命令（Linux / macOS / WSL2） [#linux--macos--wsl2]
-
-基于 git 的安装方式，跟踪 `main` 分支，可立即获取最新变更：
+### Linux / macOS / WSL2 [#linux--macos--wsl2]
 
 ```bash
-curl -fsSL https://hermesagent.com/install.sh | bash
+curl -fSL https://raw.githubusercontent.com/geeknik/hermes-agent/main/scripts/install.sh -o hermes-fork-install.sh
+HERMES_REPO_URL=https://github.com/geeknik/hermes-agent.git bash hermes-fork-install.sh --channel main
 ```
 
 <a id="windows原生powershell"></a>
 
 ### Windows（原生，PowerShell） [#windows-native]
 
-原生 Windows 无需 WSL 即可运行 Hermes——CLI、gateway、TUI 和工具均可原生运行。（原生安装与 WSL2 安装可干净共存；唯一仅限 WSL2 的功能见下方功能说明。）遇到 bug 请[提交 issue](https://github.com/NousResearch/hermes-agent/issues)。
-
-打开 PowerShell 并运行：
+在 PowerShell 中下载并检查脚本。指定仓库后，在同一窗口执行安装命令。
 
 ```powershell
-iex (irm https://hermesagent.com/install.ps1)
+Invoke-WebRequest https://raw.githubusercontent.com/geeknik/hermes-agent/main/scripts/install.ps1 -OutFile hermes-fork-install.ps1
+$env:HERMES_REPO_URL = 'https://github.com/geeknik/hermes-agent.git'
+.\hermes-fork-install.ps1 -Channel main
 ```
 
 源码安装脚本克隆仓库，再由 PM 准备 Python 3.14、Node.js、npm、pnpm、ripgrep、FFmpeg 和 Python 依赖。
@@ -37,7 +36,7 @@ iex (irm https://hermesagent.com/install.ps1)
 它不替换系统 Git，也不再使用 MinGit 或 `hermes\node` 的旧布局。
 安装完成后，打开新终端以读取用户 PATH。
 
-**桌面软件包：** 自包含桌面软件包与源码脚本不同，首次启动无需克隆源码或编译基础运行时：
+**上游桌面软件包：** 下列软件包由上游发布。如需使用此分支，请按上面的源码安装步骤操作。
 
 - **Windows（Windows 11 22H2 / `10.0.22621.0` 及以上，x64 或 ARM64）：** 可从 Microsoft Store 安装，或打开 `.appinstaller` 文件通过 Windows App Installer 安装签名 MSIX 包并登记更新源。Microsoft Store 版本由商店更新。Windows 10 和低于 22H2 的 Windows 11 不支持 MSIX / 商店包，请使用上方的源码安装脚本（`install.ps1`）或 [WSL2](../user-guide/windows-wsl-quickstart.md)。`Hermes-Setup.exe` 则是下载并配置源码的引导安装程序。
 - **macOS（macOS 13 Ventura 及以上，仅支持 Apple Silicon `arm64`）：** 打开 DMG，将 `Hermes Agent.app` 复制到 Applications 后启动。应用内更新使用包含已签名应用的 ZIP。Intel Mac 和 macOS 12 及更早版本不支持桌面软件包，请使用上方的 CLI / 源码安装脚本（`install.sh`）。
@@ -46,7 +45,7 @@ iex (irm https://hermesagent.com/install.ps1)
 
 ### Android / Termux
 
-aarch64 Android 设备可通过 Termux 安装预发布的 APT 软件包。软件包包含 Python、Node.js 和 TUI，无需在手机上编译核心依赖。请按照 [Termux 指南](./termux.md)配置签名仓库，然后运行 `pkg install hermes-agent`。桌面和服务器的安装脚本不支持 Termux。
+上游为 aarch64 Android 设备提供 [Termux APT 软件包](./termux.md)。该软件包由上游更新。
 
 ### 功能与安装目录
 
@@ -69,11 +68,12 @@ PM 的工具和 Python 环境代际位于独立目录，详见 [包管理](../re
 
 ### 安装后
 
-重新加载 shell 并开始聊天：
+打开新终端，检查安装情况并选择模型。
 
 ```bash
-source ~/.bashrc   # 或：source ~/.zshrc
-hermes             # 开始聊天！
+hermes doctor
+hermes model
+hermes
 ```
 
 如需稍后重新配置单项设置，使用以下专用命令：
@@ -86,15 +86,7 @@ hermes config set     # 设置单个配置项
 hermes setup          # 或运行完整的设置向导一次性配置所有内容
 ```
 
-:::tip[最快路径：Nous Portal]
-一个订阅涵盖 300+ 个模型以及 [Tool Gateway](../user-guide/features/tool-gateway.md)（网络搜索、图像生成、TTS、云端浏览器）。无需逐一管理各工具的密钥：
-
-```bash
-hermes setup --portal
-```
-
-该命令一次性完成登录、设置 Nous 为提供商并开启 Tool Gateway。
-:::
+运行 `hermes update` 时，请确认来源为 `geeknik/hermes-agent`，更新通道为 `main`。如果只想从此分支获取更新，请拒绝添加或合并上游仓库的提示。
 
 ---
 

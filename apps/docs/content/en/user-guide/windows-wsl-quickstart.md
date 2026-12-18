@@ -98,15 +98,10 @@ The `metadata` mount option above is important — without it, files on `/mnt/c/
 
 ### Install Hermes inside WSL
 
-Once you have a WSL2 shell open:
-
-```bash
-curl -fsSL https://hermesagent.com/install.sh | bash
-source ~/.bashrc
-hermes
-```
-
-The installer treats WSL2 as plain Linux — nothing WSL-specific is needed. See [Installation](../getting-started/installation.md) for the full layout.
+Run the [Linux source installation steps](../getting-started/installation.md)
+inside your WSL2 shell. Keep the fork repository URL and the `main` channel
+in the installer command. Reopen the WSL2 shell, run `hermes doctor` to
+check the Linux installation, then start `hermes`.
 
 ## Filesystem: crossing the Windows ↔ WSL2 boundary
 

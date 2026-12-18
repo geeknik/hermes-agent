@@ -14,14 +14,14 @@ function pageMetadata(page) {
   return documentPageMetadata(page, { en: page, 'zh-Hans': page });
 }
 
-test('the official home-page SEO title survives the content schema and overrides the site template', () => {
+test('the fork home-page SEO title survives the content schema and overrides the site template', () => {
   const home = new URL('../content/en/index.mdx', import.meta.url);
   const frontmatter = parse(readFileSync(home, 'utf8').match(/^---\n([\s\S]*?)\n---/)[1]);
   const data = docs.docs.schema({ path: fileURLToPath(home) }).parse(frontmatter);
   const metadata = pageMetadata({ url: '/', data });
-  const officialTitle = 'Hermes Agent Docs (Official) | Nous Research';
-  assert.deepEqual(metadata.title, { absolute: officialTitle });
-  assert.equal(metadata.openGraph.title, officialTitle);
+  const forkTitle = 'Hermes Agent Docs | geeknik fork';
+  assert.deepEqual(metadata.title, { absolute: forkTitle });
+  assert.equal(metadata.openGraph.title, forkTitle);
   assert.equal(data.title, 'Hermes Agent Documentation', 'SEO must not change the visible/sidebar title');
   assert.equal(metadata.alternates.canonical, 'https://hermesagent.com/docs');
   assert.equal(metadata.alternates.languages['x-default'], 'https://hermesagent.com/docs');
@@ -106,9 +106,9 @@ test("the installation page's SEO title comes from seo_title, not a raw head blo
   const frontmatter = parse(readFileSync(file, 'utf8').match(/^---\n([\s\S]*?)\n---/)[1]);
   const data = docs.docs.schema({ path: fileURLToPath(file) }).parse(frontmatter);
   const metadata = pageMetadata({ url: '/getting-started/installation', data });
-  const officialTitle = 'Install Hermes Agent: Official Guide | Nous Research';
-  assert.deepEqual(metadata.title, { absolute: officialTitle });
-  assert.equal(metadata.openGraph.title, officialTitle);
+  const forkTitle = 'Install Hermes Agent | geeknik fork';
+  assert.deepEqual(metadata.title, { absolute: forkTitle });
+  assert.equal(metadata.openGraph.title, forkTitle);
   assert.equal(data.title, 'Installation', 'the visible H1/sidebar title stays authored');
   assert.equal(data.hasH1, true);
   assert.equal(metadata.alternates.canonical, 'https://hermesagent.com/docs/getting-started/installation');

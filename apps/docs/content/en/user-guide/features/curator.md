@@ -78,11 +78,11 @@ curator:
   stale_after_days: 14
   archive_after_days: 30
   research_skills: []          # extra skill names outside the research category
-  consolidate: false           # LLM umbrella-building pass — opt-in (prune-only by default)
+  consolidate: false           # optional library-wide review, independent of queued revisions
   prune_builtins: false        # opt in to archiving unused bundled built-in skills too (hub skills always exempt)
 ```
 
-To disable entirely, set `curator.enabled: false`. To keep the always-on pruning but opt into LLM consolidation, set `curator.consolidate: true`.
+To disable entirely, set `curator.enabled: false`. Set `curator.consolidate: true` to add library-wide review. Leaving it off still allows the curator to review a single eligible skill.
 
 ### Running the review on a cheaper aux model
 
@@ -120,7 +120,7 @@ hermes curator status         # last run, counts, pinned list, LRU top 5
 hermes curator usage          # usage counts for every skill, with where each came from
 hermes curator usage --provenance plugin  # only skills of one origin: agent, bundled, hub, external or plugin
 hermes curator usage --sort recent --json # sort by activity (default), recent or name; --json for the full report
-hermes curator run            # trigger a run now (blocks until done). Prune-only unless curator.consolidate: true
+hermes curator run            # run lifecycle checks and review a queued revision if eligible
 hermes curator run --consolidate # force the LLM consolidation pass on for this run, overriding the config default
 hermes curator run --background  # fire-and-forget: start the run in a background thread
 hermes curator run --dry-run --consolidate  # preview consolidation and save the report

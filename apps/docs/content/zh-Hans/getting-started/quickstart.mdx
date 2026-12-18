@@ -1,7 +1,7 @@
 ---
 sidebar_position: 1
 title: "快速入门"
-description: "与 Hermes Agent 的第一次对话——从安装到开始聊天，5 分钟内完成"
+description: "安装 geeknik 维护的 Hermes Agent 分支，配置模型并验证首次对话。"
 ---
 
 # 快速入门
@@ -11,20 +11,9 @@ description: "与 Hermes Agent 的第一次对话——从安装到开始聊天�
 
 本指南带你从零开始搭建一个能够应对实际使用的 Hermes 环境。完成安装、选择 provider（服务提供商）、验证对话正常运行，并了解出现问题时的处理方法。
 
-## 更喜欢看视频？
+## 使用上游视频时的注意事项 [#更喜欢看视频]
 
-**Onchain AI Garage** 制作了一套涵盖安装、配置和基本命令的 Masterclass 演示视频——如果你更习惯跟着视频操作，这是本页的绝佳补充。更多内容请查看完整的 [Hermes Agent 教程与使用案例](https://www.youtube.com/channel/UCqB1bhMwGsW-yefBxYwFCCg) 播放列表。
-
-<div style={{position: 'relative', paddingBottom: '56.25%', height: 0, overflow: 'hidden', maxWidth: '100%', marginBottom: '1.5rem'}}>
-  <iframe
-    style={{position: 'absolute', top: 0, left: 0, width: '100%', height: '100%'}}
-    src="https://www.youtube-nocookie.com/embed/R3YOGfTBcQg"
-    title="Hermes Agent Masterclass: Installation, Setup, Basic Commands"
-    frameBorder="0"
-    allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-    allowFullScreen
-  ></iframe>
-</div>
+上游视频中的安装脚本可能指向原始仓库。安装此分支时，请使用[本分支的安装指南](./installation.md)。
 
 ## 适用人群
 
@@ -51,32 +40,9 @@ description: "与 Hermes Agent 的第一次对话——从安装到开始聊天�
 
 ## 1. 安装 Hermes Agent
 
-### 在 macOS 或 Windows 上使用 Hermes Desktop 安装器（推荐）
+请按[安装指南](./installation.md)选择对应系统的源码安装步骤。在运行脚本时，指定仓库 `geeknik/hermes-agent` 和更新通道 `main`。
 
-如需同时安装命令行与桌面应用，请从我们的官网[下载 Hermes Desktop 安装器](https://hermesagent.com/)并运行。
-
-### 不使用 Hermes Desktop：
-
-仅安装命令行版本（跟踪 main 分支）：
-
-```bash
-# Linux / macOS / WSL2
-curl -fsSL https://hermesagent.com/install.sh | bash
-```
-
-源码脚本通过 PM 准备运行时。桌面软件包、Docker、Nix 和 Termux APT 是独立的安装方式。
-请勿使用 `pip install hermes-agent` 替代受管理的安装。
-
-Windows 原生安装可在 PowerShell 中运行 `iex (irm https://hermesagent.com/install.ps1)`，无需 WSL。
-aarch64 Android 设备请使用 [Termux APT 指南](./termux.md)，而非上述脚本。
-
-安装完成后，重新加载 shell：
-
-```bash
-source ~/.bashrc   # 或 source ~/.zshrc
-```
-
-详细的安装选项、前置条件和故障排查，请参阅 [安装指南](./installation.md)。
+安装后打开新终端，运行 `hermes doctor` 检查当前安装。如果已安装上游桌面应用，请确认调用的是本分支的命令行程序。
 
 ## 2. 选择 Provider
 
@@ -86,21 +52,10 @@ source ~/.bashrc   # 或 source ~/.zshrc
 hermes model
 ```
 
-:::tip[最简路径：Nous Portal]
-一个订阅涵盖 300+ 个模型，以及 [Tool Gateway](../user-guide/features/tool-gateway.md)（网页搜索、图像生成、TTS、云端浏览器）。全新安装时：
-
-```bash
-hermes setup --portal
-```
-
-该命令一次性完成登录、设置 Nous 为 provider 并开启 Tool Gateway。
-:::
-
-推荐默认选项：
+此分支不包含 Google 模型插件，因此无法使用 Connect with Gemini 或通过该插件直接使用 Gemini API 密钥。其他服务商仍可提供 Gemini 模型。请按实际账户选择服务商。
 
 | Provider | 说明 | 配置方式 |
 |----------|-----------|---------------|
-| **Nous Portal** | 订阅制，零配置 | 通过 `hermes model` 进行 OAuth 登录 |
 | **OpenAI Codex** | ChatGPT 或 Codex 订阅，使用 Codex 模型 | 通过 `hermes model` → **ChatGPT or Codex Subscription** 进行设备码认证 |
 | **Anthropic** | 直接使用 Claude 模型——Max 计划 + 额外用量积分（OAuth），或按 token 付费的 API key | `hermes model` → OAuth 登录（需要 Max + 额外积分），或 Anthropic API key |
 | **OpenRouter** | 跨多个 provider 的多模型路由 | 输入 API key |

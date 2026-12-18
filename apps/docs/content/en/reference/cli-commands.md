@@ -95,6 +95,7 @@ The install also ships `hermes-agent`, a minimal runner that sends one query and
 | `hermes skills` | Browse, install, publish, audit, and configure skills. |
 | `hermes bundles` | Group several skills under a single `/<name>` slash command. See [Skill Bundles](../user-guide/features/skills.md#skill-bundles). |
 | `hermes attention` | Review pending decisions and local maintenance reminders. |
+| `hermes improve` | Inspect coding outcomes and experiments with the optional [experience ledger](#hermes-improve). |
 | `hermes curator` | Background skill maintenance — status, run, pause, pin. See [Curator](../user-guide/features/curator.md). |
 | `hermes journey` (aliases `learning`, `memory-graph`) | Timeline of learned skills + memories over time. |
 | `hermes memory` | Configure external memory provider. Plugin-specific subcommands (e.g. `hermes honcho`) register automatically when their provider is active. |
@@ -1673,13 +1674,58 @@ and shows cached update problems. The experience ledger suggests reviewing tool
 errors after at least three affected turns across two session groups in a week.
 Recommendations use local measurements and never change permissions or start replays.
 
+## `hermes improve`
+
+Enable the optional plugin with `hermes plugins enable experience_ledger`
+in your coding profile. Start a new session. The commands require in-process
+plugin discovery. Use `hermes improve --help` for the available subcommands.
+
+| Command | What to check |
+| --- | --- |
+| `hermes improve status` | Whether the local ledger has collected coding turns. |
+| `hermes improve weekly` | Compare adjacent seven-day windows. Add `--skill NAME` to filter skill totals. |
+| `hermes improve patterns` | Find recurring problems across session groups. |
+| `hermes improve observations --id NUMBER` | Inspect one retained turn before reviewing it. |
+| `hermes improve review NUMBER verified` | Mark a checked result in a terminal. Other verdicts include `needs_correction` and `rejected`. |
+| `hermes improve readiness` | Find measured turns to review and match. |
+| `hermes improve benchmark --help` | Check how to compare reviewed baseline and candidate turns. |
+| `hermes improve history` | Inspect proposed experiments and recorded results. |
+| `hermes improve automation` | Inspect the last scheduled decision, attempt outcome, failure guidance and unused allowance. |
+
+### From observations to a benchmark
+
+`hermes attention weekly` can flag changes in response time, first chunk
+latency, cache share and tokens per verified task. Missing data can suppress
+a comparison. Changes in workload can move these numbers even when the
+agent's behavior stays the same.
+
+The readiness reminder starts at 20 eligible measured turns. You still have
+to review outcomes and confirm at least ten distinct task pairs across two
+projects under matched conditions. The offline comparison rejects a lost
+verified result or an increase in total tokens or API time. See the
+[benchmark example](https://github.com/geeknik/hermes-agent/blob/main/plugins/experience_ledger/README.md#compare-matched-tasks).
+
+### Scheduled experiments
+
+Enabling the plugin installs no scheduler. An external scheduler can run
+`hermes improve cycle` to prepare a plan or use a separately authorized
+replay. A later decision such as `prepared` can coexist with a previous
+failed attempt. A failure marked `unknown` has no reliable diagnosis.
+
+A cycle that finds an unfinished reservation more than an hour old records
+a failure and stops. It does not refund the allowance or repeat the request.
+Check possible provider charges before authorizing another run. Use
+`hermes improve automation --revoke` to cancel an unused allowance.
+See [scheduled experiments](https://github.com/geeknik/hermes-agent/blob/main/plugins/experience_ledger/README.md#scheduled-experiments)
+for scope, limits and approval requirements.
+
 ## `hermes curator`
 
 ```bash
 hermes curator <subcommand>
 ```
 
-The curator is an auxiliary-model background task that periodically reviews agent-created skills, prunes stale ones, consolidates overlaps, and archives obsolete skills. Bundled and hub-installed skills are never touched. Archives are recoverable; auto-deletion never happens.
+The curator reviews managed skills and can archive inactive ones. Library-wide consolidation is opt-in. Bundled skills are exempt from automatic pruning unless you enable `curator.prune_builtins`. Hub installs remain outside curator management. Archives are recoverable. Purging them requires an explicit command.
 
 | Subcommand | Description |
 |------------|-------------|

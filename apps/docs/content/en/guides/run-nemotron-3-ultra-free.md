@@ -21,19 +21,9 @@ Nemotron 3 Ultra was free on [Nous Portal](https://portal.nousresearch.com) for 
 
 ### 1. Install Hermes Agent
 
-On macOS/Linux/WSL2/Android, run
-
-```bash
-curl -fsSL https://hermesagent.com/install.sh | bash
-```
-
-On Windows, run
-
-```powershell
-iex (irm https://hermesagent.com/install.ps1)
-```
-
-Prefer to review first? Download [`install.sh`](https://hermesagent.com/install.sh), inspect it, then run it. You can also use the [Desktop App](../user-guide/desktop.md) and pick OpenRouter during its setup.
+Follow the [fork installation guide](../getting-started/installation.md)
+for your platform. Use the `geeknik/hermes-agent` repository and the `main`
+channel. Open a new terminal and run `hermes doctor` before configuring OpenRouter.
 
 ### 2. Add your OpenRouter key
 

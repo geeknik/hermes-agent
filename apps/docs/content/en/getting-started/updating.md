@@ -8,6 +8,26 @@ description: "How to update Hermes Agent to the latest version or uninstall it"
 
 ## Updating
 
+### Updating the geeknik fork
+
+If you used the [fork source installer](./installation.md), open a terminal
+and run `hermes doctor` to identify the active installation. In that source
+directory, run `git remote get-url origin`. Check that it points to
+`geeknik/hermes-agent` on GitHub before updating. Keep the URL private if
+it contains credentials.
+
+Run `hermes update` and check that the updater reports the fork and the
+`main` channel. Decline offers to add or merge the official upstream
+repository if you want updates only from the fork. The fork incorporates
+upstream changes separately. If your checkout uses another channel,
+`hermes update --set-channel main` saves the choice for subsequent updates.
+Changing channels leaves the repository URL unchanged.
+
+Check the fleet summary after updating. A gateway running from another
+checkout needs a separate update from that installation.
+
+### Other installation methods
+
 Choose the update method for the installation that is running:
 
 | Installation | Update method |
@@ -53,7 +73,7 @@ pins the checkout to the exact release commit, even when that is older; the
 Desktop names that move as a rollback to the release, and `hermes update --check`
 says the checkout is newer, instead of announcing a new update.
 
-The installers (`install.sh`, `install.ps1` and Hermes-Setup) put a new install
+For the official repository, the installers (`install.sh`, `install.ps1` and Hermes-Setup) put a new install
 on the latest stable release too. Re-running one over an install that never
 chose a channel moves it onto that release only when the release descends from
 its checkout. Any other checkout (one that followed `main`, or one already past
@@ -294,12 +314,15 @@ On Windows, a Desktop reopened during packaging is stopped again immediately bef
 
 `hermes update` stops with "This Hermes checkout's git data is damaged" when the install's `.git` folder is still there but git no longer accepts it: a lost or empty `HEAD`, or a `.git` file pointing at a folder that is gone. A killed update, a crash mid-write, or a sync or antivirus tool touching `.git` can leave it that way. No update can fetch on such a checkout. Gateways the update paused are started again on the unchanged code, since nothing was written.
 
-Run the installer again to repair it. It moves the damaged checkout aside as `hermes-agent.broken-<timestamp>` (nothing is deleted) and clones fresh; your config, sessions and other data live outside the checkout and are kept. The error prints the exact command for your checkout. For the default location it is:
+Rerun the [fork source installer](./installation.md) with the same
+`HERMES_REPO_URL` and `main` channel used at installation. A generic repair
+command can point back to the official repository. For a custom checkout,
+append `--dir <path>` on Linux, macOS or WSL2, or `-InstallDir <path>` on
+Windows, to target the damaged checkout.
 
-- Linux / macOS / WSL2: `curl -fsSL https://hermesagent.com/install.sh | bash`
-- Windows (PowerShell): `iex (irm https://hermesagent.com/install.ps1)`
-
-A checkout installed somewhere else needs its directory passed again (`bash -s -- --dir <path>` on Linux/macOS, `-InstallDir <path>` on Windows), as in the printed command; without it the installer repairs the default location instead.
+The installer moves the damaged checkout to `hermes-agent.broken-<timestamp>`
+and clones a fresh copy. Configuration and sessions stored outside the
+checkout remain in place. Check the old folder for local edits before cleanup.
 
 Once Hermes works again you can delete the `.broken-*` folder.
 

@@ -26,7 +26,7 @@ export function siteMetadata(locale: Locale): Metadata {
   return {
     metadataBase: new URL(SITE_URL),
     title: { default: 'Hermes Agent Documentation', template: '%s | Hermes Agent' },
-    description: 'The self-improving AI agent built by Nous Research.',
+    description: 'Install and configure the geeknik fork of Hermes Agent, review memory and skill changes, and measure coding outcomes.',
     icons: { icon: publicHref('/img/favicon.ico'), apple: publicHref('/img/apple-touch-icon.png') },
     openGraph: SITE_OPEN_GRAPH,
     twitter: SITE_TWITTER,

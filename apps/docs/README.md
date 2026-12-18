@@ -8,6 +8,17 @@ translations live in `content/zh-Hans`. Public URLs remain under `/docs/` and
 This app has its own npm lockfile and is deliberately excluded from the root
 product workspaces. Installing Hermes does not install the docs toolchain.
 
+## Maintaining the fork
+
+The [repository README](../../README.md) and [installation guide](content/en/getting-started/installation.md)
+should lead to the same source checkout, `geeknik/hermes-agent` on `main`.
+When changing setup or updates, check both installers and the
+[quickstart](content/en/getting-started/quickstart.mdx). Keep the localized
+README links pointed at the fork instructions. Check the
+[CLI reference](content/en/reference/cli-commands.md) and the
+[experience ledger guide](../../plugins/experience_ledger/README.md)
+when changing reminders, experiments or approval requirements.
+
 ## Local development
 
 Use Node.js 26 and npm 11.17 or later. Set `NEXT_PUBLIC_ALGOLIA_APP_ID` and
@@ -104,6 +115,8 @@ site's search page and DocSearch dialog instead. Set
 preview, set `DOCS_URL` to its `/docs` URL. Use `--no-browser` for API checks only.
 
 ## Publishing and compatibility
+
+The following deployment notes describe upstream infrastructure. A push to the fork does not publish to that site.
 
 The Vercel project builds `apps/docs` with `npm run build:vercel`. The marketing
 project owns `microfrontends.json`. For local routing tests, point
