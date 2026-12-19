@@ -12,9 +12,11 @@ the first Esc hides it until the next turn's. Nothing is ever sent for the user.
 """
 from __future__ import annotations
 
+import logging
 import threading
 from dataclasses import dataclass, replace
 
+logger = logging.getLogger(__name__)
 FRAMES = frozenset({"message.start", "message.complete", "prompt.suggestion"})
 KEY_HINT = "Tab"
 
@@ -25,6 +27,7 @@ class PromptSuggestionTrack:
     turn_id: str | None = None  # the newest ``message.start`` turn id seen (None before any, or when it had none)
     turn_done: bool = False  # that turn's ``message.complete`` arrived
     text: str | None = None  # the suggestion for ``turn_id``, once it arrived
+    shown: bool = False  # repeated renders of the same offer count once
 
 
 EMPTY_PROMPT_SUGGESTION = PromptSuggestionTrack()
@@ -43,7 +46,8 @@ def track_prompt_suggestion(track: PromptSuggestionTrack, kind, payload) -> Prom
         if (not isinstance(text, str) or not text.strip() or track.turn_id is None
                 or payload.get("turn_id") != track.turn_id or not track.turn_done):
             return track
-        return replace(track, dismissed=False, text=text.strip())
+        text = text.strip()
+        return replace(track, dismissed=False, text=text, shown=track.shown and track.text == text)
     return track
 
 
@@ -109,7 +113,7 @@ def _blocked(cli) -> bool:
         return False
 
 
-def painted_suggestion(cli, buffer=None) -> str | None:
+def painted_suggestion(cli, buffer=None, *, record_paint: bool = False) -> str | None:
     """The suggestion the empty composer shows now, or None. Tab and Right accept only this text."""
     state = _session_state(cli)
     if state is None or state.prompt_suggestion.text is None or state.prompt_suggestion.dismissed:
@@ -119,14 +123,21 @@ def painted_suggestion(cli, buffer=None) -> str | None:
         buffer = getattr(area, "buffer", None)
     text = getattr(buffer, "text", "")
     has_draft = bool(text or getattr(cli, "_attached_images", None))
-    return offered_prompt_suggestion(state.prompt_suggestion, has_draft=has_draft, busy=_busy(cli),
-                                     blocked=_blocked(cli))
+    track = state.prompt_suggestion
+    suggestion = offered_prompt_suggestion(track, has_draft=has_draft, busy=_busy(cli), blocked=_blocked(cli))
+    if record_paint and suggestion and not track.shown:
+        with _LOCK:
+            if state.prompt_suggestion is not track:
+                return None
+            state.prompt_suggestion = replace(track, shown=True)
+        logger.info("suggestion_metric event=shown chars=%d", len(suggestion))
+    return suggestion
 
 
 def placeholder(cli, columns: int | None = None) -> str:
     """The composer's placeholder for a painted suggestion, with its key hint; else ''. The empty
     composer is one row tall, so a text wider than ``columns`` is cut with an ellipsis."""
-    text = painted_suggestion(cli)
+    text = painted_suggestion(cli, record_paint=True)
     if not text:
         return ""
     from hermes_cli.cli_render import _cells, _clip_cells
@@ -144,14 +155,22 @@ def accept(cli, buffer) -> bool:
     if text is None or buffer.complete_state is not None:
         return False
     buffer.insert_text(text)
+    logger.info("suggestion_metric event=accepted chars=%d", len(text))
     return True
 
 
 def dismiss(cli) -> bool:
     """Esc: hide the painted suggestion until the next turn brings one. True when one was hidden."""
     state = _session_state(cli)
-    if state is None or painted_suggestion(cli) is None:
+    if state is None:
+        return False
+    track = state.prompt_suggestion
+    text = painted_suggestion(cli)
+    if text is None:
         return False
     with _LOCK:
-        state.prompt_suggestion = dismiss_prompt_suggestion(state.prompt_suggestion)
+        if state.prompt_suggestion is not track:
+            return False
+        state.prompt_suggestion = dismiss_prompt_suggestion(track)
+    logger.info("suggestion_metric event=dismissed chars=%d", len(text))
     return True

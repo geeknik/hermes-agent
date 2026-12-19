@@ -72,6 +72,29 @@ def _sent(cli):
         return list(cli._pending_input.queue)
 
 
+def test_metrics_count_one_paint_per_offer_and_only_successful_actions(cli, state, caplog):
+    buffer = SimpleNamespace(text="", complete_state=None, insert_text=lambda text: setattr(buffer, "text", text))
+    with caplog.at_level("INFO", logger="hermes_cli.prompt_suggestion"):
+        cli._agent_running = True
+        assert not prompt_suggestion.placeholder(cli)
+        cli._agent_running = False
+        assert prompt_suggestion.placeholder(cli)
+        state.apply_event("prompt.suggestion", {"text": SUGGESTED, "turn_id": "t1"})
+        assert prompt_suggestion.placeholder(cli)
+        assert prompt_suggestion.accept(cli, buffer)
+        assert not prompt_suggestion.accept(cli, buffer)
+        state.apply_event("message.start", {"turn_id": "t2"})
+        state.apply_event("message.complete", {})
+        state.apply_event("prompt.suggestion", {"text": SUGGESTED, "turn_id": "t2"})
+        assert prompt_suggestion.placeholder(cli)
+        assert prompt_suggestion.dismiss(cli)
+        assert not prompt_suggestion.dismiss(cli)
+    assert [r.getMessage() for r in caplog.records if r.name == "hermes_cli.prompt_suggestion"] == [
+        f"suggestion_metric event={event} chars={len(SUGGESTED)}"
+        for event in ("shown", "accepted", "shown", "dismissed")
+    ]
+
+
 def test_the_idle_empty_composer_paints_it_with_its_key_hint(cli):
     assert cli._tui_placeholder_text().startswith(SUGGESTED)
     assert cli._tui_placeholder_text().endswith(prompt_suggestion.KEY_HINT)

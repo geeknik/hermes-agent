@@ -1683,6 +1683,7 @@ plugin discovery. Use `hermes improve --help` for the available subcommands.
 | Command | What to check |
 | --- | --- |
 | `hermes improve status` | Whether the local ledger has collected coding turns. |
+| `hermes improve suggestions` | Inspect prompt suggestion usage, latency, next-turn matches and classic CLI draft insertions. Reads up to the last 32 MiB of the current profile's agent log. |
 | `hermes improve weekly` | Compare adjacent seven-day windows. Add `--skill NAME` to filter skill totals. |
 | `hermes improve patterns` | Find recurring problems across session groups. |
 | `hermes improve observations --id NUMBER` | Inspect one retained turn before reviewing it. |

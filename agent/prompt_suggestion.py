@@ -107,10 +107,14 @@ def _backoff(agent: Any) -> _Backoff:
     return state
 
 
-def _taken(user_text: str, offered: str) -> bool:
-    """True when ``user_text`` starts with ``offered`` on a word boundary (accepted, maybe extended)."""
+def _match_kind(user_text: str, offered: str) -> str:
+    """Classify the next message without inferring whether the composer inserted the offer."""
     text, guess = user_text.casefold(), offered.casefold()
-    return text == guess or (text.startswith(guess) and not text[len(guess)].isalnum())
+    if text == guess:
+        return "exact"
+    if text.startswith(guess) and not text[len(guess)].isalnum():
+        return "extended"
+    return "missed"
 
 
 def _score_offer(state: _Backoff, messages: list[dict[str, Any]]) -> None:
@@ -118,10 +122,12 @@ def _score_offer(state: _Backoff, messages: list[dict[str, Any]]) -> None:
     offered, state.offered = state.offered, None
     if offered is None:
         return
-    if _taken(_last_user_text(messages), offered):
+    event = _match_kind(_last_user_text(messages), offered)
+    if event != "missed":
         state.misses = state.skipped = 0
     else:
         state.misses += 1
+    logger.info("suggestion_metric event=%s", event)
 
 
 def _ineligible_turn(agent: Any) -> bool:
@@ -156,6 +162,7 @@ def note_published(capture: Any, text: str) -> None:
     agent = capture.parent_ref()
     if agent is not None:
         _backoff(agent).offered = text
+    logger.info("suggestion_metric event=published")
 
 
 def capture_after_turn(agent: Any, messages: list[dict[str, Any]], turn_id: str, *,

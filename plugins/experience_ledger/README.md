@@ -5,6 +5,26 @@ Start a new session. Use `hermes improve status` to see totals and
 `hermes improve observations` for the 20 most recent turns in UTC.
 The CLI commands require in-process plugin discovery.
 
+## Prompt suggestions
+
+`hermes improve suggestions` reads the last 32 MiB of the current profile's
+`logs/agent.log` and reports aggregate counts from complete INFO records.
+It makes no model calls, stores no additional data and leaves suggestion
+settings unchanged. Check `coverage` first. Missing or unavailable logs,
+rotation, incomplete lines, older clients and disabled INFO logging can
+all limit the sample. Zero counts mean no matching records were observed.
+
+- `generation` includes request outcomes, API calls, token counts, mean
+  request latency in seconds and separate filter drops. A successful request
+  can still produce a dropped suggestion.
+- `prediction` counts publications across clients. The match rate is exact
+  plus extended matches divided by all scored predictions, including misses,
+  on the next eligible user turn. No scores gives `null`. A match can come
+  from typing independently. Publication alone says nothing about visibility.
+- `classic_cli` counts offers shown once each, insertions into the draft
+  (`accepted`), total inserted characters and dismissals. An offer can be
+  inserted repeatedly. Users can edit or discard the draft before sending.
+
 ## Weekly comparisons
 
 Run `hermes improve weekly` to compare the latest 168 hours with the preceding

@@ -138,6 +138,22 @@ def _next_turn(parent, user_text, n):
     return take_capture(parent)
 
 
+def test_metrics_score_each_offer_once_without_logging_text(provider, caplog):
+    parent = _local_parent()
+    _run_parent_turn(parent, provider)
+    capture = _next_turn(parent, "start", 0)
+    with caplog.at_level("INFO", logger="agent.prompt_suggestion"):
+        for n, reply in enumerate(("PRIVATE", "private note", "privately"), 1):
+            note_published(capture, "private")
+            capture = _next_turn(parent, reply, n)
+        _next_turn(parent, "private", 4)
+    assert [r.getMessage() for r in caplog.records if r.name == "agent.prompt_suggestion"
+            and r.levelname == "INFO"] == [
+        f"suggestion_metric event={event}" for result in ("exact", "extended", "missed")
+        for event in ("published", result)
+    ]
+
+
 def test_unused_suggestions_back_off_to_one_turn_in_ten_until_one_is_taken(provider):
     parent = _local_parent()
     _run_parent_turn(parent, provider)  # a real turn's usage: the cache is warm

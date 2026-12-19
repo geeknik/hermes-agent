@@ -16,7 +16,7 @@ from pathlib import Path
 
 from hermes_constants import get_hermes_home
 
-from . import automation, evidence, inference, lean, priorities, rollout, shadow
+from . import automation, evidence, inference, lean, priorities, rollout, shadow, suggestions
 from .hypotheses import (
     Trial, TrialError, evaluate, history, plan_identity, propose, record_replay, replays, run_suite,
 )
@@ -279,6 +279,7 @@ def _weekly(home: Path, args) -> dict:
 def setup_parser(parser):
     actions = parser.add_subparsers(dest="improve_action")
     actions.add_parser("status", help="Aggregate coding measurements over up to 30 days")
+    actions.add_parser("suggestions", help="Summarize prompt suggestion events in the current agent log")
     actions.add_parser("readiness", help="Find measured coding turns to review or match for a benchmark")
     bench = actions.add_parser("benchmark", help="Compare reviewed turns on matched tasks without model calls")
     bench.add_argument("--matched", action="store_true", required=True,
@@ -417,6 +418,7 @@ _ACTIONS = {
     "observations": lambda home, args: observations(home, args.number),
     "patterns": lambda home, args: patterns(home),
     "status": lambda home, args: status(home),
+    "suggestions": lambda home, args: suggestions.report(home),
     "weekly": _weekly,
     "benchmark": _benchmark,
     "readiness": _readiness,
