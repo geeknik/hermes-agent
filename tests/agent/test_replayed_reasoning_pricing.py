@@ -124,3 +124,32 @@ def test_claude_thinking_is_charged_only_where_conversion_keeps_the_signature():
         assert sent == kept
         _, thinking = native_anthropic_accounting_projection(history)
         assert sum(t >= 8_000 for t in thinking) == kept, thinking
+
+
+def test_parallel_tool_accounting_stays_local_to_each_exchange():
+    from agent.message_sanitization import native_anthropic_accounting_projection
+
+    class History(list):
+        copied_rows = 0
+
+        def __getitem__(self, key):
+            result = super().__getitem__(key)
+            if isinstance(key, slice):
+                self.copied_rows += len(result)
+            return result
+
+    history = History()
+    for i in range(40):
+        row = {"role": "assistant", "content": "checking",
+               "reasoning_details": [{"type": "thinking", "thinking": "plan", "signature": "sig" * 40}],
+               "tool_calls": [{"id": name} for name in ("a.1", "b")]}
+        stamp_reasoning_tokens(row, 800)
+        history.extend([row, {"role": "tool", "tool_call_id": "b", "content": "done"}])
+        if i % 2:
+            history.append({"role": "user", "content": "interrupt"})
+        history.append({"role": "tool", "tool_call_id": "a_1", "content": "done"})
+
+    _, thinking = native_anthropic_accounting_projection(history)
+    # The normalized ID matches only before an interruption. A late result cannot rescue a signature.
+    assert thinking == (800, 1) * 20
+    assert history.copied_rows <= len(history)
