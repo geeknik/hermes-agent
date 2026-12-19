@@ -2355,8 +2355,7 @@ def _strip_stale_thinking_for_estimate(messages: list[dict[str, Any]]) -> list[d
 
 def _msg_fingerprint(value: Any, pins: list) -> tuple:
     """Container type and length delimit ordered subtrees, preserving dict order for str(shadow).
-    Shallow history copies share immutable strings. Pinning each in the memo prevents ID reuse
-    for the entry's lifetime, so identical keys imply identical estimates."""
+    Compare strings by value so reloaded histories and rebuilt prompts reuse the same entry."""
     parts: list[Any] = []
     _append_fingerprint(value, parts, pins)
     return tuple(parts)
@@ -2366,7 +2365,7 @@ def _append_fingerprint(value: Any, parts: list[Any], pins: list) -> None:
     t = type(value)
     if t is str:
         pins.append(value)
-        parts.append(id(value))
+        parts.append(value)
     elif t is dict:
         parts.append(dict)
         parts.append(len(value))
@@ -2381,7 +2380,7 @@ def _append_fingerprint(value: Any, parts: list[Any], pins: list) -> None:
     elif value is None:
         parts.append(None)
     elif t is int or t is bool or t is float:
-        # Bare integers at value positions denote pinned string IDs. Preserve -0.0 separately.
+        # Keep scalar types distinct and preserve the sign of zero.
         parts.append((t, repr(value) if t is float else value))
     else:
         raise ValueError("unfingerprintable message value")
