@@ -2354,36 +2354,38 @@ def _strip_stale_thinking_for_estimate(messages: list[dict[str, Any]]) -> list[d
     ]
 
 
-# Per-message token-estimate memo keyed by an exact value fingerprint: strings by ``id()`` AND
-# pinned (strong ref in the entry, so the id can't be reused and immutability makes id-equality
-# value-equality); numbers/bools/None by value (floats by repr); dicts/lists structurally in key order
-# (``str(shadow)`` depends on it); any other type aborts the memo. api_messages shallow-copies dicts but shares the strings.
-# ``estimate_messages_tokens_rough`` is called on the full history every loop iteration (conversation_loop
-# preflight), repeatedly during compaction telemetry, and inside an O(n^2) shrink loop in moa_loop. The
-# per-message helpers are pure functions of the message's value, so a memo keyed on a fingerprint that
-# uniquely determines the value is exactly equivalent. Fingerprint design (soundness argument): While the
-# entry lives, that id cannot be reused by another object, so id-equality implies object-equality — strings
-# are immutable, so value-equality too (no #50372-style aliasing). Equal fingerprints therefore imply
-# deep-equal messages built from identical immutable leaves ⇒ identical ``str(shadow)`` bytes ⇒ identical
-# estimate. Because the api_messages build shallow-copies history dicts each iteration, the copies share the
-# same content strings — so unchanged history messages hit the memo even though the outer dicts are fresh
-# objects every turn. Storage, LRU + retained-bytes bounds and release live in ``model_metadata_token_memo``.
+def _msg_fingerprint(value: Any, pins: list) -> tuple:
+    """Container type and length delimit ordered subtrees, preserving dict order for str(shadow).
+    Shallow history copies share immutable strings. Pinning each in the memo prevents ID reuse
+    for the entry's lifetime, so identical keys imply identical estimates."""
+    parts: list[Any] = []
+    _append_fingerprint(value, parts, pins)
+    return tuple(parts)
 
 
-def _msg_fingerprint(value: Any, pins: list) -> Any:
-    if value is None or value is True or value is False:
-        return value
+def _append_fingerprint(value: Any, parts: list[Any], pins: list) -> None:
     t = type(value)
     if t is str:
         pins.append(value)
-        return ("s", id(value))
-    if t is int or t is float:  # floats by repr: 0.0 == -0.0 (same hash) yet they render apart
-        return ("n", t.__name__, repr(value) if t is float else value)
-    if t is dict:
-        return ("d", tuple((_msg_fingerprint(k, pins), _msg_fingerprint(v, pins)) for k, v in value.items()))
-    if t is list or t is tuple:
-        return ("l" if t is list else "t", tuple(_msg_fingerprint(v, pins) for v in value))
-    raise ValueError("unfingerprintable message value")
+        parts.append(id(value))
+    elif t is dict:
+        parts.append(dict)
+        parts.append(len(value))
+        for key, item in value.items():
+            _append_fingerprint(key, parts, pins)
+            _append_fingerprint(item, parts, pins)
+    elif t is list or t is tuple:
+        parts.append(t)
+        parts.append(len(value))
+        for item in value:
+            _append_fingerprint(item, parts, pins)
+    elif value is None:
+        parts.append(None)
+    elif t is int or t is bool or t is float:
+        # Bare integers at value positions denote pinned string IDs. Preserve -0.0 separately.
+        parts.append((t, repr(value) if t is float else value))
+    else:
+        raise ValueError("unfingerprintable message value")
 
 
 def _estimate_message_tokens_cached(msg: Any, image_cost: int) -> int:
@@ -2394,10 +2396,8 @@ def _estimate_message_tokens_cached(msg: Any, image_cost: int) -> int:
     replay = codex_reasoning_replay_tokens(msg)  # stamp lives in display_metadata, outside the memo key
     try:
         pins = MemoPins()
-        # Persistence-only fields (identity, timestamps, display metadata) never reach the estimate: keep them
-        # out of the key so stamping them neither costs a walk nor misses the memo.
-        key = _msg_fingerprint(
-            without_persistence_fields(msg) if type(msg) is dict else msg, pins)
+        # Stamping persistence metadata must not invalidate an unchanged estimate.
+        key = _msg_fingerprint(without_persistence_fields(msg) if type(msg) is dict else msg, pins)
         cached = lookup_message_tokens(key)
     except Exception:
         text, images = _compute()
