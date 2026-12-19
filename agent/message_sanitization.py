@@ -819,12 +819,13 @@ def _orphaned_tool_calls(messages: list[Any], i: int) -> bool:
     ids = {_sanitize_tool_id(tc.get("id") or "") for tc in messages[i].get("tool_calls") or [] if isinstance(tc, dict)}
     if not ids:
         return False
-    results: set = set()
-    for row in messages[i + 1:]:
+    # Slicing the remaining history for every assistant row makes preflight quadratic.
+    for j in range(i + 1, len(messages)):
+        row = messages[j]
         if not (isinstance(row, dict) and row.get("role") == "tool"):
             break
-        results.add(_sanitize_tool_id(row.get("tool_call_id") or ""))
-    return bool(ids - results)
+        ids.discard(_sanitize_tool_id(row.get("tool_call_id") or ""))
+    return bool(ids)
 
 
 def _anthropic_thinking_fate(messages: list[Any]) -> list[str]:
