@@ -68,6 +68,8 @@ Enabling the plugin does not install a scheduler or authorize model calls for re
 
 ## Documentation
 
+The [classic CLI streaming benchmark](evals/cli_streaming.md) measures how response length and chunk size affect rendering CPU time.
+
 [Quickstart](apps/docs/content/en/getting-started/quickstart.mdx) · [CLI commands](apps/docs/content/en/reference/cli-commands.md) · [Slash commands](apps/docs/content/en/reference/slash-commands.md) · [Configuration](apps/docs/content/en/user-guide/configuration.mdx) · [Gateway](apps/docs/content/en/user-guide/messaging/index.md) · [Session recovery](apps/docs/content/en/user-guide/session-storage-recovery.md)
 
 ## Contributing
