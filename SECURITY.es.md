@@ -6,10 +6,16 @@ alcance para los informes de vulnerabilidades.
 
 ## 1. Reportar una Vulnerabilidad
 
-Reporta de forma privada a través de [GitHub Security Advisories](https://github.com/NousResearch/hermes-agent/security/advisories/new)
-o **security@nousresearch.com**. No abras issues públicos para
-vulnerabilidades de seguridad. **Hermes Agent no opera un programa de
-recompensas por errores.**
+Si una vulnerabilidad afecta a **geeknik/hermes-agent**, [envía un informe
+privado en GitHub](https://github.com/geeknik/hermes-agent/security/advisories/new). Evita publicar detalles
+sin divulgar en incidencias, solicitudes de cambio, commits o comentarios.
+Si tienes dudas sobre el alcance del §3.1, envía primero un informe privado.
+
+**Este proyecto no tiene un programa de recompensas por vulnerabilidades
+ni ofrece pagos por los informes.**
+
+Elimina las credenciales, las conversaciones privadas y los datos personales
+de los ejemplos, capturas y registros. Usa datos ficticios cuando sea posible.
 
 Un informe útil incluye:
 
@@ -17,7 +23,7 @@ Un informe útil incluye:
 - El componente afectado, identificado por ruta de archivo y rango de líneas
   (ej. `path/to/file.py:120-145`).
 - Detalles del entorno (`hermes --version`, SHA del commit, SO, versión de Python).
-- Una reproducción contra `main` o el último release.
+- Pasos para reproducir el problema en la rama `main` de este fork o en el commit afectado.
 - Una declaración de qué límite de confianza del §2 se cruza.
 
 Por favor lee el §2 y el §3 antes de enviar. Los informes que demuestren
@@ -320,7 +326,7 @@ La decisión de fortalecimiento más importante es hacer coincidir el aislamient
 
 - **Ventana de divulgación coordinada:** 90 días desde el informe, o hasta que se
   publique una corrección, lo que ocurra primero.
-- **Canal:** el hilo GHSA o correspondencia por email con
-  security@nousresearch.com.
-- **Crédito:** los reportadores reciben crédito en las notas de versión a menos que
-  se solicite anonimato.
+- Sigue coordinando la divulgación en el informe privado de GitHub.
+- Si hay interés, podríamos crear un cuadro de honor. El reconocimiento
+  público es opcional y no está garantizado. Pediremos tu permiso antes de
+  publicar tu nombre o alias. Puedes mantener el anonimato.

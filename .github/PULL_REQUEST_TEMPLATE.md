@@ -1,3 +1,6 @@
+<!-- Stop if this would disclose a vulnerability. Report it privately at
+https://github.com/geeknik/hermes-agent/security/advisories/new and coordinate disclosure first. -->
+
 ## What does this PR do?
 
 <!-- Describe the change clearly. What problem does it solve? Why is this approach the right one? -->
@@ -16,7 +19,7 @@ Fixes #
 
 - [ ] 🐛 Bug fix (non-breaking change that fixes an issue)
 - [ ] ✨ New feature (non-breaking change that adds functionality)
-- [ ] 🔒 Security fix (undisclosed vulnerabilities in [SECURITY.md](https://github.com/NousResearch/hermes-agent/blob/main/SECURITY.md) §3.1 scope go to [Security Advisories](https://github.com/NousResearch/hermes-agent/security/advisories/new) first, not a public PR)
+- [ ] 🔒 Security fix. For undisclosed vulnerabilities under [SECURITY.md §3.1](https://github.com/geeknik/hermes-agent/blob/main/SECURITY.md), [report privately](https://github.com/geeknik/hermes-agent/security/advisories/new) and keep details private until coordinated disclosure.
 - [ ] 📝 Documentation update
 - [ ] ✅ Tests (adding or improving test coverage)
 - [ ] ♻️ Refactor (no behavior change)
@@ -42,9 +45,9 @@ Fixes #
 
 ### Code
 
-- [ ] I've read the [Contributing Guide](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md)
+- [ ] I've read the [Contributing Guide](https://github.com/geeknik/hermes-agent/blob/main/CONTRIBUTING.md)
 - [ ] My commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`fix(scope):`, `feat(scope):`, etc.)
-- [ ] I searched for [existing PRs](https://github.com/NousResearch/hermes-agent/pulls) to make sure this isn't a duplicate
+- [ ] I searched for [existing PRs](https://github.com/geeknik/hermes-agent/pulls) to make sure this isn't a duplicate
 - [ ] My PR contains **only** changes related to this fix/feature (no unrelated commits)
 - [ ] I've run `just test` on the tests for the code I changed, and they pass
 - [ ] `just check` passes (the blocking lint and code-health checks CI runs)
@@ -58,15 +61,15 @@ Fixes #
 - [ ] I've updated relevant documentation (README, `docs/`, docstrings) — or N/A
 - [ ] I've updated `cli-config.yaml.example` if I added/changed config keys — or N/A
 - [ ] I've updated `CONTRIBUTING.md` or `AGENTS.md` if I changed architecture or workflows — or N/A
-- [ ] I've considered cross-platform impact (Windows, macOS) per the [compatibility guide](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#cross-platform-compatibility) — or N/A
+- [ ] I've considered cross-platform impact (Windows, macOS) per the [compatibility guide](https://github.com/geeknik/hermes-agent/blob/main/CONTRIBUTING.md#cross-platform-compatibility) — or N/A
 - [ ] I've updated tool descriptions/schemas if I changed tool behavior — or N/A
 
 ## For New Skills
 
 <!-- Only fill this out if you're adding a skill. Delete this section otherwise. -->
 
-- [ ] This skill is **broadly useful** to most users (if bundled) — see [Contributing Guide](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#should-the-skill-be-bundled)
-- [ ] SKILL.md follows the [standard format](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#skillmd-format) (frontmatter, trigger conditions, steps, pitfalls)
+- [ ] This skill is **broadly useful** to most users (if bundled) — see [Contributing Guide](https://github.com/geeknik/hermes-agent/blob/main/CONTRIBUTING.md#should-the-skill-be-bundled)
+- [ ] SKILL.md follows the [standard format](https://github.com/geeknik/hermes-agent/blob/main/CONTRIBUTING.md#skillmd-format) (frontmatter, trigger conditions, steps, pitfalls)
 - [ ] No external dependencies that aren't already available (prefer stdlib, curl, existing Hermes tools)
 - [ ] I've tested the skill end-to-end: `hermes --toolsets skills -q "Use the X skill to do Y"`
 

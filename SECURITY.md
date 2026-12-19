@@ -6,10 +6,15 @@ scope for vulnerability reports.
 
 ## 1. Reporting a Vulnerability
 
-Report privately via [GitHub Security Advisories](https://github.com/NousResearch/hermes-agent/security/advisories/new)
-or **security@nousresearch.com**. Do not open public issues for
-security vulnerabilities. **Hermes Agent does not operate a bug
-bounty program.**
+For vulnerabilities affecting **geeknik/hermes-agent**, [report privately
+on GitHub](https://github.com/geeknik/hermes-agent/security/advisories/new). Keep undisclosed details out of
+public issues, pull requests, commits and comments. If you are unsure
+whether a finding belongs in §3.1, start with a private report.
+
+**This fork has no bug bounty program and offers no financial rewards.**
+
+Remove credentials, private conversations and personal data from examples,
+screenshots and logs. Use synthetic values where possible.
 
 A useful report includes:
 
@@ -18,7 +23,7 @@ A useful report includes:
   (e.g. `path/to/file.py:120-145`).
 - Environment details (`hermes --version`, commit SHA, OS, Python
   version).
-- A reproduction against `main` or the latest release.
+- Steps to reproduce on the fork’s `main` branch or the affected fork commit.
 - A statement of which trust boundary in §2 is crossed.
 
 Please read §2 and §3 before submitting. Reports that demonstrate
@@ -343,7 +348,7 @@ that:
 
 - **Coordinated disclosure window:** 90 days from report, or until a
   fix is released, whichever comes first.
-- **Channel:** the GHSA thread or email correspondence with
-  security@nousresearch.com.
-- **Credit:** reporters are credited in release notes unless
-  anonymity is requested.
+- Continue coordination in the private GitHub report.
+- We may create a Hall of Fame if there is interest. Public recognition
+  is optional and never guaranteed. We will ask your permission before
+  publishing your name or handle. You may remain anonymous.
