@@ -78,6 +78,8 @@ See the [tool history benchmark](evals/token_accounting/tool_history.md) for a p
 
 See [development setup](CONTRIBUTING.md#development-setup), [documentation checks](apps/docs/README.md#checks) and [private security reporting](SECURITY.md).
 
+The [message token cache benchmark](evals/token_accounting/message_memo.md) compares unchanged, edited and reloaded histories across the shared estimator.
+
 ## License
 
 Based on [Hermes Agent by Nous Research](https://github.com/NousResearch/hermes-agent). The [MIT license and third-party credential notice](LICENSE) apply. The license does not grant permission to reuse the upstream Google OAuth client ID.
