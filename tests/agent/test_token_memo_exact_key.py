@@ -57,3 +57,19 @@ def test_nested_edits_preserve_container_boundaries_and_scalar_types():
                   {"a": [True, 1]}, {"a": [1, True]}, {"a": [-0.0, 0.0]}):
         row["extra"] = value
         assert mm.estimate_messages_tokens_rough([row]) == _cold(row)
+
+
+@pytest.mark.parametrize("depth", [1, 600])
+def test_provider_carrier_changes_reprice_warm_messages(monkeypatch, depth):
+    argument = "x"
+    for _ in range(depth):
+        argument = [argument]
+    row = {"role": "assistant", "content": "", "fixture_carrier": "a" * 4000,
+           "tool_calls": [{"function": {"name": "lookup", "arguments": argument}}]}
+    original = mm.unpriced_replay_fields()
+    counts = []
+    for fields in (original, original | {"fixture_carrier"}, original):
+        monkeypatch.setattr(mm, "unpriced_replay_fields", lambda current=fields: current)
+        counts.append(mm.estimate_messages_tokens_rough([row]))
+        assert counts[-1] == _cold(row)
+    assert counts[0] == counts[2] > counts[1]
