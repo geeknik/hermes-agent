@@ -14,6 +14,7 @@ import textwrap
 import time
 
 from contextlib import contextmanager
+from io import StringIO
 from pathlib import Path
 from rich.markup import escape as _escape
 
@@ -345,6 +346,16 @@ class CLIStreamMixin:
         if not getattr(self, "_stream_box_live", False):
             self._release_held_status_lines()
 
+    @property
+    def _streamed_text_this_turn(self) -> str:
+        """Materialize the visible reply only when checking for an interrupted reply."""
+        return self._turn_output.getvalue()
+
+    @_streamed_text_this_turn.setter
+    def _streamed_text_this_turn(self, text: str) -> None:
+        self._turn_output = StringIO()
+        self._turn_output.write(text)
+
     def _stream_delta(self, text) -> None:
         """Line-buffered streaming callback for real-time token rendering.
 
@@ -364,10 +375,13 @@ class CLIStreamMixin:
         # Open tags only count at a "block boundary" (stream start / after a newline plus
         # optional whitespace) so prose that *mentions* a tag — "(/think not producing
         # <think> tags)" — is not swallowed. _stream_last_was_newline tracks the boundary.
-        if not hasattr(self, "_stream_last_was_newline"):
-            self._stream_last_was_newline = True
-
         if not getattr(self, "_in_reasoning_block", False):
+            # Every open tag and partial tag starts with '<'. Include any held prefix.
+            if "<" not in self._stream_prefilt:
+                self._emit_stream_text(self._stream_prefilt)
+                self._stream_last_was_newline = self._stream_prefilt.endswith("\n")
+                self._stream_prefilt = ""
+                return
             # Lowercased view catches mixed-case variants (<Think>, <THINKING>, …).
             prefilt_lower = self._stream_prefilt.lower()
             for tag in _OPEN_TAGS:
@@ -515,7 +529,9 @@ class CLIStreamMixin:
 
         # Turn-level record of what actually reached the screen; survives _reset_stream_state at
         # tool-call boundaries so an interrupted reply isn't re-rendered as a Panel (#65666).
-        self._streamed_text_this_turn = getattr(self, "_streamed_text_this_turn", "") + text
+        if not hasattr(self, "_turn_output"):
+            self._turn_output = StringIO()
+        self._turn_output.write(text)
         self._stream_buf += text
         while "\n" in self._stream_buf:
             line, self._stream_buf = self._stream_buf.split("\n", 1)

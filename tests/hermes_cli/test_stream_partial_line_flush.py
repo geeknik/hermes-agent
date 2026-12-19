@@ -40,6 +40,36 @@ def cli_stub(monkeypatch):
 
 
 class TestLogicalLineStreaming:
+    def test_completed_lines_do_not_recopy_the_turn_on_every_append(self, cli_stub):
+        cli, _ = cli_stub
+        copied = 0
+
+        class Line(str):
+            def __radd__(self, prefix):
+                nonlocal copied
+                copied += len(prefix)
+                return prefix + str(self)
+
+        cli._emit_stream_text("start\n")
+        line = Line("print('hello')\n")
+        for _ in range(128):
+            cli._emit_stream_text(line)
+        assert cli._streamed_text_this_turn == "start\n" + str(line) * 128
+        assert copied <= len(cli._streamed_text_this_turn)
+
+    def test_visible_text_across_split_tags_and_tool_boundaries(self, cli_stub):
+        cli, emitted = cli_stub
+        for chunk in ("first", " line\n", "<", "Thi", "Nk>", "hidden", "</thi", "nk>", "second", None,
+                      "<思", "考>", "hidden", "</思考>", "x < y", "\n", "done ✅"):
+            cli._stream_delta(chunk)
+        cli._flush_stream()
+        assert "hidden" not in "".join(emitted)
+        assert cli._streamed_text_this_turn == "first line\nsecondx < y\ndone ✅"
+        cli._streamed_text_this_turn = ""
+        cli._reset_stream_state()
+        cli._stream_delta("new turn")
+        assert cli._streamed_text_this_turn == "new turn"
+
     def test_long_paragraph_not_hard_wrapped_before_newline(self, cli_stub):
         cli, emitted = cli_stub
         text = (
