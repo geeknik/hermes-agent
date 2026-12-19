@@ -74,6 +74,8 @@ Enabling the plugin does not install a scheduler or authorize model calls for re
 
 Target `geeknik/hermes-agent` for fork changes. Include reproduction steps and test results. For performance changes, report the baseline revision, workload and before-and-after measurements. Update the affected guide and command examples alongside behavior changes.
 
+See the [tool history benchmark](evals/token_accounting/tool_history.md) for a paired comparison of native Anthropic token estimates in long coding sessions.
+
 See [development setup](CONTRIBUTING.md#development-setup), [documentation checks](apps/docs/README.md#checks) and [private security reporting](SECURITY.md).
 
 ## License
