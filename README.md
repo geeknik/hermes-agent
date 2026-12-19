@@ -72,6 +72,8 @@ Enabling the plugin does not install a scheduler or authorize model calls for re
 
 ## Contributing
 
+The [usage anchor benchmark](evals/token_accounting/usage_anchor.md) measures how long Hermes takes to record and verify provider token counts across tool-heavy histories.
+
 Target `geeknik/hermes-agent` for fork changes. Include reproduction steps and test results. For performance changes, report the baseline revision, workload and before-and-after measurements. Update the affected guide and command examples alongside behavior changes.
 
 See [development setup](CONTRIBUTING.md#development-setup), [documentation checks](apps/docs/README.md#checks) and [private security reporting](SECURITY.md).
