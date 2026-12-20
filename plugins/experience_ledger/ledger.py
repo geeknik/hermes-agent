@@ -66,6 +66,10 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
             conn.execute("CREATE TABLE IF NOT EXISTS check_grades ("
                          "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
                          "grade TEXT NOT NULL CHECK (grade IN ('zero_exit', 'nonzero_exit')))")
+            conn.execute("CREATE TABLE IF NOT EXISTS check_coverage ("
+                         "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
+                         "reason TEXT CHECK (reason IN ('mixed_exits', 'later_tool', 'unsupported_check',"
+                         " 'prior_error', 'no_runner_observed', 'runner_mention_only')))")
             conn.execute("CREATE TABLE IF NOT EXISTS skill_turns ("
                          "turn_id INTEGER REFERENCES turns(id) ON DELETE CASCADE, tag BLOB NOT NULL,"
                          "PRIMARY KEY(tag, turn_id))")
@@ -94,8 +98,11 @@ def record(home, turn, state, elapsed_ms):
         number = inserted.lastrowid
         if number is None:
             raise sqlite3.IntegrityError("Missing observation ID")
-        if state == "completed" and (grade := turn.check_grade()):
-            conn.execute("INSERT INTO check_grades(turn_id, grade) VALUES (?, ?)", (number, grade))
+        if state == "completed":
+            grade, reason = turn.check_result()
+            if grade:
+                conn.execute("INSERT INTO check_grades(turn_id, grade) VALUES (?, ?)", (number, grade))
+            conn.execute("INSERT INTO check_coverage(turn_id, reason) VALUES (?, ?)", (number, reason))
         evidence.save(conn, number, turn.failures)
         for name in turn.loaded_skills:
             conn.execute("INSERT INTO skill_turns VALUES (?, ?)", (number, _skill_tag(conn, name)))
@@ -273,6 +280,25 @@ def _benchmark(home, args):
         return inference.benchmark(conn, args.pair)
 
 
+def _check_coverage(conn: sqlite3.Connection, end: int) -> dict:
+    # Presence of a coverage row distinguishes abstention from an older collector.
+    rows = conn.execute(
+        "SELECT reason, count(*), sum(verdict != 'unrated') FROM turns"
+        " JOIN check_coverage ON turns.id = check_coverage.turn_id"
+        " WHERE recorded > ? AND recorded <= ? GROUP BY reason", (end - _WEEK, end),
+    )
+    graded = reviewed = 0
+    reasons = {}
+    for reason, count, rated in rows:
+        if reason is None:
+            graded, reviewed = count, rated
+        else:
+            reasons[reason] = count
+    completed = graded + sum(reasons.values())
+    return {"completed": completed, "graded": graded, "rate": _ratio(graded, completed),
+            "graded_reviewed": reviewed, "ungraded_reasons": reasons}
+
+
 def _weekly_report(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dict:
     report = _week(conn, end, tag)
     grades = {"zero_exit": 0, "nonzero_exit": 0, "ungraded": 0}
@@ -281,7 +307,7 @@ def _weekly_report(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dic
         " LEFT JOIN check_grades ON turns.id = check_grades.turn_id"
         " WHERE recorded > ? AND recorded <= ? GROUP BY grade", (end - _WEEK, end),
     ))
-    return {**report, "check_grades": grades}
+    return {**report, "check_grades": grades, "check_coverage": _check_coverage(conn, end)}
 
 
 def _weekly(home: Path, args) -> dict:

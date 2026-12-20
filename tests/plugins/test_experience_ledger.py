@@ -160,6 +160,51 @@ def test_ambiguous_checks_stay_ungraded(case):
     assert observations(home)[0]["check_grade"] == "ungraded"
 
 
+def test_coverage_counts_only_instrumented_completed_turns():
+    home = get_hermes_home()
+    record(home, Turn("old"), "completed", 1)
+    with database(home) as conn:
+        conn.execute("DROP TABLE check_coverage")  # simulate the previous schema
+    record(home, Turn("interrupted"), "interrupted", 1)
+    report = ledger._weekly(home, SimpleNamespace(skill=None))
+    assert report["current"]["check_coverage"]["rate"] is None
+    for command in ("pytest -q", "cd private-dir && pytest | tail", "echo hello",
+                    "python -m unittest; echo done", "pytest --collect-only"):
+        turn = Turn("group")
+        turn.tool("terminal", {"command": command}, "ok", {"exit_code": 0}, 1)
+        record(home, turn, "completed", 1)
+    rate(home, 3, "rejected")
+    report = ledger._weekly(home, SimpleNamespace(skill=None))
+    assert report["current"]["check_coverage"] == {
+        "completed": 5, "graded": 1, "rate": 0.2, "graded_reviewed": 1,
+        "ungraded_reasons": {"no_runner_observed": 1, "runner_mention_only": 2, "unsupported_check": 1},
+    }
+    assert report["previous"]["check_coverage"]["completed"] == 0
+    assert b"private-dir" not in (home / "experience-ledger" / "turns.sqlite3").read_bytes()
+    with database(home) as conn:
+        conn.execute("DELETE FROM turns")
+        assert conn.execute("SELECT count(*) FROM check_coverage").fetchone()[0] == 0
+
+
+def test_coverage_distinguishes_later_tools_mixed_exits_and_errors():
+    home = get_hermes_home()
+    for case in ("later_tool", "mixed_exits", "prior_error"):
+        turn = Turn("group")
+        if case == "prior_error":
+            turn.tool("terminal", {"command": "false"}, "error", {"exit_code": 1}, 1)
+        turn.tool("terminal", {"command": "pytest"}, "ok", {"exit_code": 0}, 1)
+        if case == "later_tool":
+            turn.tool("patch", {}, "ok", {}, 1)
+        if case == "mixed_exits":
+            turn.tool("terminal", {"command": "pytest"}, "error", {"exit_code": 1}, 1)
+        record(home, turn, "completed", 1)
+    current = ledger._weekly(home, SimpleNamespace(skill=None))["current"]
+    assert current["check_coverage"]["ungraded_reasons"] == {
+        "later_tool": 1, "mixed_exits": 1, "prior_error": 1,
+    }
+    assert current["check_coverage"]["rate"] == 0
+
+
 def test_parallel_tools_and_overlapping_profile_turns(tmp_path, monkeypatch):
     observer = Observer()
     first = get_hermes_home()

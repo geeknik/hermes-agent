@@ -26,6 +26,9 @@ from .shadow import ReadShadow
 _LOG = logging.getLogger(__name__)
 _MAX_ACTIVE = 128
 _MAX_READS = 512
+_RUNNER_MENTION = re.compile(
+    r"\b(?:pytest|unittest|run_tests\.sh|just test|cargo test|go test|npm test|ctest|make test|vitest|node --test)\b"
+)
 _CODING = frozenset({"read_file", "search_files", "write_file", "patch", "terminal", "execute_code"})
 
 
@@ -43,7 +46,7 @@ class Turn:
     command_failures: int = 0
     test_passes: int = 0
     test_failures: int = 0
-    last_check: bool = False
+    check_skip: str | None = "no_runner_observed"
     requests: int = 0
     metered: int = 0
     tokens: int = 0
@@ -71,9 +74,15 @@ class Turn:
             return
         # Even a failed command or an unfamiliar tool may have modified files.
         self.shadow.previous.clear()
-        self.last_check = False
-        if name == "terminal" and args.get("background", False) is False:
-            self.command(args.get("command"), result, status)
+        if self.check_skip is None:
+            self.check_skip = "later_tool"
+        if name == "terminal":
+            command = args.get("command")
+            if (self.check_skip == "no_runner_observed" and isinstance(command, str)
+                    and len(command) <= 4096 and _RUNNER_MENTION.search(command)):
+                self.check_skip = "runner_mention_only"
+            if args.get("background", False) is False:
+                self.command(command, result, status)
         if status == "ok" and name in ("patch", "write_file"):
             self.edits += 1
 
@@ -119,19 +128,23 @@ class Turn:
             # Keep historical counters broad. Grade only ordinary test runs,
             # excluding discovery, help, dry runs and ambiguous tool statuses.
             options = command[runner.end(1):].split()
-            self.last_check = (
+            supported = (
                 0 <= code < 124 and status in (("ok", "error") if code else ("ok",))
                 and all(arg in {"-q", "-v"} or not arg.startswith(("-", "@")) for arg in options)
             )
+            self.check_skip = None if supported else "unsupported_check"
 
-    def check_grade(self) -> str | None:
-        if not self.last_check or (self.test_passes and self.test_failures):
-            return None
+    def check_result(self) -> tuple[str | None, str | None]:
+        """Return a check grade or one reason to abstain, never a task verdict."""
+        if self.test_passes and self.test_failures:
+            return None, "mixed_exits"
+        if self.check_skip:
+            return None, self.check_skip
         if self.test_failures:
-            return "nonzero_exit"
-        if self.test_passes and not self.errors and not self.command_failures:
-            return "zero_exit"
-        return None
+            return "nonzero_exit", None
+        if self.errors or self.command_failures:
+            return None, "prior_error"
+        return "zero_exit", None
 
 
 def _foreground_result(result: object) -> tuple[int, object] | None:

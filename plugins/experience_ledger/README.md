@@ -41,6 +41,23 @@ The weekly report counts turns by grade under `check_grades`. Start with
 the runner exited cleanly. It cannot establish coverage or task correctness.
 Only operator verdicts count toward benchmark readiness and verified rates.
 
+Use `check_coverage` in each weekly window to measure how often the grader
+has usable evidence. Only completed coding turns recorded by a collector
+with coverage tracking enter the denominator. Older clients can still add
+turns to `check_grades`. The rate is `graded / completed`, or `null` without
+a sample. `graded_reviewed` counts graded turns with a human verdict,
+regardless of agreement.
+
+Each ungraded turn in that sample has one reason. `no_runner_observed`
+means no recognized runner name appeared in the bounded terminal commands.
+`runner_mention_only` includes pipelines, background jobs, missing exit codes
+and incidental mentions. Neither establishes whether tests ran. Other
+reasons identify unsupported options or status (`unsupported_check`),
+a subsequent tool that may have changed files (`later_tool`), conflicting
+test exits (`mixed_exits`), or an error preventing a clean grade
+(`prior_error`). Mixed exits take precedence. These counts do not affect
+benchmarks, promotions or replay authorization.
+
 Grading requires a completed turn whose last observed tool other than a file
 read was a direct foreground test command with simple positional arguments
 or `-q` / `-v`. Mixed test exits, later edits and older observations without
