@@ -352,7 +352,22 @@ def exclude_skill(skill_name: str) -> tuple[bool, str]:
     return _enrollment_choice(skill_name, exclude=True, bulk=False)
 
 
-def _enrollment_choice(skill_name: str, *, exclude: bool, bulk: bool) -> tuple[bool, str]:
+def eligible_for_auto_adoption(rec: dict[str, Any], minimum: int) -> bool:
+    uses = rec.get("use_count")
+    return (type(minimum) is int and minimum > 0 and type(uses) is int and uses >= minimum
+            and rec.get("created_by") is None and not rec.get("agent_created")
+            and not rec.get("locked") and not rec.get("adoption_excluded")
+            and rec.get("state", STATE_ACTIVE) == STATE_ACTIVE)
+
+
+def auto_adopt(skill_name: str, minimum: int) -> bool:
+    """Recheck usage and exclusions under the same lock that sets the pin."""
+    if type(minimum) is not int or minimum <= 0:
+        return False
+    return _enrollment_choice(skill_name, exclude=False, bulk=True, minimum=minimum)[0]
+
+
+def _enrollment_choice(skill_name: str, *, exclude: bool, bulk: bool, minimum: int = 0) -> tuple[bool, str]:
     if not skill_name or not skill_name.isprintable():
         return False, "no skill name given"
     if is_protected_builtin(skill_name):
@@ -373,6 +388,10 @@ def _enrollment_choice(skill_name: str, *, exclude: bool, bulk: bool) -> tuple[b
     # A second CLI can exclude a skill while the bulk confirmation is open.
     def choose(data):
         rec = data.setdefault(skill_name, _empty_record())
+        if minimum != 0:
+            if data.get(skill_dir.name, {}).get("locked") or not eligible_for_auto_adoption(rec, minimum):
+                return (False, "No longer eligible for automatic adoption"), False
+            rec.update(pinned=True, auto_adopted=True)
         if _is_curator_managed_record(rec):
             return (not exclude, f"'{skill_name}' is already curator-managed"), False
         if rec.get("created_by") == "installed":

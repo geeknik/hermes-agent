@@ -349,12 +349,27 @@ says nothing about who authored the file.
 :::
 
 :::note[Provenance is declared, never inferred]
-Adoption is deliberately manual. Telemetry cannot establish authorship: a skill
-with thousands of patches proves the agent **maintains** it, not that the agent
-**wrote** it — Hermes edits user-authored skills on your behalf constantly. An
-automatic "looks agent-made, adopt it" heuristic would eventually archive
-something you hand-wrote. `adopt` refuses bundled, hub-installed, external, and
-protected built-in skills, which have an owner other than you.
+Adoption defaults to manual. Use counts cannot establish authorship.
+To opt in for this profile, add a positive integer to the existing
+`curator` section of `config.yaml`.
+
+```yaml
+curator:
+  auto_adopt_min_uses: 3
+```
+
+Each enabled, unpaused curator run selects up to ten active unmanaged local
+skills with at least that many lifetime uses. Views and patches do not count.
+The policy skips bundled, Hub-installed, external, protected, disabled,
+locked and excluded skills. Check `/attention` for the next batch and use
+`hermes curator exclude <name>` to opt out before the run. A dry run previews
+the count without adopting anything.
+
+Automatic adoption pins the skill in the same operation. A pin prevents
+automatic revisions, staleness and archival. Check `/attention` for
+`auto-pinned` and run `hermes curator unpin <name>` to allow maintenance
+under the original inactivity clock. Removing the setting or setting it to
+zero stops future automatic enrollment and leaves existing pins intact.
 :::
 
 The lifecycle for eligible skills uses the configured inactivity windows:

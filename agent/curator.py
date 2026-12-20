@@ -221,6 +221,46 @@ def research_skill_names() -> set[str]:
     }
 
 
+def _enrollment_minimum() -> int:
+    config = _load_config()
+    minimum = config.get("auto_adopt_min_uses")
+    if type(minimum) is not int or minimum <= 0 or config.get("enabled", True) is not True or is_paused():
+        return 0
+    return minimum
+
+
+def enrollment_candidates(names: list[str] | None = None) -> list[str]:
+    """Preview one bounded batch without changing the usage ledger."""
+    minimum = _enrollment_minimum()
+    if not minimum:
+        return []
+    from tools.skill_lock import is_locked_skill
+    if names is None:
+        names = skill_usage.list_unmanaged_skill_names(include_excluded=False)
+    usage = skill_usage.load_usage()
+    disabled = get_disabled_skill_names()
+    locked = {name for name, rec in usage.items() if rec.get("locked")}
+    batch = []
+    for name in names:
+        if (name not in disabled and skill_usage.eligible_for_auto_adoption(usage.get(name, {}), minimum)
+                and not is_locked_skill(name, locked)):
+            batch.append(name)
+            if len(batch) == 10:
+                break
+    return batch
+
+
+def _enroll(dry_run: bool) -> str:
+    names = enrollment_candidates()
+    if not names:
+        return ""
+    if dry_run:
+        return f"{len(names)} would be adopted and pinned"
+    minimum = _enrollment_minimum()
+    count = sum(skill_usage.auto_adopt(name, minimum) for name in names)
+    return f"{count} adopted and pinned" + (f", {len(names) - count} skipped" if count < len(names) else "")
+
+
 def needs_archive_review(row: dict[str, Any]) -> bool:
     """Older ledgers marked both adoptions and native creations as agent-owned."""
     uses = row.get("use_count")
@@ -862,6 +902,9 @@ def run_curator_review(
     auto_summary = ", ".join(
         f"{counts[key]} {label}" for key, label in (("marked_stale", "marked stale"), ("archived", "archived"), ("reactivated", "reactivated")) if counts[key]
     ) or "no changes"
+
+    if enrollment := _enroll(dry_run):
+        auto_summary = enrollment if auto_summary == "no changes" else f"{auto_summary}, {enrollment}"
 
     # Persist before the LLM pass so a crash mid-review still records the run.
     # Dry-run does NOT bump last_run_at/run_count (a preview must not push the

@@ -106,18 +106,28 @@ def _skills():
     from tools import skill_usage
 
     names = unmanaged()
-    if names:
+    batch = curator.enrollment_candidates(names) if names else []
+    if batch:
+        yield Item("auto-adopt", f"{len(batch)} will be adopted and pinned on the next curator run "
+                   f"({_preview(batch)}). Exclude any you want to keep unmanaged",
+                   "hermes curator list-unmanaged", fingerprint(batch))
+    elif names:
         usage = skill_usage.load_usage()
         repeated = [name for name in names if type(usage.get(name, {}).get("use_count")) is int
                     and usage[name]["use_count"] >= 3]
         detail = f" ({len(repeated)} used at least three times)" if repeated else ""
         yield Item("unmanaged", f"Local skills outside automatic maintenance: {len(names)}{detail}. Preview enrollment",
                    "hermes curator adopt --all-unmanaged --dry-run", fingerprint(names))
-    stale, held = [], []
+    stale, held, enrolled = [], [], []
     for row in skill_usage.curated_report():
+        if row.get("auto_adopted") and row.get("pinned"):
+            enrolled.append(row["name"])
         if row.get("state") == "stale" and not row.get("pinned"):
             target = held if curator.needs_archive_review(row) else stale
             target.append(row["name"])
+    if enrolled:
+        yield Item("auto-pinned", f"Automatically enrolled and pinned ({_preview(enrolled)}). "
+                   "Unpin to allow curator revisions and archival", "hermes curator status", fingerprint(enrolled))
     if held:
         noun = "skill" if len(held) == 1 else "skills"
         yield Item("archive-review", f"{len(held)} stale {noun} with no recorded uses ({_preview(held)}). "

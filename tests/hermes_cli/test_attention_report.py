@@ -81,6 +81,61 @@ def test_exclusion_removes_the_reminder_without_adoption():
     assert not skill_usage.is_curator_managed("example-local")
 
 
+def test_automatic_enrollment_preview_and_archive_protection(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from agent import curator
+    from tools import skill_usage
+
+    config = {}
+    monkeypatch.setattr(curator, "_load_config", lambda: config)
+    for name in ("ready", "rare", "locked", "excluded"):
+        skill = get_hermes_home() / "skills" / name
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Example\n---\nInstructions")
+        for _ in range(2 if name == "rare" else 3):
+            skill_usage.bump_use(name)
+    assert skill_usage.set_locked("locked", True)
+    assert skill_usage.exclude_skill("excluded")[0]
+    assert curator.enrollment_candidates() == []
+    for invalid in (True, "3", 0, -1, 1.5):
+        config["auto_adopt_min_uses"] = invalid
+        assert curator.enrollment_candidates() == []
+    config["auto_adopt_min_uses"] = 3
+    assert curator.enrollment_candidates() == ["ready"]
+    assert "1 will be adopted and pinned" in render(["all"])
+    curator.run_curator_review(synchronous=True, dry_run=True, consolidate=False)
+    assert not skill_usage.is_curator_managed("ready")
+    result = curator.run_curator_review(synchronous=True, consolidate=False)
+    assert "1 adopted and pinned" in result["summary_so_far"]
+    assert skill_usage.is_curator_managed("ready")
+    assert skill_usage.get_record("ready")["pinned"] is True
+    assert "Unpin to allow curator revisions" in render(["all"])
+    assert curator.apply_automatic_transitions(datetime.now(UTC) + timedelta(days=500))["archived"] == 0
+    assert curator.enrollment_candidates() == []
+    for name in ("rare", "locked", "excluded"):
+        assert not skill_usage.is_curator_managed(name)
+
+
+def test_enrollment_rechecks_exclusion_after_preview(monkeypatch):
+    from agent import curator
+    from tools import skill_usage
+
+    monkeypatch.setattr(curator, "_load_config", lambda: {"auto_adopt_min_uses": 1})
+    skill = get_hermes_home() / "skills" / "local-race"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: local-race\ndescription: Example\n---\nInstructions")
+    skill_usage.bump_use("local-race")
+    curator.set_paused(True)
+    assert curator.enrollment_candidates() == []
+    curator.set_paused(False)
+    assert curator.enrollment_candidates() == ["local-race"]
+    assert skill_usage.exclude_skill("local-race")[0]
+    assert not skill_usage.auto_adopt("local-race", 1)
+    assert not skill_usage.is_curator_managed("local-race")
+    assert not skill_usage.get_record("local-race")["pinned"]
+
+
 def test_memory_overlap_requires_active_proposals_on_the_same_entry():
     from approval import write_approval
     from tools.memory_tool import MemoryStore
