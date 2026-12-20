@@ -170,6 +170,11 @@ they cannot establish that a finding transfers between projects.
 - Test exits use turns with recognized test commands. A turn qualifies only when every
   observed test exit was nonzero. A mix of zero and nonzero exits provides no ordering evidence.
 
+The tool reminder in `/attention` uses the same recovery causes and thresholds
+over the last seven days. It shows the cause affecting the most turns, with
+ties broken alphabetically. Check `hermes improve patterns` for all findings
+across the retained history. The weekly digest still counts every tool error.
+
 Signals can overlap. Inspect the affected work before judging its quality. An intentionally
 failing regression test or a second read after an edit can be appropriate. Reviewing a turn
 again or aging it out of the ledger updates the next report automatically.

@@ -6,7 +6,7 @@ from contextlib import closing
 
 from hermes_constants import get_hermes_home
 
-from . import automation, inference
+from . import automation, evidence, inference
 from .ledger import _MIN_GROUPS, _MIN_TURNS, _WEEK, _week
 
 
@@ -42,13 +42,20 @@ def _digest(current: dict, previous: dict):
 
 
 def _recommend(conn: sqlite3.Connection, end: int):
-    counts = conn.execute(
-        "SELECT count(*), count(DISTINCT session_tag) FROM turns WHERE recorded > ? AND recorded <= ?"
-        " AND state != 'interrupted' AND errors >= 2", (end - _WEEK, end),
-    ).fetchone()
-    if counts[0] >= _MIN_TURNS and counts[1] >= _MIN_GROUPS:
-        yield _item("tools", "Repeated tool errors across session groups. Inspect examples before changing guidance",
-                    "patterns")
+    # One row per (turn_id, cause). Keep startup read-only and aggregate in SQLite.
+    rows = conn.execute(
+        "SELECT cause, count(*) AS affected, count(DISTINCT session_tag) AS groups_seen"
+        " FROM tool_failures JOIN turns ON turns.id = turn_id"
+        " WHERE recorded > ? AND recorded <= ? AND state != 'interrupted' AND hits >= ?"
+        " GROUP BY cause HAVING affected >= ? AND groups_seen >= ? ORDER BY affected DESC, cause",
+        (end - _WEEK, end, evidence.MIN_CAUSE_HITS, _MIN_TURNS, _MIN_GROUPS),
+    )
+    for cause, turns, groups in rows:
+        if cause in evidence.RECOVERY_CAUSES.values():
+            label = cause.replace("_", " ")
+            yield _item("tools", f"Repeated tool failures ({label}) in {turns} turns across {groups} session groups "
+                        "this week. Inspect examples before changing guidance", "patterns")
+            return
 
 
 def _covered(window: dict, samples: str) -> bool:
@@ -97,7 +104,8 @@ def _benchmark(info: dict):
 
 def _advice(conn: sqlite3.Connection):
     tables = {row[0] for row in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('hypotheses','automation','scheduled_attempt','lean_turns','skill_events','inference_turns')"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+        "('hypotheses','automation','scheduled_attempt','lean_turns','skill_events','inference_turns','tool_failures')"
     )}
     if "automation" in tables:
         row = conn.execute("SELECT decision, outcome, permit FROM automation WHERE singleton=1").fetchone()
@@ -114,7 +122,8 @@ def _advice(conn: sqlite3.Connection):
             yield _item("plans", f"{pending} open coding experiment{'s' if pending != 1 else ''} to inspect", "history")
     if {"lean_turns", "skill_events"} <= tables:
         end = int(time.time())
-        yield from _recommend(conn, end)
+        if "tool_failures" in tables:
+            yield from _recommend(conn, end)
         available = "inference_turns" in tables
         current = _week(conn, end, None, has_inference=available)
         previous = _week(conn, end - _WEEK, None, has_inference=available)
