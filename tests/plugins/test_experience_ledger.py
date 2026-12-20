@@ -117,6 +117,49 @@ def test_background_launch_is_not_a_test_outcome(options, result):
     assert report["test_runs_zero_exit"] == report["test_runs_nonzero_exit"] == 0
 
 
+def test_check_grades_are_separate_from_operator_review():
+    home = get_hermes_home()
+    for code in (0, 1):
+        turn = Turn("group")
+        turn.tool("patch", {}, "ok", {}, 1)
+        turn.tool("terminal", {"command": "python -m pytest tests -q"},
+                  "error" if code else "ok", {"exit_code": code}, 1)
+        record(home, turn, "completed", 10)
+    failed, passed = observations(home)
+    assert [failed["check_grade"], passed["check_grade"]] == ["nonzero_exit", "zero_exit"]
+    assert failed["verdict"] == passed["verdict"] == "unrated"
+    rate(home, passed["id"], "rejected")
+    current = ledger._weekly(home, SimpleNamespace(skill=None))["current"]
+    assert current["check_grades"] == {"zero_exit": 1, "nonzero_exit": 1, "ungraded": 0}
+    assert current["reviewed"] == 1 and current["verified"] == 0
+    assert observations(home, passed["id"])[0]["verdict"] == "rejected"
+    with database(home) as conn:
+        conn.execute("DELETE FROM turns")
+        assert conn.execute("SELECT count(*) FROM check_grades").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("case", [
+    "legacy", "mixed", "patch", "execute_code", "background", "interrupted",
+    "pytest --collect-only", "pytest --version", "pytest | cat", "pytest || true",
+])
+def test_ambiguous_checks_stay_ungraded(case):
+    home = get_hermes_home()
+    turn = Turn("group")
+    if case == "legacy":
+        turn.test_passes = 1
+    else:
+        if case == "mixed":
+            turn.tool("terminal", {"command": "pytest"}, "error", {"exit_code": 1}, 1)
+        command = case if case.startswith("pytest") else "pytest"
+        turn.tool("terminal", {"command": command}, "ok", {"exit_code": 0}, 1)
+        if case in ("patch", "execute_code"):
+            turn.tool(case, {}, "ok", {}, 1)
+        if case == "background":
+            turn.tool("terminal", {"command": "pytest", "background": True}, "ok", {}, 1)
+    record(home, turn, "interrupted" if case == "interrupted" else "completed", 1)
+    assert observations(home)[0]["check_grade"] == "ungraded"
+
+
 def test_parallel_tools_and_overlapping_profile_turns(tmp_path, monkeypatch):
     observer = Observer()
     first = get_hermes_home()
