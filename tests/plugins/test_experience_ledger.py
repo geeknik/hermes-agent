@@ -160,6 +160,54 @@ def test_ambiguous_checks_stay_ungraded(case):
     assert observations(home)[0]["check_grade"] == "ungraded"
 
 
+def test_pipeline_output_supplements_but_never_grades_or_reviews():
+    home = get_hermes_home()
+    observer = Observer()
+    commands = [
+        ("cd private-dir && python3 -m unittest discover; echo done", "Ran 3 tests in 0.013s\n\nOK\ndone"),
+        ("npx vitest run 2>&1 | tail -5", " Test Files  1 failed (1)\n      Tests  1 failed | 2 passed (3)"),
+        ("go test ./... | tail", "ok  \tprivate-module\t0.012s\nFAIL\tprivate-module/sub\t0.01s"),
+        ("pytest -q", "2 passed in 0.12s"),
+    ]
+    for command, output in commands:
+        observer.begin(turn_id="demo")
+        observer.tool(turn_id="demo", tool_name="terminal", status="ok", args={"command": command},
+                      result=json.dumps({"exit_code": 0, "output": output}))
+        observer.end(turn_id="demo", completed=True)
+    rows = observations(home)
+    assert [r["test_output"] for r in rows] == ["pass_seen", "mixed", "failure_seen", "pass_seen"]
+    assert all(r["verdict"] == "unrated" for r in rows)
+    assert [r["check_grade"] for r in rows] == ["zero_exit", "ungraded", "ungraded", "ungraded"]
+    current = ledger._weekly(home, SimpleNamespace(skill=None))["current"]
+    assert current["test_output"] == {
+        "completed": 4, "pass_seen": 2, "failure_seen": 1, "mixed": 1, "additional_ungraded": 3,
+    }
+    assert current["check_coverage"]["graded"] == 1
+    assert b"private-" not in (home / "experience-ledger" / "turns.sqlite3").read_bytes()
+    with database(home) as conn:
+        conn.execute("DELETE FROM turns")
+        assert conn.execute("SELECT count(*) FROM test_output").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(("command", "output"), [
+    ("grep unittest private-file", "Ran 1 test in 0.01s\n\nOK"),
+    ("echo pytest", "1 passed in 0.2s"),
+    ("pytest | tail", "1 passed"),
+    ("python -m unittest", "Ran 0 tests in 0.01s\n\nOK"),
+    ("python -m unittest", "Ran 2 tests in 0.01s\n\nOK (skipped=2)"),
+    ("go test ./...", "?  example  [no test files]"),
+    ("vitest run", "Tests  1 passed (1)"),
+    pytest.param("pytest", "x" * 131073 + "\n2 passed in 0.12s", id="oversized"),
+    ("pytest | tail; echo fake", "1 passed in 0.2s"),
+    ("vitest run", " Test Files  1 passed (1)\n      Tests  1 passed (2)"),
+])
+def test_incidental_or_incomplete_output_is_ignored(command, output):
+    turn = Turn("demo")
+    turn.tool("terminal", {"command": command}, "ok", {"exit_code": 0, "output": output}, 1)
+    record(get_hermes_home(), turn, "completed", 1)
+    assert observations(get_hermes_home())[0]["test_output"] == "none"
+
+
 def test_coverage_counts_only_instrumented_completed_turns():
     home = get_hermes_home()
     record(home, Turn("old"), "completed", 1)

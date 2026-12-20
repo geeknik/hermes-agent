@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from hermes_constants import get_hermes_home
 
-from . import evidence, hypotheses, rollout
+from . import evidence, hypotheses, rollout, runner_output
 from .attention import attention
 from .inference import Metrics
 from .lean import LeanCounts
@@ -47,6 +47,7 @@ class Turn:
     test_passes: int = 0
     test_failures: int = 0
     check_skip: str | None = "no_runner_observed"
+    test_output: str = "none"
     requests: int = 0
     metered: int = 0
     tokens: int = 0
@@ -118,6 +119,7 @@ class Turn:
         if not isinstance(command, str) or len(command) > 4096:
             return
         self.lean.observe(command, code, output)
+        self.test_output = runner_output.observe(self.test_output, command, output)
         runner = re.fullmatch(
             r"((?:python3? -m )?pytest|(?:[.]/)?scripts/run_tests[.]sh|just test|cargo test|go test|npm test)"
             r"(?: +[a-zA-Z0-9_./:=@+-]+)* *", command,

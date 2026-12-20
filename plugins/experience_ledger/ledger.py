@@ -70,6 +70,9 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
                          "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
                          "reason TEXT CHECK (reason IN ('mixed_exits', 'later_tool', 'unsupported_check',"
                          " 'prior_error', 'no_runner_observed', 'runner_mention_only')))")
+            conn.execute("CREATE TABLE IF NOT EXISTS test_output ("
+                         "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
+                         "signal TEXT NOT NULL CHECK (signal IN ('none', 'pass_seen', 'failure_seen', 'mixed')))")
             conn.execute("CREATE TABLE IF NOT EXISTS skill_turns ("
                          "turn_id INTEGER REFERENCES turns(id) ON DELETE CASCADE, tag BLOB NOT NULL,"
                          "PRIMARY KEY(tag, turn_id))")
@@ -103,6 +106,7 @@ def record(home, turn, state, elapsed_ms):
             if grade:
                 conn.execute("INSERT INTO check_grades(turn_id, grade) VALUES (?, ?)", (number, grade))
             conn.execute("INSERT INTO check_coverage(turn_id, reason) VALUES (?, ?)", (number, reason))
+            conn.execute("INSERT INTO test_output(turn_id, signal) VALUES (?, ?)", (number, turn.test_output))
         evidence.save(conn, number, turn.failures)
         for name in turn.loaded_skills:
             conn.execute("INSERT INTO skill_turns VALUES (?, ?)", (number, _skill_tag(conn, name)))
@@ -194,7 +198,8 @@ def observations(home: Path, number: int | None = None) -> list[dict]:
             " edits, command_failures, test_passes, test_failures, requests, metered, tokens, elapsed_ms,"
             " checks_zero_exit, checks_nonzero_exit, builds_zero_exit, builds_nonzero_exit, axiom_reports,"
             " sorry_checks, proof, timed_responses, api_ms, streamed_samples, first_chunk_ms, cache_samples,"
-            " prompt_tokens, cache_read_tokens, positive_usage, coalesce(grade, 'ungraded') check_grade FROM turns"
+            " prompt_tokens, cache_read_tokens, positive_usage, coalesce(grade, 'ungraded') check_grade,"
+            " signal AS test_output FROM turns LEFT JOIN test_output ON turns.id = test_output.turn_id"
             " LEFT JOIN check_grades ON turns.id = check_grades.turn_id"
             " LEFT JOIN lean_turns ON turns.id = lean_turns.turn_id"
             " LEFT JOIN inference_turns ON turns.id = inference_turns.turn_id"
@@ -299,6 +304,18 @@ def _check_coverage(conn: sqlite3.Connection, end: int) -> dict:
             "graded_reviewed": reviewed, "ungraded_reasons": reasons}
 
 
+def _output_summary(conn: sqlite3.Connection, end: int) -> dict:
+    row = conn.execute(
+        "SELECT count(*) completed, total(signal = 'pass_seen') pass_seen,"
+        " total(signal = 'failure_seen') failure_seen, total(signal = 'mixed') mixed,"
+        " total(signal != 'none' AND grade IS NULL) additional_ungraded"
+        " FROM turns JOIN test_output ON turns.id = test_output.turn_id"
+        " LEFT JOIN check_grades ON turns.id = check_grades.turn_id"
+        " WHERE recorded > ? AND recorded <= ?", (end - _WEEK, end),
+    ).fetchone()
+    return {key: int(row[key]) for key in row.keys()}
+
+
 def _weekly_report(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dict:
     report = _week(conn, end, tag)
     grades = {"zero_exit": 0, "nonzero_exit": 0, "ungraded": 0}
@@ -307,7 +324,8 @@ def _weekly_report(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dic
         " LEFT JOIN check_grades ON turns.id = check_grades.turn_id"
         " WHERE recorded > ? AND recorded <= ? GROUP BY grade", (end - _WEEK, end),
     ))
-    return {**report, "check_grades": grades, "check_coverage": _check_coverage(conn, end)}
+    return {**report, "check_grades": grades, "check_coverage": _check_coverage(conn, end),
+            "test_output": _output_summary(conn, end)}
 
 
 def _weekly(home: Path, args) -> dict:

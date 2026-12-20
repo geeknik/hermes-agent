@@ -41,6 +41,20 @@ The weekly report counts turns by grade under `check_grades`. Start with
 the runner exited cleanly. It cannot establish coverage or task correctness.
 Only operator verdicts count toward benchmark readiness and verified rates.
 
+For pipelines, inspect `test_output` separately. The collector recognizes
+selected unittest, pytest and Vitest summaries and Go package results in
+foreground output, including simple pipes to `tail`. A completed turn can
+show `pass_seen`, `failure_seen`, `mixed` (both signals) or `none`. Older or
+unfinished turns show `null`. A failure within a suite takes precedence
+over its passing tests. A package result can cover only part of a run.
+
+The weekly `test_output` section counts completed turns from compatible
+collectors. `additional_ungraded` counts turns with a signal and no exit
+grade. Output may be filtered, fabricated or followed by edits. These
+signals never change grades, human verdicts, benchmark decisions or replay
+permissions. The collector stores only the category, which expires with
+the turn.
+
 Use `check_coverage` in each weekly window to measure how often the grader
 has usable evidence. Only completed coding turns recorded by a collector
 with coverage tracking enter the denominator. Older clients can still add
