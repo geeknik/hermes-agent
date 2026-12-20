@@ -407,8 +407,12 @@ check can miss paraphrases and flag legitimate rules. You can still record
 an explicit preference in a foreground conversation.
 
 Background reviews skip edits that only delete words while keeping the rest
-in order. This protects details such as which packages worked in a tested
-environment. Make intentional cuts in a foreground conversation.
+in order. They also catch some English rewrites that drop context from a
+failure and restate the same workaround. For example, “Atlas on the basic
+tier errors on uploads. Retry with the CLI instead.” can become “Atlas
+uploads fail. Use the CLI instead.” The shorter version loses the tier
+restriction, so Hermes skips it. Make intentional cuts in a foreground
+conversation.
 
 For runtime observations, name the environment in the same clause as the
 observation. For example, “In the build container, python3 on PATH is 3.14.10.”

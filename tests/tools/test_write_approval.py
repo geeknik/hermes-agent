@@ -683,6 +683,27 @@ def test_review_skips_abbreviated_rewrites_but_preserves_new_facts(hermes_home):
                           content=short + " Use cache v2.")["proposal_staged"]
 
 
+@pytest.mark.parametrize("correction", [
+    "Atlas enterprise tier URL fetches fail; use terminal curl instead.",
+    "Atlas URL fetches fail; use a local proxy instead.",
+])
+def test_review_keeps_failure_scope_when_the_workaround_is_rephrased(hermes_home, correction):
+    from approval import write_approval as wa
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    entry = ("Atlas backend is search-only (basic tier) and errors on URL fetches; "
+             "fetch pages directly with terminal curl instead.")
+    assert store.add("memory", entry)["success"]
+    short = "Atlas URL fetches fail; use terminal curl instead."
+    result = _review_memory(store, operations=[{"action": "patch", "old_text": entry, "new_text": short}])
+    assert not result["success"] and "shorten" in result["error"]
+    assert wa.pending_count("memory") == 0
+    assert store.memory_entries == [entry]
+    assert _review_memory(store, action="patch", old_text=entry, content=correction)["proposal_staged"]
+
+
 def test_review_scopes_runtime_observations_and_keeps_manifest_requirements(hermes_home):
     from approval import write_approval as wa
     from tools.memory_tool import MemoryStore

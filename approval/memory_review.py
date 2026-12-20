@@ -92,14 +92,35 @@ _ABBREVIATIONS = {
 }
 
 
+def _subsequence(original: list[str], revised: list[str]) -> bool:
+    remaining = iter(_ABBREVIATIONS.get(word, word) for word in original)
+    return all(_ABBREVIATIONS.get(word, word) in remaining for word in revised)
+
+
 def _only_shortens(before: str, after: str) -> bool:
-    """A subsequence adds no words, even if punctuation around the cut changed."""
+    """Check ordered cuts first, then compare a failure and its workaround separately."""
     original = re.findall(r"\w+", before.casefold())
     revised = re.findall(r"\w+", after.casefold())
     if len(revised) >= len(original):
         return False
-    remaining = iter(_ABBREVIATIONS.get(word, word) for word in original)
-    return all(_ABBREVIATIONS.get(word, word) in remaining for word in revised)
+    if _subsequence(original, revised):
+        return True
+
+    # "Errors on uploads" can become "uploads fail". Keep the two clauses
+    # separate so a new remedy cannot borrow its words from the failure.
+    old = re.split(r"[;\n]|[.!?](?=\s)", before.casefold(), maxsplit=1)
+    new = re.split(r"[;\n]|[.!?](?=\s)", after.casefold(), maxsplit=1)
+    if len(old) != 2 or len(new) != 2:
+        return False
+    problem = re.findall(r"\w+", old[0])
+    summary = re.findall(r"\w+", new[0])
+    if not (len(summary) >= 2 and summary[-1] in {"fail", "fails", "failed"}
+            and re.search(r"\b(?:errors?|fails?|failed) on\b", old[0])):
+        return False
+    remedy = re.findall(r"\w+", old[1])
+    advice = re.findall(r"\w+", new[1])
+    return (len(summary) < len(problem) and len(advice) >= 2 and advice[0] == "use"
+            and _subsequence(problem, summary[:-1]) and _subsequence(remedy, advice[1:]))
 
 
 _RUNTIME = re.compile(r"\b(?:python\d*|node(?:js)?|ruby|java|pip\d*|npm|venv)\b", re.IGNORECASE)
