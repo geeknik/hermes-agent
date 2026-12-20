@@ -766,7 +766,6 @@ class _Unattended:
     cfg_key: str    # approvals.<cfg_key>: approve|deny
     clause: str     # "why nobody can approve" (lower-case sentence fragment)
     scope: str      # "in cron jobs" — completes "To allow ... {scope}"
-    trust: str      # execute_code: "approve only if {trust}"
     # A person typed this turn's request and only cannot answer a prompt (-q). Hermes itself started
     # every other context's turn (cron, an unattended platform, a wake), so only those refuse a remote
     # repository write the person never asked for.
@@ -780,27 +779,32 @@ class _Unattended:
         return (f"BLOCKED: {subject} but {self.clause}. {advice} To allow {noun} {self.scope}, set "
                 f"approvals.{self.cfg_key}: approve in config.yaml.")
 
-    @property
-    def exec_tail(self) -> str:
-        return (f"{self.clause[0].upper()}{self.clause[1:]}. Use normal tools "
-                f"instead, or set approvals.{self.cfg_key}: approve only if {self.trust}.")
+    def operation_denial(self, subject: str) -> str:
+        # A tool switch cannot supply consent. Keep the reason and policy visible
+        # without suggesting a workaround or telling the model to edit config.
+        return (
+            f"BLOCKED: {subject}. Approval required under approvals.{self.cfg_key}, but {self.clause}. "
+            "Do not retry this operation through another tool, rephrase it, delegate it, or change approval settings. "
+            "Report what is pending and ask the user for approval in an attended turn. "
+            "Continue only independent work that is already authorized."
+        )
 
 
 _SINGLE_QUERY_CTX = _Unattended(
     "single_query", "single_query_mode",
     "single-query mode (-q) runs without a user present to approve it",
-    "in single-query mode", "this single-query run is intentionally trusted", person_asked=True,
+    "in single-query mode", person_asked=True,
 )
 # A person asked only when no Hermes turn launched the request: a `chat -q` a Kanban wake,
 # background process or delegate ran, or a Kanban worker, is that turn's request, not theirs.
 _HERMES_LAUNCHED_SINGLE_QUERY_CTX = _Unattended(
     "single_query", "single_query_mode",
     "this single-query run (-q) was started by a Hermes turn, not by a user present to approve it",
-    "in single-query mode", "this single-query run is intentionally trusted",
+    "in single-query mode",
 )
 _CRON_CTX = _Unattended(
     "cron", "cron_mode", "cron jobs run without a user present to approve it",
-    "in cron jobs", "this cron profile is intentionally trusted",
+    "in cron jobs",
 )
 
 
@@ -818,12 +822,12 @@ def _unattended_contexts() -> list[_Unattended]:
     elif _is_unattended_platform_approval_context():
         contexts.append(_Unattended(
             "unattended", "unattended_mode", _unattended_clause(),
-            "on unattended platforms", "sessions on this surface are intentionally trusted",
+            "on unattended platforms",
         ))
     elif _is_unattended_turn_approval_context():
         contexts.append(_Unattended(
             "unattended", "unattended_mode", _unattended_clause(),
-            "in unattended turns", "turns Hermes starts on this profile are intentionally trusted",
+            "in unattended turns",
         ))
     return contexts
 
@@ -900,9 +904,8 @@ def _unattended_deny(command: str, ctx: _Unattended) -> dict | None:
     if ctx.mode() != "deny":
         return None
 
-    def block(subject: str, noun: str = "dangerous commands",
-              advice: str = "Find an alternative approach that avoids this command.") -> dict:
-        return {"approved": False, "message": ctx.block_message(subject, noun=noun, advice=advice)}
+    def block(subject: str) -> dict:
+        return {"approved": False, "message": ctx.operation_denial(subject)}
 
     pending = _unapproved_findings(command, _is_permanently_approved)
     if pending is not None:
@@ -918,9 +921,7 @@ def _unattended_deny(command: str, ctx: _Unattended) -> dict | None:
     if not writes:
         return None
     description = "; ".join(writes)
-    return block(f"Command writes to a remote repository ({description})", noun="remote repository writes",
-                 advice="Do not retry it by another route; leave the merge or push for the user and report "
-                        "that it is waiting for them.")
+    return block(f"Command writes to a remote repository ({description}). Leave the merge or push for the user")
 
 
 # --- Human-decision engine shared by the three gates ----------------------------------------------------------------
@@ -1613,8 +1614,7 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
         [ctx for ctx in _unattended_contexts() if not (ctx.name == "unattended" and is_ask)])
     if denial is not None:
         return _denied(
-            "BLOCKED: execute_code runs arbitrary local Python (including "
-            "subprocess calls that bypass shell-string approval checks). " + denial.exec_tail,
+            denial.operation_denial("execute_code runs arbitrary local Python"),
             pattern_key=pattern_key, description=description, outcome="blocked", noun="code",
         )
     if contexts:

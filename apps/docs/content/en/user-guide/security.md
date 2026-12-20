@@ -284,6 +284,18 @@ A push to any other branch still runs, so cron jobs and woken turns keep pushing
 To let an unattended job do one of these, add its rule key (shown in the refusal, e.g.
 `git push to main/master (default branch)`) to `command_allowlist`, or set the context's mode to `approve`.
 
+### Resuming a blocked operation [#unattended-recovery]
+
+When an unattended approval rule blocks a terminal command or an `execute_code`
+script, Hermes tells the agent to leave that operation pending and continue
+independent, authorized work. The instruction covers retries through another
+tool, rewritten requests and delegation. It also tells the agent to leave
+approval settings alone.
+
+Review the pending operation in an attended session before asking Hermes to
+proceed. Each request still goes through the normal permission checks. The
+guidance does not create a queued approval or automatically resume the action.
+
 ### `execute_code` Scripts [#execute-code-scripts]
 
 A script run by [`execute_code`](./features/code-execution.md) can call `subprocess`, `os` or `shutil` directly, and those calls never pass through the patterns above. Messaging, API and other gateway sessions therefore ask once for the whole script before it starts; a denied or unanswered script never runs. `cron_mode`, `single_query_mode` and `unattended_mode` decide the script at once, as they decide a command; YOLO and `mode: off` skip the prompt.

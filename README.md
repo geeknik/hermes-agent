@@ -59,6 +59,7 @@ Run `hermes attention all` to include hidden reminders. In an interactive client
 
 Enable the optional [experience ledger](plugins/experience_ledger/README.md) in your coding profile with `hermes plugins enable experience_ledger`. Start a new session and work as usual.
 
+- `hermes improve patterns` groups repeated tool errors. An approval reminder counts turns with multiple blocks. Different operations can trigger the same reminder. [Unattended approval guidance](apps/docs/content/en/user-guide/security.md#unattended-recovery) explains how to resume.
 - `hermes improve weekly` compares two seven-day windows. A slower week might reflect harder tasks. Check sample coverage before drawing conclusions.
 - `hermes improve suggestions` shows prediction latency, tokens, next-message matches and classic CLI draft insertions from the current log. New suggestion events record event names and character counts without prompt text. A match can also come from typing independently.
 - `hermes improve readiness` lists measured turns for review. A benchmark needs at least ten matched task pairs across two projects. You confirm the matches and judge the outcomes.

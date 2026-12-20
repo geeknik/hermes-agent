@@ -123,6 +123,25 @@ def test_kanban_wake_turn_resolves_flagged_code_without_a_card(chat_turn):
     assert flagged["approved"] is False and flagged.get("status") != "pending_approval"
 
 
+@pytest.mark.parametrize("command", ["sudo systemctl restart nginx", "git push origin main"])
+def test_unattended_denial_pauses_the_operation_across_tools(chat_turn, command):
+    chat_turn(kanban=True, origin="process_notification")
+    decisions = [
+        check_all_command_guards(command, "local"),
+        check_execute_code_guard(f"from hermes_tools import terminal\nterminal({command!r})", "local"),
+    ]
+    for decision in decisions:
+        assert decision["approved"] is False
+        message = decision["message"]
+        assert "Do not retry this operation" in message and "another tool" in message
+        assert "ask the user" in message and "independent work" in message
+        assert "approvals.unattended_mode" in message and ": approve" not in message
+        assert "alternative approach" not in message and "Use normal tools" not in message
+    assert check_all_command_guards("git status --short", "local")["approved"] is True
+    chat_turn(kanban=False)
+    assert check_all_command_guards("git push origin main", "local")["approved"] is True
+
+
 def test_unattended_mode_approve_trusts_the_kanban_wake(chat_turn, monkeypatch):
     chat_turn(kanban=True)
     monkeypatch.setattr(approval_context, "_get_unattended_approval_mode", lambda: "approve")
