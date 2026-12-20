@@ -1441,9 +1441,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "min_idle_hours": 2,  # only run after the agent has been idle this long
         "stale_after_days": 14,  # mark "stale" after this many unused days
         "archive_after_days": 30,  # move to skills/.archive/ (recoverable) after this many
+        "auto_adopt_min_uses": 0,  # positive use threshold opts in to pinned local adoption
         "research_skills": [],  # exact names outside the research category with longer retention
-        # Library review is opt-in. Individual revision reviews run independently.
-        "consolidate": False,
+        "consolidate": False,  # Library review is opt-in. Individual revisions run independently.
         # Also prune bundled built-ins (a suppression list stops `hermes update` restoring them);
         # hub-installed skills are NEVER pruned. OFF by default: shipped skills vanishing from
         # `skills_list` because nobody loaded them for 30 days surprised people (57 gone in one

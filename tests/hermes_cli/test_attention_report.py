@@ -136,6 +136,32 @@ def test_enrollment_rechecks_exclusion_after_preview(monkeypatch):
     assert not skill_usage.get_record("local-race")["pinned"]
 
 
+def test_learn_enrollment_uses_registered_profile_threshold():
+    from agent import curator
+    from hermes_cli.config import _validate_config_key
+    from tools import skill_usage
+
+    home = get_hermes_home()
+    (home / "config.yaml").write_text("curator:\n  auto_adopt_min_uses: 3\n")
+    for name in ("taught", "installed"):
+        skill = home / "skills" / name
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Example\n---\nInstructions")
+    skill_usage.record_created("taught", agent_created=False)
+    skill_usage.record_installed("installed")
+    for _ in range(2):
+        skill_usage.bump_use("taught")
+    assert not curator.enrollment_candidates()
+    for _ in range(3):
+        skill_usage.bump_use("installed")
+    skill_usage.bump_use("taught")
+    assert curator.enrollment_candidates() == ["taught"]
+    assert _validate_config_key("curator.auto_adopt_min_uses")[0]
+    curator.run_curator_review(synchronous=True, consolidate=False)
+    assert skill_usage.get_record("taught")["pinned"] is True
+    assert not skill_usage.is_curator_managed("installed")
+
+
 def test_memory_overlap_requires_active_proposals_on_the_same_entry():
     from approval import write_approval
     from tools.memory_tool import MemoryStore

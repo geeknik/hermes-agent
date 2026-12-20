@@ -359,7 +359,8 @@ curator:
 ```
 
 Each enabled, unpaused curator run selects up to ten active unmanaged local
-skills with at least that many lifetime uses. Views and patches do not count.
+skills with at least that many lifetime uses, including skills you taught
+through `/learn`. Views and patches do not count.
 The policy skips bundled, Hub-installed, external, protected, disabled,
 locked and excluded skills. Check `/attention` for the next batch and use
 `hermes curator exclude <name>` to opt out before the run. A dry run previews

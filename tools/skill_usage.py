@@ -355,7 +355,7 @@ def exclude_skill(skill_name: str) -> tuple[bool, str]:
 def eligible_for_auto_adoption(rec: dict[str, Any], minimum: int) -> bool:
     uses = rec.get("use_count")
     return (type(minimum) is int and minimum > 0 and type(uses) is int and uses >= minimum
-            and rec.get("created_by") is None and not rec.get("agent_created")
+            and rec.get("created_by") in (None, "learn") and not rec.get("agent_created")
             and not rec.get("locked") and not rec.get("adoption_excluded")
             and rec.get("state", STATE_ACTIVE) == STATE_ACTIVE)
 
