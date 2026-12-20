@@ -56,6 +56,7 @@ def totals(conn: sqlite3.Connection) -> dict:
     return {key: counts.get(key, 0) for key in CAUSES}
 
 
+MIN_CAUSE_HITS = 2
 RECOVERY_CAUSES = {
     "approval_required": "approval", "stale_write": "stale_write", "tool_timeout": "timeout",
     "multiple_tool_errors": "arguments", "multiple_nonzero_exits": "prerequisite",
@@ -66,7 +67,7 @@ def recurring(conn: sqlite3.Connection) -> dict[str, set[int]]:
     """Keep old aggregate counters out of experiment selection."""
     signals = {cause: signal for signal, cause in RECOVERY_CAUSES.items()}
     affected = {signal: set() for signal in signals.values()}
-    for number, cause in conn.execute("SELECT turn_id, cause FROM tool_failures WHERE hits >= 2"):
+    for number, cause in conn.execute("SELECT turn_id, cause FROM tool_failures WHERE hits >= ?", (MIN_CAUSE_HITS,)):
         if cause in signals:
             affected[signals[cause]].add(number)
     return affected

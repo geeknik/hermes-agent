@@ -2,11 +2,12 @@ import argparse
 import json
 import sqlite3
 import time
+from collections import Counter
 from types import SimpleNamespace
 
 from hermes_constants import get_hermes_home
 from plugins.experience_ledger import Turn, register
-from plugins.experience_ledger.ledger import database, observe_skill, record
+from plugins.experience_ledger.ledger import database, observe_skill, patterns, record
 from plugins.experience_ledger import automation
 from plugins.experience_ledger.attention import attention
 
@@ -14,14 +15,30 @@ from plugins.experience_ledger.attention import attention
 def test_recommendation_requires_independent_sessions_and_no_active_change():
     home = get_hermes_home()
     for _ in range(3):
-        record(home, Turn("first", calls=3, errors=2), "completed", 1)
+        record(home, Turn("first", calls=3, errors=2, failures=Counter(timeout=2)), "completed", 1)
     assert "tools" not in {row["id"] for row in attention()}
-    record(home, Turn("other", calls=3, errors=2), "interrupted", 1)
+    other = Turn("other", calls=3, errors=2, failures=Counter(timeout=2))
+    record(home, other, "interrupted", 1)
     assert "tools" not in {row["id"] for row in attention()}
-    record(home, Turn("other", calls=3, errors=2), "completed", 1)
-    assert "tools" in {row["id"] for row in attention()}
+    record(home, other, "completed", 1)
+    reminder, = [row for row in attention() if row["id"] == "tools"]
+    assert reminder["command"] == "hermes improve patterns"
+    finding, = patterns(home)["findings"]
+    assert finding["signal"] == "tool_timeout" and "timeout" in reminder["message"]
     with database(home) as conn:
         assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='hypotheses'").fetchone()
+        conn.execute("UPDATE turns SET recorded=recorded-604801 WHERE session_tag='other'")
+    assert "tools" not in {row["id"] for row in attention()}
+
+
+def test_unrelated_failures_do_not_point_to_an_empty_patterns_report():
+    home = get_hermes_home()
+    for group, cause in (("a", "timeout"), ("b", "approval"), ("c", "arguments")):
+        for counts in (Counter(execution=2), Counter(unknown=2), Counter(timeout=1, approval=1),
+                       Counter({cause: 2}), Counter()):
+            record(home, Turn(group, calls=3, errors=2, failures=counts), "completed", 1)
+    assert patterns(home)["findings"] == []
+    assert "tools" not in {row["id"] for row in attention()}
 
 
 def test_read_only_digest_and_threshold():
@@ -114,6 +131,7 @@ def test_pre_inference_digest_does_not_migrate_ledger():
     record(home, Turn("legacy", calls=2), "completed", 1)
     with database(home) as conn:
         conn.execute("DROP TABLE inference_turns")
+        conn.execute("DROP TABLE tool_failures")
     assert [item["id"] for item in attention()] == ["coding"]
     with sqlite3.connect(home / "experience-ledger" / "turns.sqlite3") as conn:
-        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='inference_turns'").fetchone()
+        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name IN ('inference_turns','tool_failures')").fetchone()
