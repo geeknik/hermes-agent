@@ -35,6 +35,19 @@ all tool calls, repeated read rates use successful reads, and verified rates
 use only operator-reviewed turns. Test exits are separate from human verdicts.
 Rates are fractions. A missing denominator gives `null`.
 
+`hermes improve observations` shows an automatic `check_grade` for each turn.
+The weekly report counts turns by grade under `check_grades`. Start with
+`nonzero_exit` when looking for checks to investigate. A `zero_exit` means
+the runner exited cleanly. It cannot establish coverage or task correctness.
+Only operator verdicts count toward benchmark readiness and verified rates.
+
+Grading requires a completed turn whose last observed tool other than a file
+read was a direct foreground test command with simple positional arguments
+or `-q` / `-v`. Mixed test exits, later edits and older observations without
+ordering evidence stay `ungraded`. A tool error or nonzero command anywhere
+in the turn prevents a zero grade. Grades expire with their observations.
+No command text or output is saved.
+
 Use `hermes improve weekly --skill example` to filter skill totals by exact
 name. The current and previous windows keep profile-wide coding totals. Skill activity starts when a
 process loads this version of the plugin. Each observed load counts as one use,

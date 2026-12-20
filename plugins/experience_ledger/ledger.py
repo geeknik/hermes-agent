@@ -63,6 +63,9 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
             lean.ensure_table(conn)
             inference.ensure_table(conn)
             evidence.ensure_table(conn)
+            conn.execute("CREATE TABLE IF NOT EXISTS check_grades ("
+                         "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
+                         "grade TEXT NOT NULL CHECK (grade IN ('zero_exit', 'nonzero_exit')))")
             conn.execute("CREATE TABLE IF NOT EXISTS skill_turns ("
                          "turn_id INTEGER REFERENCES turns(id) ON DELETE CASCADE, tag BLOB NOT NULL,"
                          "PRIMARY KEY(tag, turn_id))")
@@ -91,6 +94,8 @@ def record(home, turn, state, elapsed_ms):
         number = inserted.lastrowid
         if number is None:
             raise sqlite3.IntegrityError("Missing observation ID")
+        if state == "completed" and (grade := turn.check_grade()):
+            conn.execute("INSERT INTO check_grades(turn_id, grade) VALUES (?, ?)", (number, grade))
         evidence.save(conn, number, turn.failures)
         for name in turn.loaded_skills:
             conn.execute("INSERT INTO skill_turns VALUES (?, ?)", (number, _skill_tag(conn, name)))
@@ -182,7 +187,8 @@ def observations(home: Path, number: int | None = None) -> list[dict]:
             " edits, command_failures, test_passes, test_failures, requests, metered, tokens, elapsed_ms,"
             " checks_zero_exit, checks_nonzero_exit, builds_zero_exit, builds_nonzero_exit, axiom_reports,"
             " sorry_checks, proof, timed_responses, api_ms, streamed_samples, first_chunk_ms, cache_samples,"
-            " prompt_tokens, cache_read_tokens, positive_usage FROM turns"
+            " prompt_tokens, cache_read_tokens, positive_usage, coalesce(grade, 'ungraded') check_grade FROM turns"
+            " LEFT JOIN check_grades ON turns.id = check_grades.turn_id"
             " LEFT JOIN lean_turns ON turns.id = lean_turns.turn_id"
             " LEFT JOIN inference_turns ON turns.id = inference_turns.turn_id"
             " WHERE (? IS NULL OR id = ?) ORDER BY id DESC LIMIT 20", (number, number),
@@ -267,13 +273,24 @@ def _benchmark(home, args):
         return inference.benchmark(conn, args.pair)
 
 
+def _weekly_report(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dict:
+    report = _week(conn, end, tag)
+    grades = {"zero_exit": 0, "nonzero_exit": 0, "ungraded": 0}
+    grades.update(conn.execute(
+        "SELECT coalesce(grade, 'ungraded'), count(*) FROM turns"
+        " LEFT JOIN check_grades ON turns.id = check_grades.turn_id"
+        " WHERE recorded > ? AND recorded <= ? GROUP BY grade", (end - _WEEK, end),
+    ))
+    return {**report, "check_grades": grades}
+
+
 def _weekly(home: Path, args) -> dict:
     with database(home) as conn:
         end = int(time.time())
         tag = _skill_tag(conn, args.skill) if args.skill is not None else None
-        return {"skill_filter": args.skill, "current": _week(conn, end, tag),
+        return {"skill_filter": args.skill, "current": _weekly_report(conn, end, tag),
                 "revision": evidence.revision(conn, tag, end - 2 * _WEEK, end) if tag else None,
-                "previous": _week(conn, end - _WEEK, tag)}
+                "previous": _weekly_report(conn, end - _WEEK, tag)}
 
 
 def setup_parser(parser):

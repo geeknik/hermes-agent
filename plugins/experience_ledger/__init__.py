@@ -43,6 +43,7 @@ class Turn:
     command_failures: int = 0
     test_passes: int = 0
     test_failures: int = 0
+    last_check: bool = False
     requests: int = 0
     metered: int = 0
     tokens: int = 0
@@ -70,8 +71,9 @@ class Turn:
             return
         # Even a failed command or an unfamiliar tool may have modified files.
         self.shadow.previous.clear()
+        self.last_check = False
         if name == "terminal" and args.get("background", False) is False:
-            self.command(args.get("command"), result)
+            self.command(args.get("command"), result, status)
         if status == "ok" and name in ("patch", "write_file"):
             self.edits += 1
 
@@ -96,7 +98,7 @@ class Turn:
             supported = len(args) <= 3 and args.keys() <= {"path", "offset", "limit"}
             self.shadow.observe(window, self.requests, result if supported else None)
 
-    def command(self, command: object, result: object) -> None:
+    def command(self, command: object, result: object, status: str) -> None:
         foreground = _foreground_result(result)
         if foreground is None:
             return
@@ -107,12 +109,29 @@ class Turn:
         if not isinstance(command, str) or len(command) > 4096:
             return
         self.lean.observe(command, code, output)
-        if re.fullmatch(
-            r"(?:(?:python3? -m )?pytest|(?:[.]/)?scripts/run_tests[.]sh|just test|cargo test|go test|npm test)"
+        runner = re.fullmatch(
+            r"((?:python3? -m )?pytest|(?:[.]/)?scripts/run_tests[.]sh|just test|cargo test|go test|npm test)"
             r"(?: +[a-zA-Z0-9_./:=@+-]+)* *", command,
-        ):
+        )
+        if runner:
             self.test_passes += int(code == 0)
             self.test_failures += int(code != 0)
+            # Keep historical counters broad. Grade only ordinary test runs,
+            # excluding discovery, help, dry runs and ambiguous tool statuses.
+            options = command[runner.end(1):].split()
+            self.last_check = (
+                0 <= code < 124 and status in (("ok", "error") if code else ("ok",))
+                and all(arg in {"-q", "-v"} or not arg.startswith(("-", "@")) for arg in options)
+            )
+
+    def check_grade(self) -> str | None:
+        if not self.last_check or (self.test_passes and self.test_failures):
+            return None
+        if self.test_failures:
+            return "nonzero_exit"
+        if self.test_passes and not self.errors and not self.command_failures:
+            return "zero_exit"
+        return None
 
 
 def _foreground_result(result: object) -> tuple[int, object] | None:
