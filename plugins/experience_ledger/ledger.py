@@ -77,6 +77,9 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
             conn.execute("CREATE TABLE IF NOT EXISTS test_output ("
                          "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
                          "signal TEXT NOT NULL CHECK (signal IN ('none', 'pass_seen', 'failure_seen', 'mixed')))")
+            conn.execute("CREATE TABLE IF NOT EXISTS wrapper_status ("
+                         "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
+                         "hint TEXT NOT NULL CHECK (hint IN ('none', 'zero_seen', 'nonzero_seen', 'mixed')))")
             conn.execute("CREATE TABLE IF NOT EXISTS skill_turns ("
                          "turn_id INTEGER REFERENCES turns(id) ON DELETE CASCADE, tag BLOB NOT NULL,"
                          "PRIMARY KEY(tag, turn_id))")
@@ -113,6 +116,7 @@ def record(home, turn, state, elapsed_ms):
                     conn.execute("INSERT INTO check_kinds VALUES (?, ?)", (number, turn.check_kind))
             conn.execute("INSERT INTO check_coverage(turn_id, reason) VALUES (?, ?)", (number, reason))
             conn.execute("INSERT INTO test_output(turn_id, signal) VALUES (?, ?)", (number, turn.test_output))
+            conn.execute("INSERT INTO wrapper_status(turn_id, hint) VALUES (?, ?)", (number, turn.wrapper_status))
         evidence.save(conn, number, turn.failures)
         for name in turn.loaded_skills:
             conn.execute("INSERT INTO skill_turns VALUES (?, ?)", (number, _skill_tag(conn, name)))
@@ -206,7 +210,9 @@ def observations(home: Path, number: int | None = None) -> list[dict]:
             " sorry_checks, proof, timed_responses, api_ms, streamed_samples, first_chunk_ms, cache_samples,"
             " prompt_tokens, cache_read_tokens, positive_usage, coalesce(grade, 'ungraded') check_grade,"
             " CASE WHEN grade IS NOT NULL THEN coalesce(kind, 'test') END check_kind,"
-            " signal AS test_output FROM turns LEFT JOIN test_output ON turns.id = test_output.turn_id"
+            " hint AS wrapper_status, signal AS test_output FROM turns"
+            " LEFT JOIN test_output ON turns.id = test_output.turn_id"
+            " LEFT JOIN wrapper_status ON turns.id = wrapper_status.turn_id"
             " LEFT JOIN check_grades ON turns.id = check_grades.turn_id"
             " LEFT JOIN check_kinds ON turns.id = check_kinds.turn_id"
             " LEFT JOIN lean_turns ON turns.id = lean_turns.turn_id"
@@ -324,6 +330,18 @@ def _output_summary(conn: sqlite3.Connection, end: int) -> dict:
     return {key: int(row[key]) for key in row.keys()}
 
 
+def _wrapper_summary(conn: sqlite3.Connection, end: int) -> dict:
+    row = conn.execute(
+        "SELECT count(*) completed, total(hint = 'zero_seen') zero_seen,"
+        " total(hint = 'nonzero_seen') nonzero_seen, total(hint = 'mixed') mixed,"
+        " total(hint != 'none' AND grade IS NULL) additional_ungraded"
+        " FROM turns JOIN wrapper_status ON turns.id = wrapper_status.turn_id"
+        " LEFT JOIN check_grades ON turns.id = check_grades.turn_id"
+        " WHERE recorded > ? AND recorded <= ?", (end - _WEEK, end),
+    ).fetchone()
+    return {key: int(row[key]) for key in row.keys()}
+
+
 def _weekly_report(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dict:
     report = _week(conn, end, tag)
     grades = {"zero_exit": 0, "nonzero_exit": 0, "ungraded": 0}
@@ -339,7 +357,7 @@ def _weekly_report(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dic
         " WHERE recorded > ? AND recorded <= ? GROUP BY kind", (end - _WEEK, end),
     ))
     return {**report, "check_kinds": kinds, "check_grades": grades, "check_coverage": _check_coverage(conn, end),
-            "test_output": _output_summary(conn, end)}
+            "test_output": _output_summary(conn, end), "wrapper_status": _wrapper_summary(conn, end)}
 
 
 def _weekly(home: Path, args) -> dict:

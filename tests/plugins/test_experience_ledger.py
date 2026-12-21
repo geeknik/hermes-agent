@@ -195,6 +195,43 @@ def test_ambiguous_checks_stay_ungraded(case):
     assert observations(home)[0]["check_grade"] == "ungraded"
 
 
+def test_wrapper_status_is_a_hint_only_and_expires_with_the_turn():
+    home = get_hermes_home()
+    observer = Observer()
+    for codes in ((0,), (1,), (0, 1)):
+        observer.begin(turn_id="wrapper")
+        for code in codes:
+            command = 'cd ./private && lake env lean Main.lean 2>&1 | head -30; echo "EXIT=${PIPESTATUS[0]}"'
+            observer.tool(turn_id="wrapper", tool_name="terminal", status="ok", args={"command": command},
+                          result=json.dumps({"exit_code": 0, "output": f"private-note\nEXIT={code}\n"}))
+        observer.end(turn_id="wrapper", completed=True)
+    rows = observations(home)
+    assert [r["wrapper_status"] for r in rows] == ["mixed", "nonzero_seen", "zero_seen"]
+    assert all(r["check_grade"] == "ungraded" and r["verdict"] == "unrated" for r in rows)
+    assert ledger._weekly(home, SimpleNamespace(skill=None))["current"]["wrapper_status"] == {
+        "completed": 3, "zero_seen": 1, "nonzero_seen": 1, "mixed": 1, "additional_ungraded": 3,
+    }
+    assert b"private-note" not in (home / "experience-ledger" / "turns.sqlite3").read_bytes()
+    with database(home) as conn:
+        conn.execute("DELETE FROM turns")
+        assert not conn.execute("SELECT 1 FROM wrapper_status").fetchone()
+
+
+def test_wrapper_status_requires_an_unambiguous_marker_and_finished_foreground_shell():
+    cmd = 'pytest | tail -n 2; echo RC=${PIPESTATUS[0]}'
+    for command, output in ((cmd, "RC=0\nmore"), (cmd, "RC=1\nRC=0"), (cmd, "RC=124"),
+                            (cmd, "EXIT=0"), (cmd.replace("[0]", "[1]"), "RC=0"),
+                            (cmd.replace("pytest", "echo pytest"), "RC=0"),
+                            (cmd.replace(" |", "; true |"), "RC=0"), (cmd, "x" * 131072 + "\nRC=0")):
+        turn = Turn("group")
+        turn.tool("terminal", {"command": command}, "ok", {"exit_code": 0, "output": output}, 1)
+        assert turn.wrapper_status == "none"
+    for extra in ({"session_id": "job"}, {"exit_code": 1}):
+        turn = Turn("group")
+        turn.tool("terminal", {"command": cmd}, "ok", {"exit_code": 0, "output": "RC=0", **extra}, 1)
+        assert turn.wrapper_status == "none"
+
+
 def test_pipeline_output_supplements_but_never_grades_or_reviews():
     home = get_hermes_home()
     observer = Observer()

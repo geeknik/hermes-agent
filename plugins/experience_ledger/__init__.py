@@ -56,6 +56,7 @@ class Turn:
     check_exits: set[bool] = field(default_factory=set)
     check_skip: str | None = "no_runner_observed"
     test_output: str = "none"
+    wrapper_status: str = "none"
     requests: int = 0
     metered: int = 0
     tokens: int = 0
@@ -126,6 +127,8 @@ class Turn:
         # can report an unrelated exit status.
         if not isinstance(command, str) or len(command) > 4096:
             return
+        if code == 0 and status == "ok" and "PIPESTATUS" in command:
+            self.wrapper_status = runner_output.wrapper_status(self.wrapper_status, command, output)
         kind = self.lean.observe(command, code, output)
         self.test_output = runner_output.observe(self.test_output, command, output)
         runner = re.fullmatch(

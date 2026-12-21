@@ -57,6 +57,18 @@ signals never change grades, human verdicts, benchmark decisions or replay
 permissions. The collector stores only the category, which expires with
 the turn.
 
+`wrapper_status` tracks a separate hint for simple Bash pipelines such as
+`pytest | tail -n 20; echo "EXIT=${PIPESTATUS[0]}"`. The collector accepts a
+recognized check piped to `head` or `tail` when the foreground shell exits
+cleanly and one matching label ends the output with a code from 0 through 123.
+Observations show `zero_seen`, `nonzero_seen`, `mixed` or `none`. Older and
+unfinished turns show `null`. Weekly counts use the same definitions as
+`test_output`. A turn can appear in both sections.
+
+Treat this as printed text only. A preceding `cd` can fail, a timeout wrapper
+can supply the status, and output can be forged. Hermes saves only the
+category until the turn expires. It never grades a check from this hint.
+
 Use `check_coverage` in each weekly window to measure how often the grader
 has usable evidence. Only completed coding turns recorded by a collector
 with coverage tracking enter the denominator. Older clients can still add

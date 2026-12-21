@@ -20,6 +20,34 @@ _VITEST = re.compile(r"Test Files +(.+) \(([0-9]{1,9})\)")
 _TESTS = re.compile(r"Tests +(.+) \(([0-9]{1,9})\)")
 
 
+_PIPELINE = re.compile(
+    r"(?:cd [\w./~-]+ && )?(?:timeout [1-9][0-9]{0,5}s? )?"
+    r"(?:(?:python3? -m )?pytest|python3? -m (?:unittest|py_compile)|go test|cargo (?:test|check|build)"
+    r"|npm test|ruff check|mypy|tsc --noEmit|lake build|(?:lake env )?lean)"
+    r"(?: +[\w./:=@+-]+)*(?: 2>&1)? *\| *(?:head|tail)(?: (?:-n )?-?[0-9]{1,5})?"
+    r"(?:; *|\n)echo +(?P<quote>\"?)(?P<label>(?:EXIT|exit|RC|rc|status|STATUS|LEAN_EXIT)(?:=|: ?| ))"
+    r"\$\{PIPESTATUS\[0\]\}(?P=quote)", re.ASCII,
+)
+
+
+def wrapper_status(current: str, command: str, output: object) -> str:
+    """A printed Bash status is untrusted, even when the final echo succeeded."""
+    if current == "mixed" or not isinstance(output, str) or len(output) > 131072 or len(command) > 4096:
+        return current
+    match = _PIPELINE.fullmatch(command)
+    if not match:
+        return current
+    label = match["label"]
+    last = output.removesuffix("\n").removesuffix("\r").rsplit("\n", 1)[-1]
+    if not last.startswith(label) or output.count(label) != 1:
+        return current
+    code = last[len(label):]
+    if not re.fullmatch(r"0|[1-9][0-9]{0,2}", code) or int(code) >= 124:
+        return current
+    hint = "zero_seen" if code == "0" else "nonzero_seen"
+    return hint if current in ("none", hint) else "mixed"
+
+
 def _vitest_summary(match: re.Match) -> str | None:
     counts = {}
     for part in match[1].split(" | "):
