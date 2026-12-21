@@ -150,11 +150,22 @@ differ, so these observations alone cannot establish an improvement.
 * Tokens per verified task must change by at least 20%, with complete usage
   for reviewed turns and at least five verified tasks in each week.
 
-After 20 fully timed and metered eligible turns, a separate reminder points
-to `hermes improve readiness`. It counts up to 5,000 recent turns within
-30 days and lists up to 20 local IDs per review group. Interrupted turns
-are excluded. You still need to review outcomes and confirm ten matched
-pairs across at least two projects. Neither reminder runs a benchmark,
+After 20 eligible turns with complete timing and usage data, `/attention`
+points to `hermes improve review`. Run it in an interactive terminal to see
+up to 20 recent unrated turns with UTC timestamps, edits, tool errors and
+final check grades. Only rate work you recognize and have independently
+checked. Enter a displayed ID followed by `verified`, `needs_correction` or
+`rejected`. Press Enter to cancel. Each invocation records at most one
+verdict. A correction or rejection can stop a rollout linked to that turn.
+
+The guided review rejects stale selections already rated in another terminal.
+Only completed turns can be marked verified here. Use the explicit
+`hermes improve review NUMBER VERDICT` form to change an existing rating.
+
+After 20 reviews the reminder points to `hermes improve readiness`. It counts
+up to 5,000 recent turns within 30 days and lists up to 20 local IDs per
+review group. Interrupted turns are excluded. You still need to confirm ten
+matched pairs across at least two projects. Neither reminder runs a benchmark,
 authorizes spending, or changes settings.
 
 ### Compare matched tasks

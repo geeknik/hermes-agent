@@ -221,11 +221,17 @@ def observations(home: Path, number: int | None = None) -> list[dict]:
         )]
 
 
-def rate(home: Path, number: int, verdict: str) -> dict:
+def rate(home: Path, number: int, verdict: str, *, unrated_only: bool = False) -> dict:
     if verdict not in _VERDICTS or not 0 < number < 2**63:
         raise ValueError("Invalid review")
     with database(home) as conn:
-        if not conn.execute("UPDATE turns SET verdict = ? WHERE id = ?", (verdict, number)).rowcount:
+        updated = conn.execute(
+            "UPDATE turns SET verdict = ? WHERE id = ? AND (? = 0 OR verdict = 'unrated')",
+            (verdict, number, unrated_only),
+        )
+        if not updated.rowcount:
+            if unrated_only:
+                raise TrialError("Observation changed or expired. Review the current list again.")
             raise ValueError("Unknown or expired observation")
         rollout.review(conn, number, verdict)
     return {"id": number, "verdict": verdict}
@@ -411,9 +417,9 @@ def setup_parser(parser):
     trial.add_argument("hypothesis_id")
     for field in fields(Trial):
         trial.add_argument("--" + field.name.replace("_", "-"), required=True, type=int)
-    review = actions.add_parser("review", help="Record an operator assessment for one turn")
-    review.add_argument("number", type=int)
-    review.add_argument("verdict", choices=_VERDICTS)
+    review = actions.add_parser("review", help="Choose a measured turn or rate a specific observation")
+    review.add_argument("number", type=int, nargs="?")
+    review.add_argument("verdict", choices=_VERDICTS, nargs="?")
     proof = actions.add_parser("proof", help="Assess proof completion for one observed Lean turn")
     proof.add_argument("number", type=int)
     proof.add_argument("rating", choices=lean.PROOF_RATINGS)
@@ -434,9 +440,63 @@ def _record_result(home, args):
         return evaluate(conn, args.hypothesis_id, trial)
 
 
+def _review_candidates(home: Path) -> dict[str, sqlite3.Row]:
+    candidates = {}
+    with database(home) as conn:
+        info = inference.readiness(conn, int(time.time()))
+        for number in info["recent_unrated_ids"]:
+            row = conn.execute(
+                "SELECT datetime(recorded, 'unixepoch') utc, state, edits, errors, kind, grade"
+                " FROM turns LEFT JOIN check_grades ON id = check_grades.turn_id"
+                " LEFT JOIN check_kinds ON id = check_kinds.turn_id WHERE id = ? AND verdict = 'unrated'",
+                (number,),
+            ).fetchone()
+            if row and row["state"] in ("completed", "failed", "incomplete"):
+                candidates[str(number)] = row
+    return candidates
+
+
+def _guided_review(home: Path) -> dict:
+    if not sys.stderr.isatty():
+        raise SystemExit("Review requires a visible interactive prompt")
+    candidates = _review_candidates(home)
+    if not candidates:
+        return {"state": "empty", "message": "No measured turns awaiting review."}
+
+    # Do not hold a ledger transaction while the operator checks the work.
+    print("     ID  Recorded (UTC)       State        Edits  Errors  Final check", file=sys.stderr)
+    for key, row in candidates.items():
+        check = "ungraded"
+        if row["grade"] in ("zero_exit", "nonzero_exit"):
+            kind = row["kind"] if row["kind"] in ("build", "lint", "typecheck", "compile") else "test"
+            check = f"{kind} {row['grade']}"
+        print(f"{key:>7}  {row['utc']}  {row['state']:<11}  {int(row['edits']):>4}  "
+              f"{int(row['errors']):>6}  {check}", file=sys.stderr)
+    print("Only rate work you recognize and have checked. A correction or rejection can stop a rollout.",
+          file=sys.stderr)
+    print("Enter ID and verdict (verified, needs_correction, rejected) or press Enter to cancel > ",
+          file=sys.stderr, end="", flush=True)
+    try:
+        choice = input().split()
+    except (EOFError, KeyboardInterrupt):
+        choice = []
+    if not choice:
+        return {"state": "cancelled"}
+    if len(choice) != 2 or choice[0] not in candidates or choice[1] not in _VERDICTS or choice[1] == "unrated":
+        raise SystemExit("Use a displayed ID and verdict. No change made.")
+    key, verdict = choice
+    if verdict == "verified" and candidates[key]["state"] != "completed":
+        raise SystemExit("Only completed turns can be verified here.")
+    return rate(home, int(key), verdict, unrated_only=True)
+
+
 def _review(home, args):
     if not sys.stdin.isatty():
         raise SystemExit("Review requires an interactive terminal")
+    if args.number is None:
+        return _guided_review(home)
+    if args.verdict is None:
+        raise SystemExit("Supply both NUMBER and VERDICT, or omit both for guided review.")
     return rate(home, args.number, args.verdict)
 
 

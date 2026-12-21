@@ -96,10 +96,11 @@ def _benchmark(info: dict):
     if total < 2 * pairs:
         return
     if reviewed < 2 * pairs:
-        message = f"{total} measured turns, {reviewed} reviewed. Review outcomes before matching tasks."
+        message = f"{total} measured turns, {reviewed} reviewed. Choose a turn to review in your terminal."
+        yield _item("benchmark", message, "review", True)
     else:
         message = f"{reviewed} reviewed turns. Confirm {pairs} matched task pairs across {projects} projects before benchmarking."
-    yield _item("benchmark", message, "readiness", True)
+        yield _item("benchmark", message, "readiness", True)
 
 
 def _advice(conn: sqlite3.Connection):

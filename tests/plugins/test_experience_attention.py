@@ -1,9 +1,12 @@
 import argparse
 import json
 import sqlite3
+import sys
 import time
 from collections import Counter
 from types import SimpleNamespace
+
+import pytest
 
 from hermes_constants import get_hermes_home
 from plugins.experience_ledger import Turn, register
@@ -139,11 +142,12 @@ def test_benchmark_readiness_requires_complete_distinct_turns(capsys):
     assert "benchmark" not in {item["id"] for item in attention()}
     record(home, _metered_turn("last", 1), "completed", 1)
     row = next(item for item in attention() if item["id"] == "benchmark")
-    assert row["weekly"] and row["command"] == "hermes improve readiness"
+    assert row["weekly"] and row["command"] == "hermes improve review"
     assert "20" in row["message"] and "review" in row["message"].lower()
     with database(home) as conn:
         conn.execute("UPDATE turns SET verdict='verified'")
     row = next(item for item in attention() if item["id"] == "benchmark")
+    assert row["command"] == "hermes improve readiness"
     assert "confirm" in row["message"].lower() and "2 projects" in row["message"]
     cli = {}
     register(SimpleNamespace(register_hook=lambda *args: None, register_cli_command=cli.update))
@@ -157,6 +161,63 @@ def test_benchmark_readiness_requires_complete_distinct_turns(capsys):
     with database(home) as conn:
         conn.execute("UPDATE turns SET recorded=?", (int(time.time()) - 30 * 86400 - 1,))
     assert "benchmark" not in {item["id"] for item in attention()}
+
+
+def test_guided_review_only_rates_a_displayed_turn(monkeypatch, capsys):
+    home = get_hermes_home()
+    turn = _metered_turn("hidden-session", 1)
+    turn.tool("terminal", {"command": "ruff check private"}, "ok", {"exit_code": 0}, 1)
+    record(home, turn, "completed", 1)
+    record(home, Turn("not-measured"), "completed", 1)
+    cli = {}
+    register(SimpleNamespace(register_hook=lambda *args: None, register_cli_command=cli.update))
+    parser = argparse.ArgumentParser()
+    cli["setup_fn"](parser)
+
+    def review():
+        cli["handler_fn"](parser.parse_args(["review"]))
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    with pytest.raises(SystemExit, match="interactive"):
+        review()
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda: "")
+    review()
+    output = capsys.readouterr()
+    assert json.loads(output.out)["state"] == "cancelled"
+    assert "lint" in output.err and "zero_exit" in output.err and "UTC" in output.err
+    assert "private" not in output.err and "hidden-session" not in output.err
+    monkeypatch.setattr("builtins.input", lambda: "2 verified")
+    with pytest.raises(SystemExit, match="displayed"):
+        review()
+    monkeypatch.setattr("builtins.input", lambda: "1 needs_correction")
+    review()
+    assert json.loads(capsys.readouterr().out) == {"id": 1, "verdict": "needs_correction"}
+    review()
+    assert json.loads(capsys.readouterr().out)["state"] == "empty"
+
+
+def test_guided_review_preserves_concurrent_verdict(monkeypatch):
+    home = get_hermes_home()
+    record(home, _metered_turn("group", 1), "completed", 1)
+    cli = {}
+    register(SimpleNamespace(register_hook=lambda *args: None, register_cli_command=cli.update))
+    parser = argparse.ArgumentParser()
+    cli["setup_fn"](parser)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+
+    def concurrent_review():
+        with database(home) as conn:
+            conn.execute("UPDATE turns SET verdict='rejected'")
+        return "1 verified"
+
+    monkeypatch.setattr("builtins.input", concurrent_review)
+    with pytest.raises(SystemExit, match="changed"):
+        cli["handler_fn"](parser.parse_args(["review"]))
+    with database(home) as conn:
+        assert conn.execute("SELECT verdict FROM turns").fetchone()[0] == "rejected"
 
 
 def test_pre_inference_digest_does_not_migrate_ledger():
