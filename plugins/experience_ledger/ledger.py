@@ -447,13 +447,51 @@ def _review_candidates(home: Path) -> dict[str, sqlite3.Row]:
         for number in info["recent_unrated_ids"]:
             row = conn.execute(
                 "SELECT datetime(recorded, 'unixepoch') utc, state, edits, errors, kind, grade"
+                ", session_tag, calls, reads, repeats, elapsed_ms, requests, command_failures,"
+                " test_passes, test_failures, signal, hint"
                 " FROM turns LEFT JOIN check_grades ON id = check_grades.turn_id"
-                " LEFT JOIN check_kinds ON id = check_kinds.turn_id WHERE id = ? AND verdict = 'unrated'",
+                " LEFT JOIN check_kinds ON id = check_kinds.turn_id"
+                " LEFT JOIN test_output ON id = test_output.turn_id"
+                " LEFT JOIN wrapper_status ON id = wrapper_status.turn_id"
+                " WHERE id = ? AND verdict = 'unrated'",
                 (number,),
             ).fetchone()
             if row and row["state"] in ("completed", "failed", "incomplete"):
                 candidates[str(number)] = row
     return candidates
+
+
+def _inspect_review(home: Path, key: str, row: sqlite3.Row) -> None:
+    with database(home) as conn:
+        counts = dict(conn.execute(
+            "SELECT cause, hits FROM tool_failures WHERE turn_id = ? LIMIT 16", (int(key),)
+        ))
+    causes = [f"{cause} ({int(counts[cause])})" for cause in evidence.CAUSES if cause in counts]
+    print(f"Turn {key} | Model requests {int(row['requests'])} | Repeat reads {int(row['repeats'])} | "
+          f"Nonzero command exits {int(row['command_failures'])}", file=sys.stderr)
+    print(f"Direct test exits | {int(row['test_passes'])} zero | {int(row['test_failures'])} nonzero",
+          file=sys.stderr)
+    if causes:
+        print("Tool errors | " + ", ".join(causes), file=sys.stderr)
+    for label, field, allowed in (
+        ("Test output", "signal", ("pass_seen", "failure_seen", "mixed")),
+        ("Wrapper status", "hint", ("zero_seen", "nonzero_seen", "mixed")),
+    ):
+        if row[field] in allowed:
+            print(f"{label} hint | {row[field]}", file=sys.stderr)
+
+
+def _review_choice(home: Path, candidates: dict[str, sqlite3.Row]) -> list[str]:
+    while True:
+        print("ID to inspect, ID + verdict (verified, needs_correction, rejected), Enter to cancel > ",
+              file=sys.stderr, end="", flush=True)
+        try:
+            choice = input().split()
+        except (EOFError, KeyboardInterrupt):
+            return []
+        if len(choice) != 1 or choice[0] not in candidates:
+            return choice
+        _inspect_review(home, choice[0], candidates[choice[0]])
 
 
 def _guided_review(home: Path) -> dict:
@@ -464,22 +502,21 @@ def _guided_review(home: Path) -> dict:
         return {"state": "empty", "message": "No measured turns awaiting review."}
 
     # Do not hold a ledger transaction while the operator checks the work.
-    print("     ID  Recorded (UTC)       State        Edits  Errors  Final check", file=sys.stderr)
+    groups = {}
+    print("Session letters apply only to this list.", file=sys.stderr)
+    print("    ID S Recorded (UTC)       State       Time Calls Reads Edits Errors Check", file=sys.stderr)
     for key, row in candidates.items():
+        group = groups.setdefault(row["session_tag"], chr(ord("A") + len(groups)))
         check = "ungraded"
         if row["grade"] in ("zero_exit", "nonzero_exit"):
             kind = row["kind"] if row["kind"] in ("build", "lint", "typecheck", "compile") else "test"
             check = f"{kind} {row['grade']}"
-        print(f"{key:>7}  {row['utc']}  {row['state']:<11}  {int(row['edits']):>4}  "
-              f"{int(row['errors']):>6}  {check}", file=sys.stderr)
+        print(f"{key:>6} {group} {row['utc']} {row['state']:<10} {int(row['elapsed_ms']) // 1000:>4}s "
+              f"{int(row['calls']):>5} {int(row['reads']):>5} {int(row['edits']):>5} "
+              f"{int(row['errors']):>6} {check}", file=sys.stderr)
     print("Only rate work you recognize and have checked. A correction or rejection can stop a rollout.",
           file=sys.stderr)
-    print("Enter ID and verdict (verified, needs_correction, rejected) or press Enter to cancel > ",
-          file=sys.stderr, end="", flush=True)
-    try:
-        choice = input().split()
-    except (EOFError, KeyboardInterrupt):
-        choice = []
+    choice = _review_choice(home, candidates)
     if not choice:
         return {"state": "cancelled"}
     if len(choice) != 2 or choice[0] not in candidates or choice[1] not in _VERDICTS or choice[1] == "unrated":

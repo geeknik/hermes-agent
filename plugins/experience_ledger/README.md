@@ -152,9 +152,18 @@ differ, so these observations alone cannot establish an improvement.
 
 After 20 eligible turns with complete timing and usage data, `/attention`
 points to `hermes improve review`. Run it in an interactive terminal to see
-up to 20 recent unrated turns with UTC timestamps, edits, tool errors and
-final check grades. Only rate work you recognize and have independently
-checked. Enter a displayed ID followed by `verified`, `needs_correction` or
+up to 20 recent unrated turns with UTC timestamps, duration, tool calls,
+reads, edits, tool errors and final check grades. Matching letters in the
+`S` column group turns from the same anonymous session within this list.
+Letters can change when you reopen the list.
+
+Enter a displayed ID alone to inspect model request counts, repeat reads,
+nonzero command exits, direct test results, tool error categories and any
+output hints. You can inspect several turns before deciding. The ledger
+shows activity without revealing commands, prompts, paths or session IDs.
+It cannot tell you what the user requested or whether the work succeeded.
+
+Only rate work you recognize and have independently checked. Enter a displayed ID followed by `verified`, `needs_correction` or
 `rejected`. Press Enter to cancel. Each invocation records at most one
 verdict. A correction or rejection can stop a rollout linked to that turn.
 

@@ -198,6 +198,35 @@ def test_guided_review_only_rates_a_displayed_turn(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["state"] == "empty"
 
 
+def test_review_inspection_groups_turns_without_exposing_session_or_tool_data(monkeypatch, capsys):
+    home = get_hermes_home()
+    for group in ("hidden", "other-private", "hidden"):
+        turn = _metered_turn(group, 2)
+        turn.tool("read_file", {"path": "private.py"}, "ok", {}, 1)
+        turn.tool("terminal", {"command": "pytest"}, "error", {"exit_code": 1, "output": "private"}, 1)
+        record(home, turn, "completed", 73000)
+    with database(home) as conn:
+        conn.execute("INSERT INTO tool_failures VALUES (3, 'private', 42)")
+    cli = {}
+    register(SimpleNamespace(register_hook=lambda *args: None, register_cli_command=cli.update))
+    parser = argparse.ArgumentParser()
+    cli["setup_fn"](parser)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    answers = iter(["3", ""])
+    monkeypatch.setattr("builtins.input", lambda: next(answers))
+    cli["handler_fn"](parser.parse_args(["review"]))
+    output = capsys.readouterr()
+    assert json.loads(output.out)["state"] == "cancelled"
+    rows = [line.split() for line in output.err.splitlines() if "nonzero_exit" in line]
+    assert [row[:2] for row in rows] == [["3", "A"], ["2", "B"], ["1", "A"]]
+    assert "73s" in output.err and "Reads" in output.err
+    assert "execution (1)" in output.err and "1 nonzero" in output.err
+    assert "private" not in output.err and "hidden" not in output.err
+    with database(home) as conn:
+        assert conn.execute("SELECT count(*) FROM turns WHERE verdict='unrated'").fetchone()[0] == 3
+
+
 def test_guided_review_preserves_concurrent_verdict(monkeypatch):
     home = get_hermes_home()
     record(home, _metered_turn("group", 1), "completed", 1)
