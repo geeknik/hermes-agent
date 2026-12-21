@@ -60,6 +60,39 @@ def test_read_only_digest_and_threshold():
         assert automation.status(conn)["last_attempt"] is None
 
 
+def test_later_idle_check_preserves_failed_attempt_as_weekly_history():
+    home = get_hermes_home()
+    with database(home) as conn:
+        automation.status(conn)
+        conn.execute("UPDATE automation SET attempted=1797523252, outcome='failed', "
+                     "checked=1797782452, decision='no_eligible_work'")
+        status = automation.status(conn)
+        assert status["last_attempt_utc"] == "2026-12-17T16:00:52Z"
+        assert status["last_check_utc"] == "2026-12-20T16:00:52Z"
+        assert status["outcome"] == "failed" and status["replays_remaining"] == 0
+        conn.execute("DROP TABLE scheduled_attempt")
+    item, = [r for r in attention() if r["id"] == "replay"]
+    assert item["weekly"] and "no eligible work" in item["message"]
+    assert "2026-12-17" in item["message"] and "2026-12-20" in item["message"]
+    assert "authorization" in item["message"] and len(item["message"]) <= 220
+    with database(home) as conn:
+        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='scheduled_attempt'").fetchone()
+
+
+def test_reconciliation_or_unreliable_check_time_keeps_failure_immediate():
+    home = get_hermes_home()
+    for decision, checked in (("reconciled", 120), ("no_eligible_work", 100),
+                              ("no_eligible_work", 2**62), ("private-value", 120)):
+        with database(home) as conn:
+            automation.status(conn)
+            conn.execute("UPDATE automation SET attempted=100, outcome='failed', checked=?, decision=?",
+                         (checked, decision))
+            conn.execute("INSERT OR REPLACE INTO scheduled_attempt VALUES(1, 'id', 1, 'storage')")
+        item, = [r for r in attention() if r["id"] == "replay"]
+        assert not item["weekly"] and "disk space" in item["message"]
+        assert "private-value" not in item["message"]
+
+
 def test_skill_edits_and_loads_are_independent_counts():
     observe_skill("patched", "alpha")
     assert "1 skill edit, 0 skill loads" in next(row["message"] for row in attention() if row["id"] == "coding")

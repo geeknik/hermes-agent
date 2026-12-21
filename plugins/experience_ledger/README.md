@@ -396,6 +396,10 @@ checks still apply. No real files or conversations are sent to the model.
 - Failed scheduled runs expose a fixed failure category and a suggested check
   in `hermes improve automation` and `/attention`. The ledger retains only the
   latest scheduled attempt, without provider text, prompts or exception details.
+  UTC timestamps distinguish the last attempt from the latest scheduler check.
+  A later check that prepared a plan, waited for evidence or budget, or found
+  no eligible work moves the failure to weekly startup reminders. It remains
+  visible in `/attention`. That check does not demonstrate provider recovery.
   Previous failures without a diagnosis remain unknown. Check possible charges
   before authorizing another replay.
 - `hermes improve automation --allow-one-replay` in a terminal authorizes one

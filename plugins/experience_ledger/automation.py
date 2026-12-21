@@ -1,5 +1,6 @@
 """One scheduled decision per invocation. No background work inside chat sessions."""
 
+from datetime import UTC, datetime
 import hashlib
 import sqlite3
 import time
@@ -63,6 +64,27 @@ def _ensure(conn: sqlite3.Connection) -> None:
     )
 
 
+def _utc(value: object) -> str | None:
+    if not isinstance(value, int) or not 0 < value <= time.time():
+        return None
+    return datetime.fromtimestamp(value, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def timeline(row: sqlite3.Row) -> dict:
+    """A later scheduler decision is independent of the last paid attempt."""
+    attempted = _utc(row["attempted"])
+    checked = _utc(row["checked"])
+    later = None
+    if attempted and checked and checked > attempted:
+        later = {
+            "no_eligible_work": "no eligible work",
+            "prepared": "plan prepared",
+            "awaiting_budget": "awaiting budget",
+            "awaiting_fresh_evidence": "awaiting fresh evidence",
+        }.get(row["decision"])
+    return {"last_check_utc": checked, "last_attempt_utc": attempted, "later_check_without_replay": later}
+
+
 def status(conn: sqlite3.Connection) -> dict:
     _ensure(conn)
     row = conn.execute("SELECT * FROM automation WHERE singleton = 1").fetchone()
@@ -76,6 +98,7 @@ def status(conn: sqlite3.Connection) -> dict:
         "expires_at": issued + _VALID_SECONDS if allowed else None,
         "last_check": row["checked"], "decision": row["decision"], "selected": row["selected"],
         "last_attempt": row["attempted"], "outcome": row["outcome"],
+        **timeline(row),
         **(diagnosis(conn) if row["outcome"] == "failed" else {}),
     }
 

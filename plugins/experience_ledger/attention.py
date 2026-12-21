@@ -108,10 +108,16 @@ def _advice(conn: sqlite3.Connection):
         "('hypotheses','automation','scheduled_attempt','lean_turns','skill_events','inference_turns','tool_failures')"
     )}
     if "automation" in tables:
-        row = conn.execute("SELECT decision, outcome, permit FROM automation WHERE singleton=1").fetchone()
+        row = conn.execute("SELECT * FROM automation WHERE singleton=1").fetchone()
         if row and row["outcome"] == "failed":
             advice = automation.diagnosis(conn)["next_step"] if "scheduled_attempt" in tables else "No diagnosis recorded."
-            yield _item("replay", f"Last scheduled replay failed. {advice} Retry requires authorization.", "automation")
+            times = automation.timeline(row)
+            attempt = times["last_attempt_utc"]
+            later = times["later_check_without_replay"]
+            message = f"Replay failed ({attempt})." if attempt else "Last scheduled replay failed."
+            if later:
+                message += f" Check {times['last_check_utc']} ({later})."
+            yield _item("replay", f"{message} {advice} Retry requires authorization.", "automation", bool(later))
         if row and row["decision"] == "awaiting_budget" and not row["permit"]:
             yield _item("budget", "Replay awaits optional paid authorization. Check the allowance", "automation")
         elif row and row["decision"] == "awaiting_fresh_evidence":
