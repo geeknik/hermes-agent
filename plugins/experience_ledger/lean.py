@@ -27,29 +27,29 @@ class LeanCounts:
     checks_unknown_exit: int = 0
     builds_unknown_exit: int = 0
 
-    def observe(self, command: str, code: int, output: object) -> None:
+    def observe(self, command: str, code: int, output: object) -> str | None:
         prefix = _CD.match(command)
         if prefix:
             command = command[prefix.end():]
         invocation, pipe, output_filter = command.partition(" | ")
         command = invocation.removesuffix(" 2>&1")
         if pipe and not _OUTPUT_FILTER.fullmatch(output_filter):
-            return
+            return None
         # A failed cd can short-circuit the invocation. A filter returns its own status.
         if pipe or (prefix and code):
             self.checks_unknown_exit += int(bool(_CHECK.fullmatch(command)))
             self.builds_unknown_exit += int(bool(_BUILD.fullmatch(command)))
-            return
+            return None
         if _BUILD.fullmatch(command):
             self.builds_zero_exit += int(code == 0)
             self.builds_nonzero_exit += int(code != 0)
-            return
+            return "build"
         if not _CHECK.fullmatch(command):
-            return
+            return None
         self.checks_zero_exit += int(code == 0)
         self.checks_nonzero_exit += int(code != 0)
         if code or not isinstance(output, str) or len(output) > 131072:
-            return
+            return "typecheck"
         # Build logs can replay cached output. Only inspect direct checks.
         sorry = "warning: declaration uses `sorry`" in output
         for line in output.splitlines():
@@ -58,6 +58,7 @@ class LeanCounts:
                 if match[1] and any(item.strip() == "sorryAx" for item in match[1].split(",")):
                     sorry = True
         self.sorry_checks += int(sorry)
+        return "typecheck"
 
     def save(self, conn: sqlite3.Connection, number: int) -> None:
         if self.checks_unknown_exit or self.builds_unknown_exit:

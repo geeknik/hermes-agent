@@ -66,6 +66,10 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
             conn.execute("CREATE TABLE IF NOT EXISTS check_grades ("
                          "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
                          "grade TEXT NOT NULL CHECK (grade IN ('zero_exit', 'nonzero_exit')))")
+            # Existing grades (and concurrent older writers) only describe tests.
+            conn.execute("CREATE TABLE IF NOT EXISTS check_kinds ("
+                         "turn_id INTEGER PRIMARY KEY REFERENCES check_grades(turn_id) ON DELETE CASCADE,"
+                         "kind TEXT NOT NULL CHECK (kind IN ('lint', 'build', 'typecheck', 'compile')))")
             conn.execute("CREATE TABLE IF NOT EXISTS check_coverage ("
                          "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
                          "reason TEXT CHECK (reason IN ('mixed_exits', 'later_tool', 'unsupported_check',"
@@ -105,6 +109,8 @@ def record(home, turn, state, elapsed_ms):
             grade, reason = turn.check_result()
             if grade:
                 conn.execute("INSERT INTO check_grades(turn_id, grade) VALUES (?, ?)", (number, grade))
+                if turn.check_kind != "test":
+                    conn.execute("INSERT INTO check_kinds VALUES (?, ?)", (number, turn.check_kind))
             conn.execute("INSERT INTO check_coverage(turn_id, reason) VALUES (?, ?)", (number, reason))
             conn.execute("INSERT INTO test_output(turn_id, signal) VALUES (?, ?)", (number, turn.test_output))
         evidence.save(conn, number, turn.failures)
@@ -199,8 +205,10 @@ def observations(home: Path, number: int | None = None) -> list[dict]:
             " checks_zero_exit, checks_nonzero_exit, builds_zero_exit, builds_nonzero_exit, axiom_reports,"
             " sorry_checks, proof, timed_responses, api_ms, streamed_samples, first_chunk_ms, cache_samples,"
             " prompt_tokens, cache_read_tokens, positive_usage, coalesce(grade, 'ungraded') check_grade,"
+            " CASE WHEN grade IS NOT NULL THEN coalesce(kind, 'test') END check_kind,"
             " signal AS test_output FROM turns LEFT JOIN test_output ON turns.id = test_output.turn_id"
             " LEFT JOIN check_grades ON turns.id = check_grades.turn_id"
+            " LEFT JOIN check_kinds ON turns.id = check_kinds.turn_id"
             " LEFT JOIN lean_turns ON turns.id = lean_turns.turn_id"
             " LEFT JOIN inference_turns ON turns.id = inference_turns.turn_id"
             " WHERE (? IS NULL OR id = ?) ORDER BY id DESC LIMIT 20", (number, number),
@@ -324,7 +332,13 @@ def _weekly_report(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dic
         " LEFT JOIN check_grades ON turns.id = check_grades.turn_id"
         " WHERE recorded > ? AND recorded <= ? GROUP BY grade", (end - _WEEK, end),
     ))
-    return {**report, "check_grades": grades, "check_coverage": _check_coverage(conn, end),
+    kinds = dict(conn.execute(
+        "SELECT coalesce(kind, 'test'), count(*) FROM turns"
+        " JOIN check_grades ON turns.id = check_grades.turn_id"
+        " LEFT JOIN check_kinds ON turns.id = check_kinds.turn_id"
+        " WHERE recorded > ? AND recorded <= ? GROUP BY kind", (end - _WEEK, end),
+    ))
+    return {**report, "check_kinds": kinds, "check_grades": grades, "check_coverage": _check_coverage(conn, end),
             "test_output": _output_summary(conn, end)}
 
 

@@ -27,7 +27,13 @@ _LOG = logging.getLogger(__name__)
 _MAX_ACTIVE = 128
 _MAX_READS = 512
 _RUNNER_MENTION = re.compile(
-    r"\b(?:pytest|unittest|run_tests\.sh|just test|cargo test|go test|npm test|ctest|make test|vitest|node --test)\b"
+    r"\b(?:pytest|unittest|run_tests\.sh|just test|cargo test|go test|npm test|ctest|make test|vitest|node --test|"
+    r"lake build|lean|cargo build|cargo check|ruff check|mypy|tsc|py_compile)\b"
+)
+_VERIFICATION = re.compile(
+    r"(?P<build>cargo build)|(?P<typecheck>cargo check|tsc --noEmit|mypy(?: +[\w./][\w./-]*)+)"
+    r"|(?P<lint>ruff check(?: +[\w./][\w./-]*)*)"
+    r"|(?P<compile>python3? -m py_compile(?: +[\w./][\w./-]*\.py)+)", re.ASCII,
 )
 _CODING = frozenset({"read_file", "search_files", "write_file", "patch", "terminal", "execute_code"})
 
@@ -46,6 +52,8 @@ class Turn:
     command_failures: int = 0
     test_passes: int = 0
     test_failures: int = 0
+    check_kind: str | None = None
+    check_exits: set[bool] = field(default_factory=set)
     check_skip: str | None = "no_runner_observed"
     test_output: str = "none"
     requests: int = 0
@@ -118,7 +126,7 @@ class Turn:
         # can report an unrelated exit status.
         if not isinstance(command, str) or len(command) > 4096:
             return
-        self.lean.observe(command, code, output)
+        kind = self.lean.observe(command, code, output)
         self.test_output = runner_output.observe(self.test_output, command, output)
         runner = re.fullmatch(
             r"((?:python3? -m )?pytest|(?:[.]/)?scripts/run_tests[.]sh|just test|cargo test|go test|npm test)"
@@ -130,19 +138,25 @@ class Turn:
             # Keep historical counters broad. Grade only ordinary test runs,
             # excluding discovery, help, dry runs and ambiguous tool statuses.
             options = command[runner.end(1):].split()
-            supported = (
-                0 <= code < 124 and status in (("ok", "error") if code else ("ok",))
-                and all(arg in {"-q", "-v"} or not arg.startswith(("-", "@")) for arg in options)
-            )
+            kind = "test"
+            ordinary = all(arg in {"-q", "-v"} or not arg.startswith(("-", "@")) for arg in options)
+        else:
+            ordinary = True
+            if not kind and (match := _VERIFICATION.fullmatch(command)):
+                kind = match.lastgroup
+        if kind:
+            self.check_kind = kind
+            self.check_exits.add(code != 0)
+            supported = ordinary and 0 <= code < 124 and status in (("ok", "error") if code else ("ok",))
             self.check_skip = None if supported else "unsupported_check"
 
     def check_result(self) -> tuple[str | None, str | None]:
         """Return a check grade or one reason to abstain, never a task verdict."""
-        if self.test_passes and self.test_failures:
+        if len(self.check_exits) > 1:
             return None, "mixed_exits"
         if self.check_skip:
             return None, self.check_skip
-        if self.test_failures:
+        if True in self.check_exits:
             return "nonzero_exit", None
         if self.errors or self.command_failures:
             return None, "prior_error"

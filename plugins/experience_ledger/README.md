@@ -36,7 +36,9 @@ use only operator-reviewed turns. Test exits are separate from human verdicts.
 Rates are fractions. A missing denominator gives `null`.
 
 `hermes improve observations` shows an automatic `check_grade` for each turn.
-The weekly report counts turns by grade under `check_grades`. Start with
+Each graded turn has a `check_kind` for the final check. The weekly report
+counts grades under `check_grades` and graded turns by kind under `check_kinds`.
+Earlier grades count as tests. Start with
 `nonzero_exit` when looking for checks to investigate. A `zero_exit` means
 the runner exited cleanly. It cannot establish coverage or task correctness.
 Only operator verdicts count toward benchmark readiness and verified rates.
@@ -68,13 +70,23 @@ means no recognized runner name appeared in the bounded terminal commands.
 and incidental mentions. Neither establishes whether tests ran. Other
 reasons identify unsupported options or status (`unsupported_check`),
 a subsequent tool that may have changed files (`later_tool`), conflicting
-test exits (`mixed_exits`), or an error preventing a clean grade
+check exits (`mixed_exits`), or an error preventing a clean grade
 (`prior_error`). Mixed exits take precedence. These counts do not affect
 benchmarks, promotions or replay authorization.
 
 Grading requires a completed turn whose last observed tool other than a file
-read was a direct foreground test command with simple positional arguments
-or `-q` / `-v`. Mixed test exits, later edits and older observations without
+read was a foreground check with an attributable exit code. Supported checks include
+
+- Tests with simple positional arguments or `-q` / `-v`
+- Builds via `cargo build` or `lake build`
+- Type checks via `cargo check`, `tsc --noEmit`, `mypy` with paths, or Lean file checks
+- Lint via `ruff check` with optional paths
+- Compilation via `python -m py_compile` or `python3 -m py_compile` with Python files
+
+Only tests contribute to test run counts. Lean checks and Lake builds accept
+a simple `cd DIR &&` prefix only for zero exits. A successful Lean exit alone
+cannot establish proof completeness. Pipelines remain ungraded.
+Mixed check exits, later edits and older observations without
 ordering evidence stay `ungraded`. A tool error or nonzero command anywhere
 in the turn prevents a zero grade. Grades expire with their observations.
 No command text or output is saved.

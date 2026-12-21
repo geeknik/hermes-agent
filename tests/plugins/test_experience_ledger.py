@@ -117,6 +117,41 @@ def test_background_launch_is_not_a_test_outcome(options, result):
     assert report["test_runs_zero_exit"] == report["test_runs_nonzero_exit"] == 0
 
 
+def test_final_verification_exit_has_a_kind_without_inflating_test_counts():
+    home = get_hermes_home()
+    for command, code, kind in (
+        ("cd ./repo && lake build Main 2>&1", 0, "build"),
+        ("lake env lean Private.lean", 1, "typecheck"),
+        ("ruff check src", 0, "lint"),
+        ("tsc --noEmit", 2, "typecheck"),
+        ("cargo build", 0, "build"),
+        ("python3 -m py_compile private.py", 0, "compile"),
+    ):
+        turn = Turn("group")
+        turn.tool("terminal", {"command": command}, "error" if code else "ok", {"exit_code": code}, 1)
+        record(home, turn, "completed", 1)
+        row = observations(home)[0]
+        assert row["check_grade"] == ("nonzero_exit" if code else "zero_exit")
+        assert row["check_kind"] == kind and row["verdict"] == "unrated"
+        assert row["test_passes"] == row["test_failures"] == 0
+    current = ledger._weekly(home, SimpleNamespace(skill=None))["current"]
+    assert current["check_kinds"] == {"build": 2, "typecheck": 2, "lint": 1, "compile": 1}
+    assert current["check_coverage"]["graded_reviewed"] == 0
+
+
+def test_unattributable_and_conflicting_verification_exits_stay_ungraded():
+    for command, code in (("cd missing && lake build", 1), ("lake build | tail", 0),
+                          ("ruff check --fix", 0), ("tsc --noEmit --help", 0),
+                          ("cargo build; echo done", 0), ("mypy src", 124)):
+        turn = Turn("group")
+        turn.tool("terminal", {"command": command}, "ok", {"exit_code": code}, 1)
+        assert turn.check_result()[0] is None
+    turn = Turn("group")
+    turn.tool("terminal", {"command": "pytest"}, "ok", {"exit_code": 0}, 1)
+    turn.tool("terminal", {"command": "ruff check ."}, "error", {"exit_code": 1}, 1)
+    assert turn.check_result() == (None, "mixed_exits")
+
+
 def test_check_grades_are_separate_from_operator_review():
     home = get_hermes_home()
     for code in (0, 1):
