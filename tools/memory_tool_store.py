@@ -13,6 +13,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from hermes_constants import mkdir_under_hermes_home
 from utils import atomic_write_text
 from tools import context, memory_history, memory_scope
 from approval.threat_patterns import first_threat_message as _first_threat_message
@@ -265,8 +266,6 @@ class MemoryStore:
 
         for target in ("memory", "user"):
             path = self._path_for(target)
-            from hermes_constants import mkdir_under_hermes_home
-
             mkdir_under_hermes_home(path.parent)
             # Deduplicate (order-preserving, first occurrence wins).
             entries, _ = self._partition(target, self._read_file(path))
@@ -288,8 +287,6 @@ class MemoryStore:
         from tools import memory_tool as _mt  # fcntl/msvcrt live (and are patched) there
         fcntl, msvcrt = _mt.fcntl, _mt.msvcrt
         lock_path = path.with_suffix(path.suffix + ".lock")
-        from hermes_constants import mkdir_under_hermes_home
-
         mkdir_under_hermes_home(lock_path.parent)
         if fcntl is None and msvcrt is None:
             yield
@@ -444,8 +441,6 @@ class MemoryStore:
                     if bak.endswith(_BACKUP_FAILED):  # no copy, no delete of possibly glued text
                         return _drift_error(path, bak)
                     extra_fields["drift_backup"] = bak
-            from hermes_constants import mkdir_under_hermes_home
-
             mkdir_under_hermes_home(path.parent)
             persisted = memory_scope.restore(result[0], hidden)
             try:

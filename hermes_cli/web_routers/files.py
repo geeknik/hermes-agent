@@ -647,13 +647,12 @@ async def _media_proxy_get(destination: "httpx.URL") -> tuple[str, bytearray]:
         for hop_index in range(_MEDIA_PROXY_MAX_REDIRECTS + 1):
             async with client.stream("GET", destination) as response:
                 location = response.headers.get("location")
-                if (
-                    response.status_code not in _MEDIA_PROXY_REDIRECT_CODES
-                    or not location
-                    or hop_index == _MEDIA_PROXY_MAX_REDIRECTS
-                ):
+                if response.status_code not in _MEDIA_PROXY_REDIRECT_CODES or not location:
                     return await _read_proxy_image(response)
+                if hop_index == _MEDIA_PROXY_MAX_REDIRECTS:
+                    break
             destination = _media_destination(urllib.parse.urljoin(str(destination), location))
+    raise HTTPException(status_code=502, detail="Too many image redirects")
 
 
 async def _read_proxy_image(response) -> tuple[str, bytearray]:
