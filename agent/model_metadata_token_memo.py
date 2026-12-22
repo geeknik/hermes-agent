@@ -55,6 +55,39 @@ class MemoPins(list):
     __slots__ = ("owner_id", "touched")
 
 
+def message_fingerprint(value: Any, pins: list) -> tuple:
+    """Container type and length delimit ordered subtrees, preserving dict order for str(shadow).
+    Compare strings by value so reloaded histories and rebuilt prompts reuse the same entry."""
+    parts: list[Any] = []
+    _append_fingerprint(value, parts, pins)
+    return tuple(parts)
+
+
+def _append_fingerprint(value: Any, parts: list[Any], pins: list) -> None:
+    t = type(value)
+    if t is str:
+        pins.append(value)
+        parts.append(value)
+    elif t is dict:
+        parts.append(dict)
+        parts.append(len(value))
+        for key, item in value.items():
+            _append_fingerprint(key, parts, pins)
+            _append_fingerprint(item, parts, pins)
+    elif t is list or t is tuple:
+        parts.append(t)
+        parts.append(len(value))
+        for item in value:
+            _append_fingerprint(item, parts, pins)
+    elif value is None:
+        parts.append(None)
+    elif t is int or t is bool or t is float:
+        # Keep scalar types distinct and preserve the sign of zero.
+        parts.append((t, repr(value) if t is float else value))
+    else:
+        raise ValueError("unfingerprintable message value")
+
+
 def lookup_message_tokens(key: Any) -> tuple[list, int, int] | None:
     """Return the entry for ``key`` (or None), marking it most recently used.
 

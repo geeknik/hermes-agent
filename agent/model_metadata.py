@@ -18,7 +18,9 @@ from urllib.parse import urlparse
 import hermes_yaml as yaml
 
 from agent import model_metadata_http
-from agent.model_metadata_cache import _write_context_cache, locked_context_cache, validate_cached_context_length
+from agent.model_metadata_cache import (
+    _write_context_cache, locked_context_cache, parse_context_limit_from_error, validate_cached_context_length,
+)
 from agent.context_default_record import mark_context_defaulted, mark_context_unconfirmed, records_context_defaults
 from agent.model_metadata_llamacpp import _apply_llamacpp_props, llamacpp_context
 from agent.model_metadata_memo_bounds import MEMO_LOCK, bound_codex_caches, remember_endpoint_models as _remember_endpoint_models
@@ -32,7 +34,8 @@ from hermes_constants import OPENROUTER_MODELS_URL, openrouter_variant_base
 from agent.message_metadata import PERSISTENCE_ONLY_MESSAGE_FIELDS, unpriced_replay_fields, without_persistence_fields
 from agent.replayed_reasoning import codex_reasoning_replay_tokens, strip_opaque_replay_items
 from agent.model_metadata_token_memo import (  # _MSG_TOKENS_CACHE: tests and benches read it here
-    _MSG_TOKENS_CACHE, MemoPins, lookup_message_tokens, remember_message_tokens,
+    _MSG_TOKENS_CACHE, MemoPins, lookup_message_tokens, message_fingerprint as _msg_fingerprint,
+    remember_message_tokens,
 )
 from agent.media_input import AUDIO_PART_TYPES, audio_context_tokens
 from session_rules.turns import _IMAGE_PART_TYPES
@@ -1187,31 +1190,6 @@ def get_next_probe_tier(current_length: int) -> Optional[int]:
     return next((tier for tier in CONTEXT_PROBE_TIERS if tier < current_length), None)
 
 
-def parse_context_limit_from_error(error_msg: str) -> Optional[int]:
-    """Context limit quoted in a provider error ("maximum context length is 32768 tokens"), if any.
-    Bails out on output-cap or TPM wording without "context" so neither is cached as the window."""
-    error_lower = error_msg.lower()
-    if any(p in error_lower for p in ("output limit", "output tokens", "output token", "tokens per minute", "(tpm)", "tokens/min")) and "context" not in error_lower:
-        return None
-    patterns = (
-        r'max_model_len\s*(?:is\s*)?[:=(]?\s*(\d{4,})',  # vLLM: "max_model_len 32768", "=32768", ": 32768", "(32768)", "is 32768"
-        r'maximum model length\s*(?:is\s*)?[:=(]?\s*(\d{4,})',  # vLLM alt: "maximum model length 131072", "... is 131072"
-        r'(?:max(?:imum)?|limit)\s*(?:context\s*)?(?:length|size|window)?\s*(?:is|of|:)?\s*(\d{4,})',
-        r'context\s*(?:length|size|window)\s*(?:is|of|:)?\s*(\d{4,})',
-        r'(\d{4,})\s*(?:token)?\s*(?:context|limit)',
-        r'>\s*(\d{4,})\s*(?:max|limit|token)',  # "250000 tokens > 200000 maximum"
-        r'(\d{4,})\s*(?:max(?:imum)?)\b',  # "200000 maximum"
-        # Gemini: "input token count is 32825 but model only supports up to
-        # 32768" — anchor on the phrase so the input count isn't captured.
-        r'supports?\s+(?:only\s+)?up\s+to\s+(\d{4,})',
-    )
-    for match in filter(None, (re.search(pattern, error_lower) for pattern in patterns)):
-        limit = int(match.group(1))
-        if 1024 <= limit <= 10_000_000:  # sanity: must be a plausible window
-            return limit
-    return None
-
-
 def get_context_length_from_provider_error(error_msg: str, current_context_length: int) -> Optional[int]:
     """Provider-reported limit LOWER than the current window, else None. Overflow recovery must
     not invent a window: when the provider only says the input is too long, callers keep the
@@ -1376,7 +1354,7 @@ def _model_id_matches(candidate_id: str, lookup_model: str) -> bool:
     return candidate_id == lookup_model or ("/" in candidate_id and candidate_id.rsplit("/", 1)[1] == lookup_model)
 
 
-def _ollama_show(server_url: str, api_key: str, bare_model: str, timeout: float = 3.0, *, note_blackhole: bool = False, auth_url: str = "") -> Optional[dict[str, Any]]:
+def _ollama_show(server_url: str, api_key: object, bare_model: str, timeout: float = 3.0, *, note_blackhole: bool = False, auth_url: str = "") -> Optional[dict[str, Any]]:
     """Ollama ``/api/show`` JSON for ``bare_model``, or None on any failure (``note_blackhole``: connect timeouts condemn the host)."""
     import httpx
     try:
@@ -1389,7 +1367,7 @@ def _ollama_show(server_url: str, api_key: str, bare_model: str, timeout: float 
         return None
 
 
-def _is_ollama_server(base_url: str, api_key: str) -> bool:
+def _is_ollama_server(base_url: str, api_key: object) -> bool:
     try:
         # Forward the API key: a remote API-keyed endpoint answers the probe waterfall with 401s without it,
         # and an unauthorized probe can never produce a positive verdict (#89863).
@@ -1414,7 +1392,7 @@ def query_ollama_num_ctx(model: str, base_url: str, api_key: str = "") -> Option
     return ctx
 
 
-def query_ollama_supports_vision(model: str, base_url: str, api_key: str = "") -> Optional[bool]:
+def query_ollama_supports_vision(model: str, base_url: str, api_key: object = "") -> Optional[bool]:
     """True/False when Ollama ``/api/show`` reports vision support (``capabilities`` on 0.6.0+, else
     ``model_info.*.vision.block_count``); None when unreachable, not Ollama, or model unknown."""
     bare_model = _strip_provider_prefix(model)
@@ -2303,17 +2281,24 @@ def estimate_tokens_rough(text: str) -> int:
 
 
 def estimate_messages_tokens_rough(messages: list[dict[str, Any]], *, charge_stale_thinking: bool = True) -> int:
-    """Preflight estimate with calibrated image prices. On non-echo routes, set
-    charge_stale_thinking=False to match the compressor's newest-turn-only reasoning
-    budget and avoid repeatedly triggering compaction on discarded reasoning."""
-    from agent.image_token_cost import current_image_token_cost
-
-    image_cost = current_image_token_cost()
+    """Rough token estimate for a message list (pre-flight only). Images cost the per-image price
+    learned from provider usage (``agent.image_token_cost``; flat default before calibration)
+    rather than their base64 length. ``charge_stale_thinking=False`` mirrors the tail-budget
+    walk (``context_compressor._estimate_msg_budget_tokens``): on non-echo routes stale reasoning
+    rides the wire only for the NEWEST assistant turn, so excluding it keeps the compaction TRIGGER
+    in the same size class as the walk — otherwise reasoning-heavy sessions fire preflight forever."""
     if not charge_stale_thinking:
         messages = _strip_stale_thinking_for_estimate(messages)
-    # Use one provider snapshot for both lookup and pricing across a concurrent profile refresh.
+    return sum(message_token_weights(messages))
+
+
+def message_token_weights(messages: list[dict[str, Any]]):
+    """Price each row with one image cost and provider registry scope per walk."""
+    from agent.image_token_cost import current_image_token_cost
+    image_cost = current_image_token_cost()
+    # Use one provider snapshot for lookup and pricing across a concurrent profile refresh.
     unpriced = unpriced_replay_fields()
-    return sum(_estimate_message_tokens_cached(msg, image_cost, unpriced) for msg in messages)
+    return (_estimate_message_tokens_cached(msg, image_cost, unpriced) for msg in messages)
 
 
 def estimate_native_anthropic_messages_tokens_rough(messages: list[dict[str, Any]]) -> int:
@@ -2351,39 +2336,6 @@ def _strip_stale_thinking_for_estimate(messages: list[dict[str, Any]]) -> list[d
         if i != newest and _is_assistant(m) and any(m.get(k) for k in _STALE_THINKING_ESTIMATE_KEYS) else m
         for i, m in enumerate(messages)
     ]
-
-
-def _msg_fingerprint(value: Any, pins: list) -> tuple:
-    """Container type and length delimit ordered subtrees, preserving dict order for str(shadow).
-    Compare strings by value so reloaded histories and rebuilt prompts reuse the same entry."""
-    parts: list[Any] = []
-    _append_fingerprint(value, parts, pins)
-    return tuple(parts)
-
-
-def _append_fingerprint(value: Any, parts: list[Any], pins: list) -> None:
-    t = type(value)
-    if t is str:
-        pins.append(value)
-        parts.append(value)
-    elif t is dict:
-        parts.append(dict)
-        parts.append(len(value))
-        for key, item in value.items():
-            _append_fingerprint(key, parts, pins)
-            _append_fingerprint(item, parts, pins)
-    elif t is list or t is tuple:
-        parts.append(t)
-        parts.append(len(value))
-        for item in value:
-            _append_fingerprint(item, parts, pins)
-    elif value is None:
-        parts.append(None)
-    elif t is int or t is bool or t is float:
-        # Keep scalar types distinct and preserve the sign of zero.
-        parts.append((t, repr(value) if t is float else value))
-    else:
-        raise ValueError("unfingerprintable message value")
 
 
 def _estimate_message_tokens_cached(msg: Any, image_cost: int, unpriced: frozenset[str]) -> int:

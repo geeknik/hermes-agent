@@ -7,7 +7,7 @@ them (~50 MB after 20 sessions x 10 turns of 256 KB replies on macOS).
 
 import threading
 
-from agent.model_metadata import _MSG_TOKENS_CACHE, _msg_fingerprint, estimate_messages_tokens_rough
+from agent.model_metadata import _MSG_TOKENS_CACHE, estimate_messages_tokens_rough
 from run_agent import AIAgent
 from tests.gateway.fixtures.storage_handles import close_storage_handles, storage_handle
 
@@ -171,14 +171,14 @@ def test_estimate_tracks_new_provider_carrier_declarations(monkeypatch):
 
 
 def test_in_flight_estimate_does_not_repin_after_agent_retires():
-    from agent.model_metadata_token_memo import MemoPins, remember_message_tokens
+    from agent.model_metadata_token_memo import MemoPins, message_fingerprint, remember_message_tokens
     from agent.subagent_lifecycle import bind_subagent_parent
 
     _MSG_TOKENS_CACHE.clear()
     agent = _closing_agent([])
     ephemeral = "in-flight prompt " * 100
     pins = MemoPins()
-    key = (("home", 1), _msg_fingerprint({"role": "system", "content": ephemeral}, pins))
+    key = (("home", 1), message_fingerprint({"role": "system", "content": ephemeral}, pins))
     with bind_subagent_parent(agent):
         agent.close()  # retirement lands while the estimate is between lookup and remember
         remember_message_tokens(key, (pins, 42, 0))
