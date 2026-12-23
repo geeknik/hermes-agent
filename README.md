@@ -6,6 +6,10 @@ Hermes runs a coding assistant in your terminal and connects it to editors and m
 
 **Already installed?** Run `hermes attention` for pending decisions, or jump to [updates](#updates).
 
+Run `hermes --version` to identify a Git installation of `geeknik/hermes-agent`. The geeknik Edition banner shows the UTC commit date and a version such as `1.0.2+fork.198.g9a705947`. The count includes commits reachable from the installed revision that the integrated upstream base lacks. The detailed report also lists the branch, update channel and base commit. Shallow clones omit the count.
+
+For maintainers, start upstream merge subjects with `merge(upstream):` and keep the NousResearch revision as the second parent. Reserve `geeknik-vX.Y.Z` tags for fork releases. The display label leaves package versions and update selection unchanged.
+
 ## Install this fork
 
 For a fresh source installation, download the installer from this repository and review it before running it. Both installers default to the official repository unless you set `HERMES_REPO_URL`. Running these commands against an existing installation can change its Git remote. Back up local changes first.

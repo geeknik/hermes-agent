@@ -234,12 +234,12 @@ def print_fast_version_info(*, check_updates: bool = True) -> None:
     Every lazy block degrades gracefully — a broken/heavy import can never take the basic version
     output down.
     """
-    # Registry-owned banner label (includes "· upstream <sha>" for git installs); banner.py keeps
+    # Share the startup banner's identity with the detailed version report. banner.py keeps
     # rich/prompt_toolkit lazy, so this import is light.
     try:
         from hermes_cli.banner import format_banner_version_label
 
-        print(format_banner_version_label())
+        print(format_banner_version_label(detailed=True))
     except Exception:
         from hermes_cli import __release_date__
         from hermes_cli.version_info import get_version_info

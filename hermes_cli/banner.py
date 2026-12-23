@@ -8,6 +8,7 @@ import sys
 import threading
 from pathlib import Path
 from hermes_cli import source_check
+from hermes_cli.distribution import fork_build, fork_release, is_fork_origin
 # Historical updater import (tests/compat/old_updater_surface.json). In-tree callers use the owner.
 from hermes_cli.source_check import _github_compare_behind
 from hermes_constants import get_hermes_home
@@ -192,18 +193,17 @@ _RELEASE_URL_BASE = "https://github.com/NousResearch/hermes-agent/releases/tag"
 
 
 def get_latest_release_tag(repo_dir: Optional[Path] = None) -> Optional[tuple]:
-    """Return ``(tag, release_url)`` for the latest local git tag, or None (a miss is cached too).
-
-    Release URL always points at the canonical NousResearch/hermes-agent repo (forks get no link).
-    """
+    """Link fork builds only to their own exact release, never an inherited tag."""
     def _compute():
         rd = repo_dir or _resolve_repo_dir()
+        if rd and is_fork_origin(rd):
+            return fork_release(rd)
         tag = source_check._git_stdout(["describe", "--tags", "--abbrev=0"], cwd=rd, timeout=3) if rd else None
         return (tag, f"{_RELEASE_URL_BASE}/{tag}") if tag else None
-    return _memo("_latest_release_cache", _compute)
+    return _compute() if repo_dir is not None else _memo("_latest_release_cache", _compute)
 
 
-def format_banner_version_label() -> str:
+def format_banner_version_label(*, detailed: bool = False) -> str:
     """Return the version label shown in the startup banner title."""
     from hermes_cli.config import get_project_root
     from hermes_cli.steward import read_install_stamp
@@ -224,7 +224,9 @@ def format_banner_version_label() -> str:
             return f"{label} · installer"
         return label
 
-    base = f"Hermes Agent v{get_version_info().derived_version} ({RELEASE_DATE})"
+    info = get_version_info()
+    build = fork_build(get_project_root(), info)
+    base = build.label(None, detailed) if build else f"Hermes Agent v{info.derived_version} ({RELEASE_DATE})"
     from hermes_cli.config_backend import ConfigBackendUnavailable, user_config_ignored
     from hermes_cli.update_channel import read_channel_config, resolve_update_channel
 
@@ -234,6 +236,8 @@ def format_banner_version_label() -> str:
         channel = resolve_update_channel(read_channel_config(), get_project_root())
     except (Exception, ConfigBackendUnavailable):  # health: allow BLE001 -- display only: no label beats a false one (the outage is a SystemExit)
         return base
+    if build:
+        return build.label(channel, detailed)
     if channel != "main":
         head = source_check._git_stdout(["rev-parse", "HEAD"], cwd=get_project_root())
         return f"{base} · {channel}" + (f" · local {head[:12]}" if head else "")
