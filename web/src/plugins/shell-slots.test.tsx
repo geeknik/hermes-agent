@@ -37,6 +37,22 @@ describe("footer-left / footer-right slots (SidebarFooter)", () => {
     expect(html).toContain("nousresearch.com");
   });
 
+  it("shows the fork release and date without losing the base version", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(SidebarFooter, {
+        status: {
+          version: "1.2.3",
+          fork_build: { version: "1.2.3+fork.4.gabcdef01", date: "2026-12-22" },
+        } as never,
+      }),
+    );
+    expect(html).toContain("v1.2.3");
+    expect(html).toContain("1.2.3+fork.4.gabcdef01");
+    expect(html).toContain("2026-12-22");
+    expect(html).toContain("geeknik Edition");
+    expect(html).toContain("https://github.com/geeknik/hermes-agent");
+  });
+
   it("plugin content replaces the default left cell", () => {
     registerSlot("test-plugin", "footer-left", () =>
       React.createElement(Mark, { text: "PLUGIN-LEFT" }),

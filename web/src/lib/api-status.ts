@@ -70,6 +70,8 @@ export interface StatusResponse {
   disk?: DiskPressureStatus;
   release_date: string;
   version: string;
+  /** Display metadata for verified clients. Keep version for compatibility checks. */
+  fork_build?: { version: string; date: string };
 }
 
 /** NS-656: coarse memory telemetry served by /api/status. */

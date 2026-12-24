@@ -29,7 +29,7 @@ from gateway.status_report.public import (
     project_gateway_platforms as _project_gateway_platforms,
 )
 from gateway.status_served import local_liveness_pid
-from hermes_cli import __release_date__
+from hermes_cli import __release_date__, distribution
 from hermes_cli.browser_connect import real_profile_blocker
 from hermes_cli.config import get_config_path, get_env_path, is_managed
 from hermes_cli.config_backend import supports_file_tooling
@@ -496,6 +496,12 @@ async def _advisory_pressure(status: dict[str, Any], home: Path) -> None:
         pass
 
 
+def _dashboard_build_fields() -> dict[str, dict[str, str]]:
+    """Only the display label and UTC date belong in the signed-in sidebar."""
+    build = distribution.runtime_build()
+    return {"fork_build": {"version": build.version, "date": build.date}} if build else {}
+
+
 def _status_local_reads() -> dict[str, Any]:
     """The probe's synchronous local reads: the raw config.yaml stamp, the install method, the
     auth store and (first call only) git provenance. Run on a worker thread: on the event loop that
@@ -675,6 +681,7 @@ async def get_status(profile: Optional[str] = None,
         # and has a profile), and if not why; false on a headless host such as a cloud agent.
         # Host detail, so verified only.
         if verified:
+            status.update(await run_in_threadpool(_dashboard_build_fields))
             # False on a backend with no config.yaml (Remote Config): backup/import, which copy that
             # file, refuse there, so a client disables them up front instead of failing mid-run.
             # The backend shape is deployment detail, and every client that reads it is signed in.

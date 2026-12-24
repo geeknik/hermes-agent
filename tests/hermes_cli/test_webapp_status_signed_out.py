@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 import hermes_cli.web_server_gateway as _web_server_gateway
 import plugins.dashboard_auth.basic as basic_plugin
-from hermes_cli import web_server
+from hermes_cli import distribution, web_server
 from hermes_cli.dashboard_auth import clear_providers, register_provider
 from hermes_cli.dashboard_auth.routes import _reset_password_rate_limit
 
@@ -75,6 +75,20 @@ def test_signed_out_webapp_status_carries_no_profile_or_install_identity(wildcar
     assert signed_in["profiles"] == ["default", "coder"]
     assert signed_in["install_id"]
     assert client.get("/api/status?profile=nope").status_code == 404
+
+
+def test_only_verified_callers_see_fork_build_metadata(wildcard_gate, monkeypatch):
+    build = distribution.ForkBuild("1.2.3+fork.4.gabcdef01", "abcdef01" * 5, "2026-12-22", "private", None, 4)
+    monkeypatch.setattr(distribution, "runtime_build", lambda: build)
+    client = TestClient(web_server.app, base_url=LAN)
+    public = client.get("/api/status").json()
+    assert "fork_build" not in public
+    login = client.post("/auth/password-login",
+                        json={"provider": "basic", "username": "admin", "password": "hunter2"})
+    assert login.status_code == 200
+    verified = client.get("/api/status").json()
+    assert verified["version"] == public["version"]
+    assert verified["fork_build"] == {"version": build.version, "date": build.date}
 
 
 def test_a_cookie_the_gate_would_refuse_reads_as_signed_out_on_the_webapp(wildcard_gate):

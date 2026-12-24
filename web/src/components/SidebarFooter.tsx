@@ -6,11 +6,13 @@ import { PluginSlot } from "@/plugins";
 
 export function SidebarFooter({ status }: SidebarFooterProps) {
   const { t } = useI18n();
+  const build = status?.fork_build;
+  const version = status?.version != null ? `v${status.version}` : "—";
 
   return (
     <div
       className={cn(
-        "flex shrink-0 items-center justify-between gap-2",
+        "flex shrink-0 flex-wrap items-center justify-between gap-2",
         "px-5 py-2.5",
         "border-t border-current/10",
       )}
@@ -18,11 +20,17 @@ export function SidebarFooter({ status }: SidebarFooterProps) {
       <PluginSlot
         name="footer-left"
         fallback={
-          <Typography
-            className="font-mono-ui text-xs tabular-nums tracking-[0.08em] text-text-tertiary lowercase"
-          >
-            {status?.version != null ? `v${status.version}` : "—"}
-          </Typography>
+          build ? (
+            <details className="min-w-0 font-mono-ui text-xs tabular-nums text-text-tertiary open:w-full">
+              <summary className="cursor-pointer">{version}</summary>
+              <div className="mt-1 break-all">{build.version}</div>
+              <div>{build.date} UTC</div>
+            </details>
+          ) : (
+            <Typography className="font-mono-ui text-xs tabular-nums tracking-[0.08em] text-text-tertiary lowercase">
+              {version}
+            </Typography>
+          )
         }
       />
 
@@ -30,7 +38,7 @@ export function SidebarFooter({ status }: SidebarFooterProps) {
         name="footer-right"
         fallback={
           <a
-            href="https://nousresearch.com"
+            href={build ? "https://github.com/geeknik/hermes-agent" : "https://nousresearch.com"}
             target="_blank"
             rel="noopener noreferrer"
             className={cn(
@@ -40,7 +48,7 @@ export function SidebarFooter({ status }: SidebarFooterProps) {
               "focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-midground/40",
             )}
           >
-            {t.app.footer.org}
+            {build ? "geeknik Edition" : t.app.footer.org}
           </a>
         }
       />
