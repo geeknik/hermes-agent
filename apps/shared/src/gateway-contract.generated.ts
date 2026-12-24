@@ -563,6 +563,7 @@ export interface SessionLiveInfo {
   stored_session_id?: string
   desktop_contract?: number | string | null
   version?: string
+  display_version?: string
   release_date?: string
   update_behind?: unknown | null
   update_command?: string
@@ -3888,6 +3889,7 @@ export interface SessionCwdSetResult {
   stored_session_id?: string
   desktop_contract?: number | string | null
   version?: string
+  display_version?: string
   release_date?: string
   update_behind?: unknown | null
   update_command?: string
@@ -5350,6 +5352,7 @@ export interface CanonicalSessionInfo {
   skills?: Record<string, string[]> | null
   mcp_servers?: McpServerStatus[] | null
   version?: string | null
+  display_version?: string | null
   release_date?: string | null
   update_behind?: unknown | null
   update_command?: string | null
@@ -5814,6 +5817,7 @@ export interface CanonicalSnapshotInfo {
   skills?: Record<string, string[]> | null
   mcp_servers?: McpServerStatus[] | null
   version?: string | null
+  display_version?: string | null
   release_date?: string | null
   update_behind?: unknown | null
   update_command?: string | null

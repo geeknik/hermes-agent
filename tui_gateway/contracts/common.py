@@ -99,6 +99,7 @@ class SessionLiveInfo(OpenModel):
     stored_session_id: str = ""
     desktop_contract: int | str | None = None
     version: str = ""
+    display_version: str = ""
     release_date: str = ""
     update_behind: JsonValue | None = None
     update_command: str = ""

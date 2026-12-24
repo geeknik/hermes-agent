@@ -11647,6 +11647,18 @@
             "default": null,
             "title": "Version"
           },
+          "display_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Display Version"
+          },
           "release_date": {
             "anyOf": [
               {
@@ -12569,6 +12581,18 @@
             ],
             "default": null,
             "title": "Version"
+          },
+          "display_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Display Version"
           },
           "release_date": {
             "anyOf": [
@@ -43453,6 +43477,11 @@
             "title": "Version",
             "type": "string"
           },
+          "display_version": {
+            "default": "",
+            "title": "Display Version",
+            "type": "string"
+          },
           "release_date": {
             "default": "",
             "title": "Release Date",
@@ -44495,6 +44524,11 @@
           "version": {
             "default": "",
             "title": "Version",
+            "type": "string"
+          },
+          "display_version": {
+            "default": "",
+            "title": "Display Version",
             "type": "string"
           },
           "release_date": {

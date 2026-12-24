@@ -208,6 +208,7 @@ class SessionInventoryFields(Result):
     skills: dict[str, list[str]] | None = None
     mcp_servers: list[McpServerStatus] | None = None
     version: str | None = None
+    display_version: str | None = None
     release_date: str | None = None
     update_behind: JsonValue | None = None
     update_command: str | None = None
