@@ -52,12 +52,12 @@ const snapshot = {
   subscription_id: 'sub'
 }
 
-async function render(info: SessionInfo): Promise<string> {
+async function render(info: SessionInfo, columns = 140): Promise<string> {
   const stdout = new PassThrough()
   const stdin = new PassThrough()
   const stderr = new PassThrough()
 
-  Object.assign(stdout, { columns: 140, isTTY: false, rows: 60 })
+  Object.assign(stdout, { columns, isTTY: false, rows: 60 })
   Object.assign(stdin, { isTTY: false })
   Object.assign(stderr, { isTTY: false })
   let captured = ''
@@ -84,6 +84,19 @@ async function render(info: SessionInfo): Promise<string> {
 }
 
 describe('banner from a canonical session snapshot', () => {
+  it.each([80, 140])('shows the fork build at %i columns', async columns => {
+    const { info } = canonicalResult('session.create', {
+      ...snapshot,
+      info: { ...snapshot.info, display_version: '1.0.2+fork.198.g9a705947 · geeknik Edition', release_date: '2026-12-22' }
+    })
+    const frame = await render(info, columns)
+
+    expect(frame).toContain('v1.0.2+fork.198.g9a705947')
+    expect(frame).toContain('geeknik Edition')
+    expect(frame).toContain('2026-12-22')
+    expect(frame).not.toContain('Nous Research')
+  })
+
   it('renders the tools, skills and MCP sections main showed', async () => {
     const { info } = canonicalResult('session.create', snapshot)
     const frame = await render(info)

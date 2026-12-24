@@ -372,7 +372,7 @@ export function SessionPanel({ info, maxWidth, sid, t }: SessionPanelProps) {
 
       <Text color={t.color.accent}>
         {(info.model ?? '').split('/').pop()}
-        <Text color={t.color.muted}> · Nous Research</Text>
+        {!info.display_version && <Text color={t.color.muted}> · Nous Research</Text>}
       </Text>
 
       <Text color={t.color.muted} wrap="truncate-end">
@@ -388,23 +388,25 @@ export function SessionPanel({ info, maxWidth, sid, t }: SessionPanelProps) {
     </Box>
   ) : null
 
+  const version = info.display_version?.replace(' · ', wide ? '\n' : ' · ') || info.version
+  const buildLabel = version ? `v${version}${info.release_date ? ` (${info.release_date})` : ''}` : ''
   const infoColumn = (
     <Box flexDirection="column" width="100%">
       {wide ? (
         <Box justifyContent="center" marginBottom={1}>
           <Text bold color={t.color.primary}>
             {t.brand.name}
-            {info.version ? ` v${info.version}` : ''}
-            {info.release_date ? ` (${info.release_date})` : ''}
+            {buildLabel ? `${info.display_version ? '\n' : ' '}${buildLabel}` : ''}
           </Text>
         </Box>
       ) : (
         // Narrow layout hides the hero column; surface model/cwd/session
         // here so they aren't lost.
         <Box flexDirection="column" marginBottom={1}>
+          {info.display_version && <Text color={t.color.primary}>{buildLabel}</Text>}
           <Text color={t.color.accent} wrap="truncate-end">
             {(info.model ?? '').split('/').pop()}
-            <Text color={t.color.muted}> · Nous Research</Text>
+            {!info.display_version && <Text color={t.color.muted}> · Nous Research</Text>}
           </Text>
           <Text color={t.color.muted} wrap="truncate-end">
             {info.cwd || process.cwd()}
