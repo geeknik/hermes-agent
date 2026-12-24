@@ -82,7 +82,8 @@ def fork_build(root: Path, info: VersionInfo) -> ForkBuild | None:
         return None
     upstream, count = _provenance(root, commit)
     suffix = f"fork.{count}" if count is not None else "fork"
-    version = f"{info.base_version}+{suffix}.g{commit[:8]}" if info.base_version != "unknown" else f"git.{commit[:8]}"
+    base = info.base_version if info.base_version != "unknown" else "git"
+    version = f"{base}+{suffix}.g{commit[:8]}"
     date = "date unknown"
     if info.commit_date is not None and 0 <= info.commit_date <= 253402300799:
         date = datetime.fromtimestamp(info.commit_date, UTC).date().isoformat()

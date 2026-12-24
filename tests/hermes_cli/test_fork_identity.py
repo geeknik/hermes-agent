@@ -45,6 +45,8 @@ def test_version_reports_integrated_parent_not_remote_tip(checkout, capsys):
     assert "Branch: main" in output and "Update channel: main" in output
     assert "Distribution: geeknik/hermes-agent" in output
     assert "2026.9.24" not in output
+    git("tag", "-d", "v1.0.2")
+    assert f"git+fork.3.g{head[:8]}" in banner.format_banner_version_label()
 
 
 def test_missing_merge_does_not_invent_a_count_or_label_other_forks(checkout):

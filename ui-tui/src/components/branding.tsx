@@ -213,7 +213,28 @@ const SKELETON_ROWS: readonly (readonly [number, number])[] = [
 const SKILLS_MAX = 8
 const TOOLSETS_MAX = 8
 
+function sessionBrand(info: SessionInfo, t: Theme) {
+  const date = info.release_date ? ` (${info.release_date})` : ''
+  if (info.display_version) {
+    const label = `v${info.display_version}${date}`
+
+    return {
+      title: `${t.brand.name}\n${label.replace(' · ', '\n')}`,
+      narrow: <Text color={t.color.primary}>{label}</Text>,
+      attribution: null
+    }
+  }
+  const version = info.version ? ` v${info.version}` : ''
+
+  return {
+    title: `${t.brand.name}${version}${date}`,
+    narrow: null,
+    attribution: <Text color={t.color.muted}> · Nous Research</Text>
+  }
+}
+
 export function SessionPanel({ info, maxWidth, sid, t }: SessionPanelProps) {
+  const brand = sessionBrand(info, t)
   const T = useT().chatBits.branding
   const term = useStdout().stdout?.columns ?? 100
   const cols = Math.max(20, Math.min(term, maxWidth ?? term))
@@ -372,7 +393,7 @@ export function SessionPanel({ info, maxWidth, sid, t }: SessionPanelProps) {
 
       <Text color={t.color.accent}>
         {(info.model ?? '').split('/').pop()}
-        {!info.display_version && <Text color={t.color.muted}> · Nous Research</Text>}
+        {brand.attribution}
       </Text>
 
       <Text color={t.color.muted} wrap="truncate-end">
@@ -388,25 +409,22 @@ export function SessionPanel({ info, maxWidth, sid, t }: SessionPanelProps) {
     </Box>
   ) : null
 
-  const version = info.display_version?.replace(' · ', wide ? '\n' : ' · ') || info.version
-  const buildLabel = version ? `v${version}${info.release_date ? ` (${info.release_date})` : ''}` : ''
   const infoColumn = (
     <Box flexDirection="column" width="100%">
       {wide ? (
         <Box justifyContent="center" marginBottom={1}>
           <Text bold color={t.color.primary}>
-            {t.brand.name}
-            {buildLabel ? `${info.display_version ? '\n' : ' '}${buildLabel}` : ''}
+            {brand.title}
           </Text>
         </Box>
       ) : (
         // Narrow layout hides the hero column; surface model/cwd/session
         // here so they aren't lost.
         <Box flexDirection="column" marginBottom={1}>
-          {info.display_version && <Text color={t.color.primary}>{buildLabel}</Text>}
+          {brand.narrow}
           <Text color={t.color.accent} wrap="truncate-end">
             {(info.model ?? '').split('/').pop()}
-            {!info.display_version && <Text color={t.color.muted}> · Nous Research</Text>}
+            {brand.attribution}
           </Text>
           <Text color={t.color.muted} wrap="truncate-end">
             {info.cwd || process.cwd()}

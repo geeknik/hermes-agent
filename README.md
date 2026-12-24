@@ -6,7 +6,7 @@ Hermes runs a coding assistant in your terminal and connects it to editors and m
 
 **Already installed?** Run `hermes attention` for pending decisions, or jump to [updates](#updates).
 
-Run `hermes --version` to identify a Git installation of `geeknik/hermes-agent`. The geeknik Edition banner shows the UTC commit date and a version such as `1.0.2+fork.198.g9a705947`. The count includes commits reachable from the installed revision that the integrated upstream base lacks. The detailed report also lists the branch, update channel and base commit. Shallow clones omit the count.
+Run `hermes --version` to identify a Git installation of `geeknik/hermes-agent`. The geeknik Edition banner shows the UTC commit date and a version such as `1.0.2+fork.198.g9a705947`. The count includes commits reachable from the installed revision that the integrated upstream base lacks. The detailed report also lists the branch, update channel and base commit. Checkouts without a known release use `git` in place of the base version. Shallow clones omit the count.
 
 The terminal banner shows the gateway build. In the signed-in dashboard, expand the sidebar version to see the dashboard server's build and date. For local diagnostics, compare `code_display_version` and `code_sha` in the profile's `gateway_state.json` with the CLI report.
 
