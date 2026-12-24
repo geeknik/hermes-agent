@@ -22,6 +22,7 @@ import sys
 import time
 from pathlib import Path
 
+from hermes_cli.distribution import session_version_fields
 from persistence.core.errors import AuthorityRefusal
 
 logger = logging.getLogger(__name__)
@@ -295,9 +296,7 @@ def session_inventory(authority, policy, agent, cwd):
             from tools.mcp.manager import get_mcp_status
             info["mcp_servers"] = get_mcp_status()
     with contextlib.suppress(Exception):
-        from hermes_cli import __release_date__
-        from hermes_cli.version_info import get_version_info
-        info.update(version=get_version_info().base_version, release_date=__release_date__)
+        info.update(session_version_fields())
     info.update(volatile_inventory(cwd))
     return info
 

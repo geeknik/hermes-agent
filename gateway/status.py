@@ -776,21 +776,21 @@ def _build_pid_record() -> dict:
 
 
 def _get_code_identity_fields() -> dict[str, Any]:
-    """Code identity of THIS process for ``gateway_state.json`` (restart picked up new code?).
-    Lazy import keeps ``gateway.status`` free of ``hermes_cli`` at import time. Never raises.
-
-    A gateway keeps serving the module versions it imported at startup, so stamping the identity into
-    ``gateway_state.json`` lets `hermes update` (and the dashboard) prove whether a running gateway actually
-    picked up new code after the restart phase — instead of assuming it did (#88654, #69754). Never raises;
-    degrades to absent fields.
-    """
+    """Stamp the booted revision for fleet checks, even when the optional label is unavailable."""
     try:
         from hermes_cli.version_info import get_code_identity
 
         identity = get_code_identity()
-        return {"code_sha": identity.get("sha"), "code_version": identity.get("version")}
     except Exception:
         return {}
+    fields = {"code_sha": identity.get("sha"), "code_version": identity.get("version"), "code_display_version": None}
+    try:
+        from hermes_cli.distribution import runtime_build  # health: allow PLC0415 -- keep gateway.status import CLI-free
+        if (build := runtime_build()) and build.commit == fields["code_sha"]:
+            fields["code_display_version"] = build.display_version
+    except Exception:  # health: allow BLE001 -- optional label must never suppress the fleet identity
+        logger.debug("Gateway build label unavailable")
+    return fields
 
 
 def _pid_record_belongs_to_current_profile(record: Optional[dict[str, Any]]) -> bool:

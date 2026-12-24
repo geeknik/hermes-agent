@@ -5,6 +5,9 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 
+import hermes_cli
+from hermes_cli import version_info
+from hermes_cli._startup_fast import project_root_str
 from hermes_cli.source_check import _git_stdout
 from hermes_cli.source_releases import _GITHUB_ORIGIN
 from hermes_cli.version_info import VersionInfo
@@ -22,8 +25,12 @@ class ForkBuild:
     upstream: str | None
     count: int | None
 
+    @property
+    def display_version(self) -> str:
+        return f"{self.version} · geeknik Edition"
+
     def label(self, channel: str | None, detailed: bool) -> str:
-        title = f"Hermes Agent v{self.version} · geeknik Edition · {self.date}"
+        title = f"Hermes Agent v{self.display_version} · {self.date}"
         if channel and channel != "main":
             title += f" · {channel}"
         if not detailed:
@@ -83,3 +90,16 @@ def fork_build(root: Path, info: VersionInfo) -> ForkBuild | None:
     if not re.fullmatch(r"[a-zA-Z0-9_./+-]{1,128}", branch):
         branch = "unknown"
     return ForkBuild(version + (".dirty" if info.dirty else ""), commit, date, branch, upstream, count)
+
+
+@lru_cache(maxsize=1)
+def runtime_build() -> ForkBuild | None:
+    """Resolve once per running process, never for each gateway heartbeat."""
+    return fork_build(Path(project_root_str()), version_info.get_version_info())
+
+
+def session_version_fields() -> dict[str, str]:
+    fields = {"version": version_info.get_version_info().base_version, "release_date": hermes_cli.__release_date__}
+    if build := runtime_build():
+        fields.update(display_version=build.display_version, release_date=build.date)
+    return fields
