@@ -155,7 +155,11 @@ points to `hermes improve review`. Run it in an interactive terminal to see
 up to 20 recent unrated turns with UTC timestamps, duration, tool calls,
 reads, edits, tool errors and final check grades. Matching letters in the
 `S` column group turns from the same anonymous session within this list.
-Letters can change when you reopen the list.
+Letters can change when you reopen the list. The shortlist takes the newest
+unrated turn from each session before considering second turns, and repeats
+until full. Ties favor newer turns. The display stays newest first.
+`readiness` counts distinct groups with a review and all measured groups.
+Session coverage alone cannot establish project diversity or task equivalence.
 
 Enter a displayed ID alone to inspect model request counts, repeat reads,
 nonzero command exits, direct test results, tool error categories and any
@@ -442,8 +446,10 @@ checks still apply. No real files or conversations are sent to the model.
   latest scheduled attempt, without provider text, prompts or exception details.
   UTC timestamps distinguish the last attempt from the latest scheduler check.
   A later check that prepared a plan, waited for evidence or budget, or found
-  no eligible work moves the failure to weekly startup reminders. It remains
-  visible in `/attention`. That check does not demonstrate provider recovery.
+  no eligible work moves the failure to weekly startup reminders. After seven
+  days, `/attention` hides the failure only while the latest check found no
+  eligible work within the past week. The failure remains in `automation`.
+  An idle check does not demonstrate provider recovery or authorize a retry.
   Previous failures without a diagnosis remain unknown. Check possible charges
   before authorizing another replay.
 - `hermes improve automation --allow-one-replay` in a terminal authorizes one

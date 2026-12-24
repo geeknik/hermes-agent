@@ -69,8 +69,8 @@ Enable the optional [experience ledger](plugins/experience_ledger/README.md) in 
 - `hermes improve weekly` compares two seven-day windows. A slower week might reflect harder tasks. Check sample coverage before drawing conclusions.
 - `hermes improve suggestions` shows prediction latency, tokens, next-message matches and classic CLI draft insertions from the current log. New suggestion events record event names and character counts without prompt text. A match can also come from typing independently.
 - When `/attention` suggests a coding review, run `hermes improve review` in a terminal. Enter a turn ID alone to inspect its activity, or press Enter to cancel. Only rate work you recognize and have checked.
-- `hermes improve readiness` lists measured turns for review. A benchmark needs at least ten matched task pairs across two projects. You confirm the matches and judge the outcomes.
-- `hermes improve automation` reports the latest scheduler decision, replay outcome and remaining allowance. An interrupted run can be reconciled without repeating a paid call.
+- `hermes improve readiness` reports how many anonymous session groups have reviews. The shortlist samples across sessions so one busy session is less likely to crowd out others. A benchmark needs at least ten matched task pairs across two projects. You confirm the matches and judge the outcomes.
+- `hermes improve automation` reports the latest scheduler decision, replay outcome and remaining allowance. A week-old failure stays available here even when a recent idle check clears its reminder. An interrupted run can be reconciled without repeating a paid call.
 
 Enabling the plugin does not install a scheduler or authorize model calls for replays. See [scheduled experiments](plugins/experience_ledger/README.md#scheduled-experiments) for limits and revocation.
 

@@ -92,12 +92,22 @@ _MEASURED = (
 def readiness(conn: sqlite3.Connection, now: int) -> dict:
     """Count individual turns only. Project and task equivalence require operator input."""
     reviewed, unrated = [], []
+    reviewed_groups = set()
+    depths = {}
     rows = conn.execute(
-        "SELECT id, verdict" + _MEASURED + " AND recorded BETWEEN ? AND ? ORDER BY id DESC LIMIT 5000",
+        "SELECT id, verdict, session_tag" + _MEASURED + " AND recorded BETWEEN ? AND ? ORDER BY id DESC LIMIT 5000",
         (now - 30 * 86400, now),
     )
-    for number, verdict in rows:
-        (unrated if verdict == "unrated" else reviewed).append(number)
+    for number, verdict, group in rows:
+        if verdict == "unrated":
+            depth = depths.get(group, 0)
+            unrated.append((depth, number))
+            depths[group] = depth + 1
+        else:
+            reviewed.append(number)
+            reviewed_groups.add(group)
+    # Stable rounds across sessions, with recency breaking ties within each round.
+    selected = sorted(unrated, key=lambda item: item[0])[:20]
     minimum = int(_CRITERIA["minimum_pairs"])
     projects = int(_CRITERIA["minimum_projects"])
     if len(reviewed) >= 2 * minimum:
@@ -109,7 +119,10 @@ def readiness(conn: sqlite3.Connection, now: int) -> dict:
     return {
         "minimum_pairs": minimum, "minimum_projects": projects,
         "reviewed": len(reviewed), "unrated": len(unrated),
-        "recent_reviewed_ids": reviewed[:20], "recent_unrated_ids": unrated[:20],
+        "reviewed_session_groups": len(reviewed_groups),
+        "measured_session_groups": len(reviewed_groups.union(depths)),
+        "recent_reviewed_ids": reviewed[:20],
+        "recent_unrated_ids": sorted((number for _, number in selected), reverse=True),
         "next_step": step,
     }
 

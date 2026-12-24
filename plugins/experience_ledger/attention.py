@@ -96,11 +96,21 @@ def _benchmark(info: dict):
     if total < 2 * pairs:
         return
     if reviewed < 2 * pairs:
-        message = f"{total} measured turns, {reviewed} reviewed. Choose a turn to review in your terminal."
+        message = (f"{total} measured turns, {reviewed} reviewed across "
+                   f"{info['reviewed_session_groups']}/{info['measured_session_groups']} session groups. "
+                   f"Review {2 * pairs - reviewed} more turns before matching tasks.")
         yield _item("benchmark", message, "review", True)
     else:
         message = f"{reviewed} reviewed turns. Confirm {pairs} matched task pairs across {projects} projects before benchmarking."
         yield _item("benchmark", message, "readiness", True)
+
+
+def _historical_idle_failure(row: sqlite3.Row) -> bool:
+    now = int(time.time())
+    attempted, checked = row["attempted"], row["checked"]
+    return (row["decision"] == "no_eligible_work"
+            and isinstance(attempted, int) and isinstance(checked, int)
+            and 0 < attempted <= now - _WEEK < checked <= now)
 
 
 def _advice(conn: sqlite3.Connection):
@@ -110,7 +120,7 @@ def _advice(conn: sqlite3.Connection):
     )}
     if "automation" in tables:
         row = conn.execute("SELECT * FROM automation WHERE singleton=1").fetchone()
-        if row and row["outcome"] == "failed":
+        if row and row["outcome"] == "failed" and not _historical_idle_failure(row):
             advice = automation.diagnosis(conn)["next_step"] if "scheduled_attempt" in tables else "No diagnosis recorded."
             times = automation.timeline(row)
             attempt = times["last_attempt_utc"]

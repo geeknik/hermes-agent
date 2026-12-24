@@ -63,7 +63,8 @@ def test_read_only_digest_and_threshold():
         assert automation.status(conn)["last_attempt"] is None
 
 
-def test_later_idle_check_preserves_failed_attempt_as_weekly_history():
+def test_later_idle_check_preserves_failed_attempt_as_weekly_history(monkeypatch):
+    monkeypatch.setattr(time, "time", lambda: 1797782453)
     home = get_hermes_home()
     with database(home) as conn:
         automation.status(conn)
@@ -80,6 +81,26 @@ def test_later_idle_check_preserves_failed_attempt_as_weekly_history():
     assert "authorization" in item["message"] and len(item["message"]) <= 220
     with database(home) as conn:
         assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='scheduled_attempt'").fetchone()
+
+
+def test_old_replay_needs_recent_idle_check_to_leave_attention(monkeypatch):
+    home = get_hermes_home()
+    now = 1798128052
+    monkeypatch.setattr(time, "time", lambda: now)
+    with database(home) as conn:
+        automation.status(conn)
+        conn.execute("UPDATE automation SET attempted=?, outcome='failed', checked=?, decision='no_eligible_work'",
+                     (now - 604800, now - 60))
+    assert "replay" not in {r["id"] for r in attention()}
+    with database(home) as conn:
+        status = automation.status(conn)
+        assert status["outcome"] == "failed" and status["replays_remaining"] == 0
+        conn.execute("UPDATE automation SET decision='awaiting_budget'")
+    assert {"budget", "replay"} <= {r["id"] for r in attention()}
+    with database(home) as conn:
+        conn.execute("UPDATE automation SET decision='no_eligible_work', attempted=?, checked=?",
+                     (now - 1209600, now - 604801))
+    assert "replay" in {r["id"] for r in attention()}
 
 
 def test_reconciliation_or_unreliable_check_time_keeps_failure_immediate():
@@ -161,6 +182,30 @@ def test_benchmark_readiness_requires_complete_distinct_turns(capsys):
     with database(home) as conn:
         conn.execute("UPDATE turns SET recorded=?", (int(time.time()) - 30 * 86400 - 1,))
     assert "benchmark" not in {item["id"] for item in attention()}
+
+
+def test_busy_session_does_not_hide_other_unreviewed_work(monkeypatch, capsys):
+    home = get_hermes_home()
+    for group in ["quiet-private", "second-private"] + ["busy-private"] * 21:
+        record(home, _metered_turn(group, 1), "completed", 1)
+    cli = {}
+    register(SimpleNamespace(register_hook=lambda *args: None, register_cli_command=cli.update))
+    parser = argparse.ArgumentParser()
+    cli["setup_fn"](parser)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda: "1 verified")
+    cli["handler_fn"](parser.parse_args(["review"]))
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {"id": 1, "verdict": "verified"}
+    assert "private" not in output.err
+    cli["handler_fn"](parser.parse_args(["readiness"]))
+    report = json.loads(capsys.readouterr().out)
+    assert report["recent_unrated_ids"] == [*range(23, 4, -1), 2]
+    assert report["reviewed_session_groups"] == 1 and report["measured_session_groups"] == 3
+    assert "private" not in str(report)
+    reminder = next(r for r in attention() if r["id"] == "benchmark")
+    assert "1/3 session groups" in reminder["message"]
 
 
 def test_guided_review_only_rates_a_displayed_turn(monkeypatch, capsys):
