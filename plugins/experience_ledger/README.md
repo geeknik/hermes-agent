@@ -87,6 +87,20 @@ turns to `check_grades`. The rate is `graded / completed`, or `null` without
 a sample. `graded_reviewed` counts graded turns with a human verdict,
 regardless of agreement.
 
+`check_outcomes` groups completed coding turns by whether Hermes saw at
+least one supported filtered check. A later edit can invalidate the grade
+while the turn still counts in `with_pipeline`. A later direct check can
+supply the final grade instead. See `final_grades` and `ungraded_reasons`
+in each group. `without_pipeline` includes turns with no recognized check.
+Older turns without source tracking count as `unknown`.
+
+Each group's `verified_rate` divides verified turns by reviewed turns,
+including reviews of ungraded work. It stays `null` until someone reviews
+a turn in that group. Different task mixes can change these rates.
+`hermes improve observations` shows `pipeline_seen` (1, 0 or null) and
+`final_source` (pipeline, direct or null). These fields expire with the
+turn and contain no command text or output.
+
 `check_agreement` compares the final check with the current operator verdict
 on the same completed turn, including older turns with a recorded grade.
 A zero exit agrees with `verified`. A nonzero exit agrees with
@@ -243,6 +257,14 @@ total API milliseconds, and a reduction in at least one. Inspect the JSON
 `state` and `reasons`. Repeat measurements to check for timing noise.
 The command makes no model calls, changes no settings and grants no rollout
 permission.
+
+`pipeline_pairs` groups the matched tasks by which side had a supported
+filtered check (`baseline_only`, `candidate_only`, `both` or `neither`).
+If either side lacks source tracking, the pair counts as `unknown`.
+A gain means only the candidate earned a verified review. A regression
+means only the baseline did. The remaining pairs were both verified or
+neither verified. This breakdown describes the matches. It cannot establish
+that filtering caused an outcome and does not affect the benchmark decision.
 
 ### Lean proof work
 

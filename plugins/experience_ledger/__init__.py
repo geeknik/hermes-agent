@@ -64,6 +64,8 @@ class Turn:
     test_passes: int = 0
     test_failures: int = 0
     check_kind: str | None = None
+    pipeline_seen: bool = False
+    check_source: str | None = None
     check_exits: set[bool] = field(default_factory=set)
     check_skip: str | None = "no_runner_observed"
     test_output: str = "none"
@@ -166,6 +168,9 @@ class Turn:
             self.check_exits.add(code != 0)
             supported = ordinary and 0 <= code < 124 and status in (("ok", "error") if code else ("ok",))
             self.check_skip = None if supported else "unsupported_check"
+            if supported:
+                self.pipeline_seen |= filtered is not None
+                self.check_source = "pipeline" if filtered is not None else "direct"
 
     def check_result(self) -> tuple[str | None, str | None]:
         """Return a check grade or one reason to abstain, never a task verdict."""

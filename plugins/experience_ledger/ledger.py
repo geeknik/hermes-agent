@@ -13,6 +13,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import fields
 from pathlib import Path
+from typing import TypedDict
 
 from hermes_constants import get_hermes_home
 
@@ -74,6 +75,12 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
                          "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
                          "reason TEXT CHECK (reason IN ('mixed_exits', 'later_tool', 'unsupported_check',"
                          " 'prior_error', 'no_runner_observed', 'runner_mention_only')))")
+            # Missing rows mean the collector did not track pipeline evidence.
+            conn.execute("CREATE TABLE IF NOT EXISTS check_sources ("
+                         "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
+                         "pipeline_seen INTEGER NOT NULL CHECK (pipeline_seen IN (0, 1)),"
+                         "final_source TEXT CHECK (final_source IN ('direct', 'pipeline')),"
+                         "CHECK (final_source != 'pipeline' OR pipeline_seen = 1))")
             conn.execute("CREATE TABLE IF NOT EXISTS test_output ("
                          "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
                          "signal TEXT NOT NULL CHECK (signal IN ('none', 'pass_seen', 'failure_seen', 'mixed')))")
@@ -115,6 +122,8 @@ def record(home, turn, state, elapsed_ms):
                 if turn.check_kind != "test":
                     conn.execute("INSERT INTO check_kinds VALUES (?, ?)", (number, turn.check_kind))
             conn.execute("INSERT INTO check_coverage(turn_id, reason) VALUES (?, ?)", (number, reason))
+            conn.execute("INSERT INTO check_sources(turn_id, pipeline_seen, final_source) VALUES (?, ?, ?)",
+                         (number, turn.pipeline_seen, turn.check_source if grade else None))
             conn.execute("INSERT INTO test_output(turn_id, signal) VALUES (?, ?)", (number, turn.test_output))
             conn.execute("INSERT INTO wrapper_status(turn_id, hint) VALUES (?, ?)", (number, turn.wrapper_status))
         evidence.save(conn, number, turn.failures)
@@ -210,7 +219,8 @@ def observations(home: Path, number: int | None = None) -> list[dict]:
             " sorry_checks, proof, timed_responses, api_ms, streamed_samples, first_chunk_ms, cache_samples,"
             " prompt_tokens, cache_read_tokens, positive_usage, coalesce(grade, 'ungraded') check_grade,"
             " CASE WHEN grade IS NOT NULL THEN coalesce(kind, 'test') END check_kind,"
-            " hint AS wrapper_status, signal AS test_output FROM turns"
+            " pipeline_seen, final_source, hint AS wrapper_status, signal AS test_output FROM turns"
+            " LEFT JOIN check_sources ON turns.id = check_sources.turn_id"
             " LEFT JOIN test_output ON turns.id = test_output.turn_id"
             " LEFT JOIN wrapper_status ON turns.id = wrapper_status.turn_id"
             " LEFT JOIN check_grades ON turns.id = check_grades.turn_id"
@@ -302,7 +312,71 @@ def _readiness(home, args):
 
 def _benchmark(home, args):
     with database(home) as conn:
-        return inference.benchmark(conn, args.pair)
+        result = inference.benchmark(conn, args.pair)
+        result["pipeline_pairs"] = _pipeline_pairs(conn, args.pair)
+        return result
+
+
+def _pipeline_pairs(conn: sqlite3.Connection, pairs: list) -> dict:
+    """Describe validated matches without changing the benchmark decision."""
+    cohorts = {(0, 0): "neither", (0, 1): "candidate_only", (1, 0): "baseline_only", (1, 1): "both"}
+    changes = {(0, 0): "neither_verified", (0, 1): "gains", (1, 0): "regressions", (1, 1): "both_verified"}
+    report = {name: dict.fromkeys(changes.values(), 0) for name in (*cohorts.values(), "unknown")}
+    rows = conn.execute(
+        "SELECT id, pipeline_seen, verdict = 'verified' FROM turns LEFT JOIN check_sources ON id = turn_id"
+    )
+    observations = {number: (seen, verified) for number, seen, verified in rows}
+    for _, _, left, right in pairs:
+        before, baseline = observations[left]
+        after, candidate = observations[right]
+        cohort = cohorts.get((before, after), "unknown")
+        report[cohort][changes[baseline, candidate]] += 1
+    return report
+
+
+class _Outcomes(TypedDict):
+    completed: int
+    reviewed: int
+    verified: int
+    needs_correction: int
+    rejected: int
+    verified_rate: float | None
+    final_grades: dict[str, int]
+    ungraded_reasons: dict[str, int]
+
+
+def _check_outcomes(conn: sqlite3.Connection, end: int) -> dict:
+    """Count each completed turn once, including pipelines invalidated by later work."""
+    groups: dict[str, _Outcomes] = {
+        key: {"completed": 0, "reviewed": 0, "verified": 0, "needs_correction": 0, "rejected": 0,
+              "verified_rate": None, "final_grades": {"pipeline": 0, "direct": 0}, "ungraded_reasons": {}}
+        for key in ("with_pipeline", "without_pipeline")
+    }
+    rows = conn.execute(
+        "SELECT pipeline_seen, final_source, reason, verdict, count(*) FROM turns"
+        " LEFT JOIN check_sources ON id = check_sources.turn_id"
+        " LEFT JOIN check_coverage ON id = check_coverage.turn_id"
+        " WHERE state = 'completed' AND recorded > ? AND recorded <= ?"
+        " GROUP BY pipeline_seen, final_source, reason, verdict", (end - _WEEK, end),
+    )
+    unknown = 0
+    for seen, source, reason, verdict, count in rows:
+        if seen is None:
+            unknown += count
+            continue
+        group = groups["with_pipeline" if seen else "without_pipeline"]
+        group["completed"] += count
+        if source:
+            group["final_grades"][source] += count
+        elif reason:
+            skipped = group["ungraded_reasons"]
+            skipped[reason] = skipped.get(reason, 0) + count
+        if verdict in ("verified", "needs_correction", "rejected"):
+            group["reviewed"] += count
+            group[verdict] += count
+    for group in groups.values():
+        group["verified_rate"] = _ratio(group["verified"], group["reviewed"])
+    return {**groups, "unknown": unknown}
 
 
 def _check_coverage(conn: sqlite3.Connection, end: int) -> dict:
@@ -399,7 +473,7 @@ def _weekly_report(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dic
         " WHERE recorded > ? AND recorded <= ? GROUP BY kind", (end - _WEEK, end),
     ))
     return {**report, "check_kinds": kinds, "check_grades": grades, "check_coverage": _check_coverage(conn, end),
-            "check_agreement": _check_agreement(conn, end),
+            "check_agreement": _check_agreement(conn, end), "check_outcomes": _check_outcomes(conn, end),
             "test_output": _output_summary(conn, end), "wrapper_status": _wrapper_summary(conn, end)}
 
 
