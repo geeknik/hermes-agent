@@ -33,6 +33,7 @@ def test_project_visibility_and_locked_updates(projects, tmp_path, monkeypatch):
     sibling.load_from_disk()
     assert sibling.memory_entries == ["Global convention", other]
     assert sibling.patch("memory", "custom tests", "local checks")["success"]
+    assert store.saved_entries("memory", [note]) == [note, "Global convention"]
     for result in (store.remove("memory", "checks"),
                    store.add("memory", "x" * 2200),
                    store.resolve_batch_entries("memory", [{"action": "remove", "old_text": "app repo"}])):

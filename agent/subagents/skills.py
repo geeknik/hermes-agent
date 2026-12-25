@@ -4,7 +4,7 @@ import json
 import re
 from typing import Any
 
-from agent.skill_utils import parse_frontmatter
+from agent.skill_utils import can_read_skills, parse_frontmatter
 from tools.skill_linter import _BODY_SOFT_BUDGET_CHARS
 
 MAX_TASK_SKILLS = 5
@@ -23,14 +23,13 @@ def _validate_names(names: object) -> list[str]:
 
 def with_task_skills(child: Any, text: str, task_id: str) -> str:
     """Append only complete bodies after the shared brief. Never render shell directives or install deps."""
-    from agent.skill_commands import _skills_off
     from tools.skill_usage import bump_use
     from tools.skills_tool import bind_skill_inspection, skill_view
 
     names = _validate_names(child._delegate_skills)
     if not names:
         return text
-    if _skills_off() or "skill_view" not in (getattr(child, "valid_tool_names", None) or ()):
+    if not can_read_skills() or "skill_view" not in (getattr(child, "valid_tool_names", None) or ()):
         raise ValueError("Skill loading is unavailable for this child.")
     blocks = []
     remaining = _BODY_SOFT_BUDGET_CHARS

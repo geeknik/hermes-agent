@@ -99,15 +99,18 @@ def test_refresh_failure_keeps_exception_for_recovery_only(monkeypatch, caplog):
     failure = RuntimeError("private-refresh-response")
     recovered = []
 
-    def fail_refresh(_entry):
+    def fail_refresh(_entry, *, failed_key):
+        assert failed_key == _KEY
         raise failure
 
     monkeypatch.setattr(pool, "_store_can_save_rotation", lambda _: True)
     monkeypatch.setattr(pool, "_refresh_anthropic", fail_refresh)
-    monkeypatch.setattr(pool, "_recover_failed_refresh", lambda row, exc: recovered.append((row, exc)))
+    monkeypatch.setattr(pool, "_recover_failed_refresh",
+                        lambda row, exc, *, failed_key: recovered.append((row, exc, failed_key)))
     with caplog.at_level("DEBUG"):
-        pool._refresh_entry_impl(entry, force=True)
-    assert recovered == [(entry, failure)]
+        pool._refresh_entry_impl(entry, force=True, failed_key=_KEY)
+    assert recovered == [(entry, failure, _KEY)]
+    assert _KEY not in caplog.text
     assert "Credential refresh failed" in caplog.text
     assert str(failure) not in caplog.text
 

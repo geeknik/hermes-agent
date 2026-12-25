@@ -15,6 +15,11 @@ from tools.skill_provenance import is_curator_consolidation
 
 logger = logging.getLogger("tools.skill_manager_tool")
 
+# Usage records are published only on commit. A successful create can be
+# followed by writes to that exact local skill within the same batch.
+_batch_creations: _ctxvars.ContextVar[dict[str, Path] | None] = _ctxvars.ContextVar(
+    "skill_batch_creations", default=None)
+
 
 def _refusal(message: str, **extra: Any) -> dict[str, Any]:
     return {"success": False, "error": message, **extra}
@@ -270,8 +275,12 @@ def _curator_write_guard(name: str, skill_dir: Path) -> Optional[dict[str, Any]]
         return _refusal(f"Cannot consolidate '{name}': the skill is pinned.", _pinned=True)
     # The record is keyed by declared name. Match the actual directory so an
     # external copy with the same name cannot inherit a local skill's opt-in.
-    if skill_usage._is_curator_managed_record(usage.get(declared)):
+    created = (_batch_creations.get() or {}).get(declared)
+    managed = skill_usage._is_curator_managed_record(usage.get(declared))
+    if managed or created is not None:
         try:
+            if not managed and created != skill_dir.resolve():
+                return _refusal(f"Cannot consolidate '{name}': the newly created skill has moved.")
             local_dir = skill_usage._find_skill_dir(declared)
             if (local_dir is not None and local_dir.resolve() == skill_dir.resolve()
                     and not skill_usage.is_protected_builtin(declared)

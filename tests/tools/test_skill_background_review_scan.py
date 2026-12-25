@@ -111,6 +111,74 @@ def test_approving_staged_background_write_still_scans(skills, monkeypatch):
     assert not (skills / "bg-skill" / "SKILL.md").exists()
 
 
+@pytest.mark.parametrize("origin", [BACKGROUND_REVIEW, "foreground"])
+def test_approved_consolidation_preserves_scheduled_references(skills, monkeypatch, origin):
+    from approval import write_approval as wa
+    from cron import jobs
+    from hermes_cli.write_approval_commands import handle_pending_subcommand
+    from tools.skill_usage import record_created
+
+    _seed(skills)
+    source = skills / "bg-skill" / "SKILL.md"
+    source.write_text(VALID_SKILL_CONTENT.replace("name: test-skill", "name: bg-skill"), encoding="utf-8")
+    record_created("bg-skill", agent_created=True)
+    job_id = jobs.create_job(prompt="Check.", schedule="every 4h", skills=["bg-skill", "other", "guide"])["id"]
+    monkeypatch.setattr("hermes_cli.config.load_config", lambda: {"skills": {"write_approval": True}})
+    with _origin(origin):
+        proposal = _dispatch({"operations": [{"action": "delete", "name": "bg-skill", "absorbed_into": "guide"}]})
+    approve = ["approve", proposal["pending_id"]]
+    assert handle_pending_subcommand(wa.SKILLS, approve).startswith("Approved 0")
+    assert jobs.get_job(job_id)["skill"] == "bg-skill"
+    guide = skills / "guide"
+    guide.mkdir()
+    (guide / "SKILL.md").write_text(VALID_SKILL_CONTENT, encoding="utf-8")
+    message = handle_pending_subcommand(wa.SKILLS, approve)
+    if origin == BACKGROUND_REVIEW:
+        # The fork requires explicit job migration before approving a recoverable archive.
+        assert "Approved 0" in message and "a cron job still references" in message
+        assert source.is_file() and wa.get_pending(wa.SKILLS, proposal["pending_id"])
+    else:
+        assert message.startswith("Approved 1") and not wa.get_pending(wa.SKILLS, proposal["pending_id"])
+    job = jobs.get_job(job_id)
+    assert job["skills"] == ["bg-skill", "other", "guide"] and job["skill"] == "bg-skill"
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_approved_archive_forwards_jobs_added_after_reference_check(skills, monkeypatch, fail):
+    from approval import write_approval as wa
+    from cron import jobs
+    from hermes_cli.write_approval_commands import handle_pending_subcommand
+    from tools import skill_usage
+
+    for name in ("source", "guide"):
+        (skills / name).mkdir()
+        content = VALID_SKILL_CONTENT.replace("name: test-skill", f"name: {name}")
+        (skills / name / "SKILL.md").write_text(content, encoding="utf-8")
+        skill_usage.record_created(name, agent_created=True)
+    monkeypatch.setattr("hermes_cli.config.load_config", lambda: {"skills": {"write_approval": True}})
+    with _origin(BACKGROUND_REVIEW):
+        proposal = _dispatch({"action": "delete", "name": "source", "absorbed_into": "guide"})
+    archive = skill_usage.archive_skill
+    added = []
+
+    def fail_save(*args, **kwargs):
+        raise OSError("unavailable")
+
+    def archive_with_new_job(name):
+        added.append(jobs.create_job(prompt="Check.", schedule="every 4h", skills=[name, "other", "guide"])["id"])
+        if fail:
+            monkeypatch.setattr(jobs, "save_jobs", fail_save)
+        return archive(name)
+
+    monkeypatch.setattr(skill_usage, "archive_skill", archive_with_new_job)
+    message = handle_pending_subcommand(wa.SKILLS, ["approve", proposal["pending_id"]])
+    assert message.startswith("Approved 1") and not wa.get_pending(wa.SKILLS, proposal["pending_id"])
+    assert ("Check scheduled jobs" in message) == fail
+    job = jobs.get_job(added[0])
+    expected = ["source", "other", "guide"] if fail else ["guide", "other"]
+    assert job["skills"] == expected and job["skill"] == expected[0]
+
+
 def _seed_flagged(skills):
     """A skill that already carries a finding the fork did not write (as bundled skills do)."""
     _seed(skills)

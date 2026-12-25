@@ -76,6 +76,17 @@ Enable the optional [experience ledger](plugins/experience_ledger/README.md) in 
 
 Enabling the plugin does not install a scheduler or authorize model calls for replays. See [scheduled experiments](plugins/experience_ledger/README.md#scheduled-experiments) for limits and revocation.
 
+## Fork priorities
+
+We review upstream changes weekly. We weigh fixes for daily use, measured performance gains and conflicts with fork behavior before deciding whether to merge or backport. A review never deploys changes.
+
+The next development cycle focuses on coding outcomes. These are planned improvements.
+
+1. Measure how often independent checks agree with operator reviews. Keep inconclusive outcomes separate.
+2. Compare changes to guidance on matched tasks and roll back regressions against predefined criteria.
+3. Evaluate model routing on quality, latency and cost per verified task. Publish reproducible benchmarks for improvements that would also benefit upstream.
+4. Automate routine maintenance from `/attention` while keeping destructive edits, permission changes and paid replays under operator control.
+
 ## Documentation
 
 The [classic CLI streaming benchmark](evals/cli_streaming.md) measures how response length and chunk size affect rendering CPU time.

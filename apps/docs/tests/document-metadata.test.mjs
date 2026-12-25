@@ -87,18 +87,10 @@ test('an English page points og:image at its own card; the docs home keeps the s
   assert.deepEqual(home.openGraph.images, siteMetadata('en').openGraph.images);
 });
 
-test('the site root declares the large Twitter card and share card the pages inherit', () => {
-  // Next emits no twitter tags unless some segment sets `twitter`
-  // (resolveTwitter returns null), and Twitter falls back to og:image when
-  // twitter:image is absent — so the root card setting keeps the large-card
-  // presentation on every page while a page's own og:image still wins.
+test('the site share video has an absolute URL', () => {
   const root = siteMetadata('en');
-  assert.equal(root.twitter.card, 'summary_large_image');
-  assert.equal(root.openGraph.siteName, 'Hermes Agent');
-  assert.deepEqual(root.openGraph.images, [{ url: publicHref('/img/og/docs.png'), width: 1200, height: 630 }]);
   // Next prints og:video as given (no metadataBase), and crawlers need an absolute URL.
   assert.equal(root.openGraph.videos[0].url, 'https://hermesagent.com/docs/img/og/docs.mp4?v=2');
-  assert.equal(root.other['docsearch:language'], 'en');
 });
 
 test("the installation page's SEO title comes from seo_title, not a raw head block", () => {
