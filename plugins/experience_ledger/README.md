@@ -198,6 +198,24 @@ differ, so these observations alone cannot establish an improvement.
 * Tokens per verified task must change by at least 20%, with complete usage
   for reviewed turns and at least five verified tasks in each week.
 
+### Reviewing the turn you just finished
+
+Type `/turn-review` in a local chat. It shows the most recent recorded
+coding turn in that chat, its UTC timestamp, state, check grade and current
+verdict. A later conversation-only turn won't replace it. This lookup uses
+the existing anonymous session tag. It cannot follow a chat across a
+gateway restart or plugin reload, and it never records a verdict.
+
+For an unrated turn, run the displayed `hermes improve review NUMBER` in
+a terminal on the same host and profile. Check the time and activity
+against the work you inspected, then enter just `verified`,
+`needs_correction` or `rejected`. Enter alone cancels. If the turn was
+interrupted, expired or already reviewed, the prompt won't offer another
+turn in its place. You can review a turn missing timing or usage data,
+but it still cannot enter a matched benchmark.
+
+### Finding older turns
+
 After 20 eligible turns with complete timing and usage data, `/attention`
 points to `hermes improve review`. Run it in an interactive terminal to see
 up to 20 recent unrated turns with UTC timestamps, duration, tool calls,

@@ -208,6 +208,71 @@ def test_busy_session_does_not_hide_other_unreviewed_work(monkeypatch, capsys):
     assert "1/3 session groups" in reminder["message"]
 
 
+def test_turn_review_finds_only_this_live_chat_without_writing(monkeypatch, tmp_path):
+    hooks, commands = {}, {}
+    ctx = SimpleNamespace(register_hook=hooks.__setitem__, register_cli_command=lambda **kwargs: None,
+                          register_command=lambda name, handler, **kwargs: commands.update({name: handler}))
+    register(ctx)
+    lookup = commands["turn-review"]
+    home = get_hermes_home()
+    assert "No coding turn" in lookup("", platform="local", session_id="private")
+    assert not (home / "experience-ledger").exists()
+    for session in ("private", "other", "private", "other"):
+        hooks["pre_llm_call"](turn_id="turn", session_id=session, platform="cli")
+        hooks["post_tool_call"](turn_id="turn", tool_name="terminal", args={"command": "pytest -q | tail"},
+                                status="ok", result={"exit_code": 0, "pipeline_status": [1, 0]})
+        hooks["on_session_end"](turn_id="turn", completed=True)
+
+    path = home / "experience-ledger" / "turns.sqlite3"
+    before = path.read_bytes()
+    for platform in ("local", "cli", "tui", "desktop"):
+        result = lookup("", platform=platform, session_id="private")
+        assert "hermes improve review 3" in result and "nonzero_exit" in result
+        assert "private" not in result and "pytest" not in result
+    assert "hermes improve review 4" in lookup("", platform="local", session_id="other")
+    for args, platform, session in (("4 verified", "local", "private"), ("", "telegram", "private"),
+                                    ("", "cli", ""), ("", "cli", "unknown")):
+        assert "hermes improve review 3" not in lookup(args, platform=platform, session_id=session)
+    assert path.read_bytes() == before
+    register(ctx)
+    assert "No coding turn" in commands["turn-review"]("", platform="local", session_id="private")
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "other-profile"))
+    assert "No coding turn" in lookup("", platform="cli", session_id="private")
+
+
+def test_review_by_id_is_interactive_and_never_falls_back(monkeypatch, capsys):
+    home = get_hermes_home()
+    record(home, Turn("hidden", calls=1), "completed", 1)
+    record(home, _metered_turn("newer", 1), "completed", 1)
+    cli = {}
+    register(SimpleNamespace(register_hook=lambda *args: None, register_cli_command=cli.update))
+    parser = argparse.ArgumentParser()
+    cli["setup_fn"](parser)
+
+    def review(number):
+        cli["handler_fn"](parser.parse_args(["review", str(number)]))
+        return capsys.readouterr()
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: False)
+    with pytest.raises(SystemExit, match="visible"):
+        review(1)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda: "")
+    assert json.loads(review(1).out)["state"] == "cancelled"
+    monkeypatch.setattr("builtins.input", lambda: "2 verified")
+    with pytest.raises(SystemExit):
+        review(1)
+    capsys.readouterr()
+    monkeypatch.setattr("builtins.input", lambda: "needs_correction")
+    output = review(1)
+    assert json.loads(output.out) == {"id": 1, "verdict": "needs_correction"}
+    assert "Turn 1" in output.err and "hidden" not in output.err
+    assert json.loads(review(1).out)["state"] == json.loads(review(99).out)["state"] == "empty"
+    with database(home) as conn:
+        assert conn.execute("SELECT verdict FROM turns WHERE id = 2").fetchone()[0] == "unrated"
+
+
 def test_guided_review_only_rates_a_displayed_turn(monkeypatch, capsys):
     home = get_hermes_home()
     turn = _metered_turn("hidden-session", 1)

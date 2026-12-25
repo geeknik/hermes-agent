@@ -20,7 +20,7 @@ from . import evidence, hypotheses, rollout, runner_output
 from .attention import attention
 from .inference import Metrics
 from .lean import LeanCounts
-from .ledger import database, observe_skill, record, run_command, setup_parser
+from .ledger import database, observe_skill, record, run_command, session_review, setup_parser
 from .shadow import ReadShadow
 
 _LOG = logging.getLogger(__name__)
@@ -238,12 +238,24 @@ class Observer:
         self.lock = threading.Lock()
         self.salt = secrets.token_bytes(32)
 
+    def _session_tag(self, value: str) -> str:
+        # Correlate turns only within this observer's lifetime.
+        return hashlib.blake2b(value.encode(), key=self.salt, digest_size=12).hexdigest()
+
+    def turn_review(self, raw_args: str, *, session_id="", platform="") -> str:
+        if platform not in ("local", "cli", "tui", "desktop"):
+            return "Open /turn-review in your local Hermes chat."
+        if raw_args.strip():
+            return "Use /turn-review without arguments. Only the terminal can record a verdict."
+        if not isinstance(session_id, str) or not 0 < len(session_id) <= 512:
+            return "No coding turn available without a live chat."
+        return session_review(get_hermes_home(), self._session_tag(session_id))
+
     def begin(self, turn_id="", session_id="", parent_session_id="", **kwargs):
         if not turn_id or parent_session_id:
             return
         key = (get_hermes_home(), turn_id)
-        # Correlate turns only within this observer's lifetime.
-        session = hashlib.blake2b((session_id or turn_id).encode(), key=self.salt, digest_size=12).hexdigest()
+        session = self._session_tag(session_id or turn_id)
         with self.lock:
             if key in self.active:
                 return
@@ -425,5 +437,8 @@ def register(ctx):
     ctx.register_hook("post_api_request", observer.api)
     ctx.register_hook("post_tool_call", observer.tool)
     ctx.register_hook("on_session_end", observer.end)
+    if hasattr(ctx, "register_command"):
+        ctx.register_command("turn-review", handler=observer.turn_review,
+                             description="Find the latest coding turn in this chat for terminal review")
     ctx.register_cli_command(name="improve", help="Review local coding outcomes",
                              setup_fn=setup_parser, handler_fn=lambda args: run_command(args, ctx))

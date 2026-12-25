@@ -10,7 +10,7 @@ import sqlite3
 import sys
 import time
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import fields
 from pathlib import Path
 from typing import TypedDict
@@ -551,11 +551,42 @@ def _record_result(home, args):
         return evaluate(conn, args.hypothesis_id, trial)
 
 
-def _review_candidates(home: Path) -> dict[str, sqlite3.Row]:
+def session_review(home: Path, tag: str) -> str:
+    """Identify the last recorded coding turn without migrating or pruning the live ledger."""
+    empty = "No coding turn recorded for this chat since the plugin started."
+    path = home / "experience-ledger" / "turns.sqlite3"
+    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+        return empty
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.1)) as conn:
+            conn.execute("PRAGMA trusted_schema=OFF")
+            row = conn.execute(
+                "SELECT id, datetime(recorded, 'unixepoch'), state, verdict, grade FROM turns"
+                " LEFT JOIN check_grades ON id = turn_id"
+                " WHERE session_tag = ? AND recorded >= ? ORDER BY id DESC LIMIT 1",
+                (tag, int(time.time()) - 30 * 86400),
+            ).fetchone()
+    except (sqlite3.Error, ValueError):
+        return "Coding measurements unavailable. Try again later."
+    if not row:
+        return empty
+    number, utc, state, verdict, grade = row
+    if state == "interrupted":
+        return "The latest coding turn was interrupted. No review requested."
+    if state not in ("completed", "failed", "incomplete") or verdict not in _VERDICTS:
+        return "Coding measurements unavailable."
+    check = grade if grade in ("zero_exit", "nonzero_exit") else "ungraded"
+    summary = f"Latest coding turn {number} | {utc} UTC | {state} | {check} | {verdict}"
+    if verdict != "unrated":
+        return summary
+    return f"{summary}\nReview in a terminal on this host and profile with hermes improve review {number}"
+
+
+def _review_candidates(home: Path, selected: int | None = None) -> dict[str, sqlite3.Row]:
     candidates = {}
     with database(home) as conn:
-        info = inference.readiness(conn, int(time.time()))
-        for number in info["recent_unrated_ids"]:
+        ids = [selected] if selected is not None else inference.readiness(conn, int(time.time()))["recent_unrated_ids"]
+        for number in ids:
             row = conn.execute(
                 "SELECT datetime(recorded, 'unixepoch') utc, state, edits, errors, kind, grade"
                 ", session_tag, calls, reads, repeats, elapsed_ms, requests, command_failures,"
@@ -605,11 +636,28 @@ def _review_choice(home: Path, candidates: dict[str, sqlite3.Row]) -> list[str]:
         _inspect_review(home, choice[0], candidates[choice[0]])
 
 
-def _guided_review(home: Path) -> dict:
+def _single_choice(home: Path, key: str, row: sqlite3.Row) -> list[str]:
+    _inspect_review(home, key, row)
+    print("Verdict (verified, needs_correction, rejected), Enter to cancel > ",
+          file=sys.stderr, end="", flush=True)
+    try:
+        verdict = input().strip()
+    except (EOFError, KeyboardInterrupt):
+        return []
+    if verdict and verdict not in ("verified", "needs_correction", "rejected"):
+        raise SystemExit("Enter just the verdict. No change made.")
+    return [key, verdict] if verdict else []
+
+
+def _guided_review(home: Path, selected: int | None = None) -> dict:
     if not sys.stderr.isatty():
         raise SystemExit("Review requires a visible interactive prompt")
-    candidates = _review_candidates(home)
+    if selected is not None and not 0 < selected < 2**63:
+        raise SystemExit("Invalid observation number.")
+    candidates = _review_candidates(home, selected)
     if not candidates:
+        if selected is not None:
+            return {"state": "empty", "message": "Turn unavailable, interrupted or already reviewed."}
         return {"state": "empty", "message": "No measured turns awaiting review."}
 
     # Do not hold a ledger transaction while the operator checks the work.
@@ -627,7 +675,8 @@ def _guided_review(home: Path) -> dict:
               f"{int(row['errors']):>6} {check}", file=sys.stderr)
     print("Only rate work you recognize and have checked. A correction or rejection can stop a rollout.",
           file=sys.stderr)
-    choice = _review_choice(home, candidates)
+    choice = (_review_choice(home, candidates) if selected is None else
+              _single_choice(home, str(selected), candidates[str(selected)]))
     if not choice:
         return {"state": "cancelled"}
     if len(choice) != 2 or choice[0] not in candidates or choice[1] not in _VERDICTS or choice[1] == "unrated":
@@ -641,10 +690,8 @@ def _guided_review(home: Path) -> dict:
 def _review(home, args):
     if not sys.stdin.isatty():
         raise SystemExit("Review requires an interactive terminal")
-    if args.number is None:
-        return _guided_review(home)
     if args.verdict is None:
-        raise SystemExit("Supply both NUMBER and VERDICT, or omit both for guided review.")
+        return _guided_review(home, args.number)
     return rate(home, args.number, args.verdict)
 
 
