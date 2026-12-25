@@ -30,15 +30,20 @@ _RUNNER_MENTION = re.compile(
     r"\b(?:pytest|unittest|run_tests\.sh|just test|cargo test|go test|npm test|ctest|make test|vitest|node --test|"
     r"lake build|lean|cargo build|cargo check|ruff check|mypy|tsc|py_compile)\b"
 )
+_FILTERED_COMMAND = re.compile(
+    r"(?:cd +[\w./~-]+ +&& +)?(?P<check>[\w./:=@+, -]+?)(?: 2>&1)?"
+    r" \| (?:head|tail)(?: (?:-n )?-?[0-9]{1,5})?", re.ASCII,
+)
 _TEST_COMMAND = re.compile(
     r"(?P<cd>cd +[\w./~-]+ +&& +)?"
-    r"(?:(?:PYTHONPATH= +)?(?:(?:\./)?\.?venv/bin/)?(?:python3? -m )?pytest"
-    r"|(?:[.]/)?scripts/run_tests[.]sh|just test|cargo test|go test|npm test)"
+    r"(?:(?P<pytest>(?:PYTHONPATH= +)?(?:(?:\./)?\.?venv/bin/|/usr/bin/)?(?:python3? -m )?pytest)"
+    r"|(?:[.]/)?scripts/run_tests[.]sh|just test|cargo test|(?P<go>go test)|npm test)"
     r"(?P<options>(?: +[\w./:=@+-]+)* *)", re.ASCII,
 )
 _VERIFICATION = re.compile(
     r"(?P<build>cargo build)|(?P<typecheck>cargo check|tsc --noEmit|mypy(?: +[\w./][\w./-]*)+)"
-    r"|(?P<lint>ruff check(?: +[\w./][\w./-]*)*)"
+    r"|(?P<lint>ruff check(?: --select [A-Z][A-Z0-9]*(?:,[A-Z][A-Z0-9]*)*)?"
+    r"(?: +[\w./][\w./-]*)*(?: --statistics)?)"
     r"|(?P<compile>python3? -m py_compile(?: +[\w./][\w./-]*\.py)+)", re.ASCII,
 )
 _CODING = frozenset({"read_file", "search_files", "write_file", "patch", "terminal", "execute_code"})
@@ -127,28 +132,31 @@ class Turn:
         foreground = _foreground_result(result)
         if foreground is None:
             return
-        code, output = foreground
+        code, output, stages = foreground
         self.command_failures += int(code != 0)
-        # Only a direct runner invocation. Shell pipelines and compound commands
-        # can report an unrelated exit status.
         if not isinstance(command, str) or len(command) > 4096:
             return
         if code == 0 and status == "ok" and "PIPESTATUS" in command:
             self.wrapper_status = runner_output.wrapper_status(self.wrapper_status, command, output)
-        kind = self.lean.observe(command, code, output)
         self.test_output = runner_output.observe(self.test_output, command, output)
+        filtered = _filtered_check(command, code, stages)
+        if filtered is not None:
+            command, code = filtered
+            # A filter can hide diagnostics or replay a partial proof report.
+            output = None
+        kind = self.lean.observe(command, code, output)
         runner = _TEST_COMMAND.fullmatch(command)
         # A failing cd can short-circuit the runner, so only a clean exit is attributable.
         if runner and runner["cd"] and code:
             return
         if runner:
-            self.test_passes += int(code == 0)
-            self.test_failures += int(code != 0)
-            # Keep historical counters broad. Grade only ordinary test runs,
-            # excluding discovery, help, dry runs and ambiguous tool statuses.
-            options = runner["options"].split()
+            # Recurring failure plans and the review UI use direct test exits.
+            # Filtered checks supply a grade without changing that population.
+            if filtered is None:
+                self.test_passes += int(code == 0)
+                self.test_failures += int(code != 0)
             kind = "test"
-            ordinary = all(arg in {"-q", "-v"} or not arg.startswith(("-", "@")) for arg in options)
+            ordinary = _ordinary_test(runner)
         else:
             ordinary = True
             if not kind and (match := _VERIFICATION.fullmatch(command)):
@@ -172,7 +180,37 @@ class Turn:
         return "zero_exit", None
 
 
-def _foreground_result(result: object) -> tuple[int, object] | None:
+def _ordinary_test(runner: re.Match) -> bool:
+    options = iter(runner["options"].split())
+    for arg in options:
+        if arg in {"-q", "-v"} or not arg.startswith(("-", "@")):
+            continue
+        if runner["pytest"] and arg in {"-x", "--no-header"}:
+            continue
+        if runner["go"] and arg == "-count=1":
+            continue
+        if runner["go"] and arg == "-run" and re.fullmatch(r"[\w./]+", next(options, ""), re.ASCII):
+            continue
+        return False
+    return True
+
+
+def _filtered_check(command: str, shell_exit: int, stages: object) -> tuple[str, int] | None:
+    """Accept only a runner and a successful display filter, with backend exits for both."""
+    if not isinstance(stages, list) or len(stages) != 2:
+        return None
+    first, last = stages
+    if type(first) is not int or not 0 <= first < 124 or type(last) is not int or last != 0:
+        return None
+    # Bash reports the filter's exit, or the runner's with pipefail. A failed
+    # leading cd would leave a single status, never these two stages.
+    if shell_exit not in (last, first):
+        return None
+    match = _FILTERED_COMMAND.fullmatch(command)
+    return (match["check"], first) if match else None
+
+
+def _foreground_result(result: object) -> tuple[int, object, object] | None:
     if isinstance(result, str) and len(result) <= 131072:
         try:
             result = json.loads(result)
@@ -183,7 +221,8 @@ def _foreground_result(result: object) -> tuple[int, object] | None:
     if not isinstance(result, dict) or "session_id" in result:
         return None
     code = result.get("exit_code")
-    return (code, result.get("output")) if type(code) is int else None
+    stages = None if result.get("error") or result.get("cwd_fallback") else result.get("pipeline_status")
+    return (code, result.get("output"), stages) if type(code) is int else None
 
 
 class Observer:

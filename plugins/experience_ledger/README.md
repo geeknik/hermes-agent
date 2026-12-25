@@ -43,6 +43,17 @@ Earlier grades count as tests. Start with
 the runner exited cleanly. It cannot establish coverage or task correctness.
 Only operator verdicts count toward benchmark readiness and verified rates.
 
+The foreground terminal reports an optional `pipeline_status` array for
+the last pipeline when a backend supplies 2 to 16 stage exits. The ordinary
+`exit_code` still describes the shell. For `pytest -q 2>&1 | tail -n 10`,
+`[1, 0]` means pytest failed even if the shell returned zero. The grader
+accepts exactly one recognized check followed by a successful `head` or
+`tail` with an optional line count. A simple `cd DIR &&` prefix is allowed
+when both stages ran. Missing or inconsistent exits, signals, codes above
+123, failed filters and longer pipelines leave the check ungraded.
+Filtered checks contribute to grades without changing direct test counters
+or triggering recurring test failure plans. Older turns are unchanged.
+
 For pipelines, inspect `test_output` separately. The collector recognizes
 selected unittest, pytest and Vitest summaries and Go package results in
 foreground output, including simple pipes to `tail`. A completed turn can
@@ -96,7 +107,7 @@ verdict, promotes guidance or authorizes a replay.
 
 Each ungraded turn in that sample has one reason. `no_runner_observed`
 means no recognized runner name appeared in the bounded terminal commands.
-`runner_mention_only` includes pipelines, background jobs, missing exit codes
+`runner_mention_only` includes ambiguous pipelines, background jobs, missing exit codes
 and incidental mentions. Neither establishes whether tests ran. Other
 reasons identify unsupported options or status (`unsupported_check`),
 a subsequent tool that may have changed files (`later_tool`), conflicting
@@ -107,19 +118,20 @@ benchmarks, promotions or replay authorization.
 Grading requires a completed turn whose last observed tool other than a file
 read was a foreground check with an attributable exit code. Supported checks include
 
-- Tests with simple positional arguments or `-q` / `-v`
+- Tests with simple positional arguments or `-q` / `-v`. Pytest also accepts
+  `-x` and `--no-header`. Go accepts `-count=1` and `-run NAME` for simple names.
 - Builds via `cargo build` or `lake build`
 - Type checks via `cargo check`, `tsc --noEmit`, `mypy` with paths, or Lean file checks
-- Lint via `ruff check` with optional paths
+- Lint via `ruff check` with optional `--select F401,F821`, paths and trailing `--statistics`
 - Compilation via `python -m py_compile` or `python3 -m py_compile` with Python files
 
 Only tests contribute to test run counts. Pytest can run directly or via
 `python -m pytest` or `python3 -m pytest`, including from `venv/bin/` or
-`.venv/bin/` and with an empty `PYTHONPATH=` prefix. For example,
+`.venv/bin/` or `/usr/bin/` and with an empty `PYTHONPATH=` prefix. For example,
 `cd project && PYTHONPATH= .venv/bin/python -m pytest -q tests` counts
-on success. Test commands, Lean checks and Lake builds accept a simple
+on success. Without separate stage exits, tests, Lean checks and Lake builds accept a simple
 `cd DIR &&` prefix only for zero exits. A successful Lean exit alone
-cannot establish proof completeness. Pipelines remain ungraded.
+cannot establish proof completeness.
 Mixed check exits, later edits and older observations without
 ordering evidence stay `ungraded`. A tool error or nonzero command anywhere
 in the turn prevents a zero grade. Grades expire with their observations.
@@ -240,11 +252,13 @@ and `lake build` commands contribute separate zero and nonzero exit counts for
 checks and builds. The checker accepts an optional `-jN` before one simple path.
 The build accepts simple targets. A trailing `2>&1` is allowed. For a simple
 `cd project && lake build`, zero means the build succeeded. A nonzero exit
-could come from either command. The shell also hides the compiler status in
-pipelines like `cd project && lake env lean Main.lean 2>&1 | head -20`.
+could come from either command. For a pipeline like
+`cd project && lake env lean Main.lean 2>&1 | head -20`, valid stage exits
+allow the ledger to count the compiler exit. Filtered output never contributes
+axiom reports or warnings about unfinished proofs.
 
 `checks_unknown_exit` and `builds_unknown_exit` count these ambiguous requests,
-including simple numeric `head` and `tail` filters. They supply no compiler
+including numeric `head` and `tail` filters without usable stage exits. They supply no compiler
 outcome, axiom evidence or proof review eligibility. The `turns` count includes
 only turns with attributable outcomes. Other compound commands and background
 tasks are excluded. To capture the exit status, use the terminal's working

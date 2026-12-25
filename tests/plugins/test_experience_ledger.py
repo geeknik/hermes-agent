@@ -12,6 +12,8 @@ import pytest
 from hermes_constants import get_hermes_home
 from plugins.experience_ledger import Observer, Turn, ledger, register
 from plugins.experience_ledger.ledger import database, observations, patterns, rate, record, status
+from terminal_backends.local import LocalEnvironment
+from tools.terminal_tool_result import finalize_foreground_result
 
 
 def test_weekly_windows_and_skill_scope(monkeypatch, capsys, tmp_path):
@@ -292,6 +294,98 @@ def test_wrapper_status_requires_an_unambiguous_marker_and_finished_foreground_s
         turn = Turn("group")
         turn.tool("terminal", {"command": cmd}, "ok", {"exit_code": 0, "output": "RC=0", **extra}, 1)
         assert turn.wrapper_status == "none"
+
+
+@pytest.mark.platforms("linux")
+def test_foreground_pipeline_preserves_the_compiler_exit_through_the_terminal(tmp_path):
+    (tmp_path / "good.py").write_text("value = 1\n")
+    (tmp_path / "bad.py").write_text("value =\n")
+    env = LocalEnvironment(cwd=str(tmp_path), timeout=30)
+    try:
+        for filename, expected in (("good.py", 0), ("bad.py", 1)):
+            command = f"cd . && python3 -m py_compile {filename} 2>&1 | tail -n 1"
+            raw = env.execute(command)
+            result = finalize_foreground_result(
+                command=command, result=raw, env=env, env_type="local", effective_task_id="test",
+                task_id="test", session_id=None, session_key="test", workdir=str(tmp_path),
+                command_cwd=str(tmp_path), approval_note=None,
+            )
+            payload = json.loads(result)
+            assert payload["exit_code"] == 0
+            assert payload["pipeline_status"] == [expected, 0]
+            turn = Turn("group")
+            turn.tool("terminal", {"command": command}, "ok", result, 1)
+            record(get_hermes_home(), turn, "completed", 1)
+    finally:
+        env.cleanup()
+    failed, passed = observations(get_hermes_home())
+    assert failed["check_grade"] == "nonzero_exit" and passed["check_grade"] == "zero_exit"
+    assert failed["check_kind"] == passed["check_kind"] == "compile"
+    assert failed["verdict"] == passed["verdict"] == "unrated"
+
+
+@pytest.mark.parametrize("stages", [None, [], [0], [0, 0, 0], [False, 0], [1, False],
+                                    [0, 1], [124, 0], [141, 0], [-1, 0], ["0", 0], "00"])
+def test_pipeline_requires_two_valid_statuses_and_a_clean_filter(stages):
+    turn = Turn("group")
+    turn.tool("terminal", {"command": "pytest | tail"}, "ok",
+              {"exit_code": 0, "pipeline_status": stages, "output": "4 passed in 0.12s"}, 1)
+    assert turn.check_result()[0] is None
+    assert turn.test_passes == turn.test_failures == 0
+
+
+@pytest.mark.parametrize(("check", "kind"), [
+    ("/usr/bin/python3 -m pytest tests -q --no-header -x", "test"),
+    ("go test ./... -run TestReport -count=1 -v", "test"),
+    ("ruff check --select F401,F821 src", "lint"),
+    ("ruff check . --statistics", "lint"),
+    ("go test -list TestReport", None),
+    ("go test -run -count=1", None),
+    ("ruff check --select F401 --fix src", None),
+    ("pytest -x --collect-only", None),
+])
+def test_check_options_are_specific_to_the_runner(check, kind):
+    turn = Turn("group")
+    turn.tool("terminal", {"command": f"cd project && {check} 2>&1 | tail -10"}, "ok",
+              {"exit_code": 0, "pipeline_status": [0, 0]}, 1)
+    assert turn.check_result()[0] == ("zero_exit" if kind else None)
+    if kind:
+        assert turn.check_kind == kind
+
+
+def test_pipeline_grade_still_requires_a_final_ordinary_check():
+    result = {"exit_code": 0, "pipeline_status": [1, 0], "output": "4 passed in 0.12s"}
+    for command in ("echo pytest | tail", "pytest --collect-only | tail", "pytest | head | tail",
+                    "false; pytest | tail", "pytest | tail; true", "pytest | tail -f"):
+        turn = Turn("group")
+        turn.tool("terminal", {"command": command}, "ok", result, 1)
+        assert turn.check_result()[0] is None
+    command = "cd project && pytest -q 2>&1 | tail"
+    turn = Turn("group")
+    turn.tool("terminal", {"command": command}, "ok", result, 1)
+    assert turn.check_result() == ("nonzero_exit", None)
+    assert turn.test_failures == turn.test_passes == turn.command_failures == 0
+    for override in ({"exit_code": 2}, {"error": "interrupted"}, {"session_id": "job"}, {"cwd_fallback": "other"}):
+        ambiguous = Turn("group")
+        ambiguous.tool("terminal", {"command": command}, "ok", {**result, **override}, 1)
+        assert ambiguous.check_result()[0] is None
+    pipefail = Turn("group")
+    pipefail.tool("terminal", {"command": command}, "error", {**result, "exit_code": 1}, 1)
+    assert pipefail.check_result()[0] == "nonzero_exit" and pipefail.command_failures == 1
+    turn.tool("terminal", {"command": "pytest"}, "ok", {"exit_code": 0}, 1)
+    assert turn.check_result() == (None, "mixed_exits")
+
+
+def test_filtered_check_does_not_infer_proof_evidence_from_output():
+    command = "cd project && lake env lean Main.lean 2>&1 | head -20"
+    turn = Turn("group")
+    turn.tool("terminal", {"command": command}, "ok",
+              {"exit_code": 0, "pipeline_status": [0, 0], "output": "'cached' does not depend on any axioms"}, 1)
+    assert turn.check_result() == ("zero_exit", None)
+    assert turn.lean.checks_zero_exit == 1 and turn.lean.checks_unknown_exit == 0
+    assert turn.lean.axiom_reports == 0
+    turn.tool("patch", {}, "ok", {}, 1)
+    assert turn.check_result() == (None, "later_tool")
 
 
 def test_pipeline_output_supplements_but_never_grades_or_reviews():

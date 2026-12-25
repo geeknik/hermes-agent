@@ -228,6 +228,16 @@ def _verification_evidence(command, cwd, session_id, returncode, output, pipelin
     return None
 
 
+def _pipeline_status(result: dict) -> list[int] | None:
+    """Expose the last pipeline's stage exits without changing the shell exit code."""
+    stages = result.get("pipeline_status")
+    if type(result.get("returncode")) is not int or not isinstance(stages, list) or not 2 <= len(stages) <= 16:
+        return None
+    if any(type(code) is not int or not 0 <= code <= 255 for code in stages):
+        return None
+    return stages
+
+
 def finalize_foreground_result(
     *, command: str, result: dict, env: Any, env_type: str, effective_task_id: str,
     task_id: Optional[str], session_id: Optional[str], session_key: str,
@@ -288,6 +298,7 @@ def finalize_foreground_result(
     # Optional fields in observable JSON key order; None means "omit". Spill
     # metadata is present only when output overflowed the capture window.
     optional_fields: list[tuple[str, Any]] = [
+        ("pipeline_status", _pipeline_status(result)),
         ("cwd", changed_cwd),
         ("environment_recreated", _ENV_RECREATED_NOTE if result.get("environment_recreated") else None),
         ("cwd_fallback", _cwd_fallback_note(result.get("cwd_fallback"))),
