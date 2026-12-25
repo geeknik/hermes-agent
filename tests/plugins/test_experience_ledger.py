@@ -152,6 +152,68 @@ def test_unattributable_and_conflicting_verification_exits_stay_ungraded():
     assert turn.check_result() == (None, "mixed_exits")
 
 
+def test_weekly_check_agreement_requires_both_signals_on_the_same_completed_turn(monkeypatch):
+    home = get_hermes_home()
+    now = int(time.time())
+    boundary = now - 7 * 86400
+    monkeypatch.setattr(ledger, "time", SimpleNamespace(time=lambda: stamp))
+    for stamp, group, command, code, verdict, state in (
+        (boundary, "old", "pytest", 0, "unrated", "completed"),
+        (now, "first", "pytest", 0, "verified", "completed"),
+        (now, "first", "pytest", 0, "needs_correction", "completed"),
+        (now, "first", "pytest", 1, "rejected", "completed"),
+        (now, "second", "ruff check", 1, "verified", "completed"),
+        (now, "second", "pytest", 1, "needs_correction", "completed"),
+        (now, "private", "pytest | tail", 0, "verified", "completed"),
+        (now, "private", "pytest", 0, "verified", "interrupted"),
+        (now, "private", "pytest", 0, "unrated", "completed"),
+        (now, "private", "pytest", 0, "unrated", "completed"),
+        (now, "private", "echo done", 0, "unrated", "completed"),
+    ):
+        turn = Turn(group)
+        turn.tool("terminal", {"command": command}, "error" if code else "ok", {"exit_code": code}, 1)
+        record(home, turn, state, 1)
+        if verdict != "unrated":
+            rate(home, observations(home)[0]["id"], verdict)
+
+    report = ledger._weekly(home, SimpleNamespace(skill=None))
+    assert report["previous"]["check_agreement"]["rate"] is None
+    current = report["current"]["check_agreement"]
+    assert current["compared"] == 5 and current["session_groups"] == 2
+    assert current["agreements"] == 3 and current["disagreements"] == 2 and current["rate"] == 0.6
+    assert current["reviewed_ungraded"] == 1 and current["graded_unreviewed"] == 2
+    assert current["neither"] == 1 and current["review_ids"] == [10]
+    assert current["by_kind"]["test"]["zero_exit"]["needs_correction"] == 1
+    assert current["by_kind"]["lint"]["nonzero_exit"]["verified"] == 1
+    assert "private" not in json.dumps(current)
+    rate(home, 3, "verified")
+    rate(home, 5, "unrated")
+    revised = ledger._weekly(home, SimpleNamespace(skill=None))["current"]["check_agreement"]
+    assert revised["compared"] == 4 and revised["rate"] == 1
+    assert revised["review_ids"] == [10, 5]
+
+
+@pytest.mark.parametrize(("command", "code", "grade"), [
+    ("cd project && PYTHONPATH= .venv/bin/python -m pytest -q tests", 0, "zero_exit"),
+    ("venv/bin/pytest -v", 1, "nonzero_exit"),
+    ("cd project && cargo test", 0, "zero_exit"),
+    ("cd missing && pytest", 1, None),
+    ("cd project && pytest --collect-only", 0, None),
+    ("cd project && pytest | tail", 0, None),
+    ("cd project && pytest; true", 0, None),
+    ("cd $(something) && pytest", 0, None),
+    ("PYTHONPATH= .venv/bin/python -m pytest --help", 0, None),
+])
+def test_project_test_commands_require_attributable_exits(command, code, grade):
+    turn = Turn("group")
+    turn.tool("terminal", {"command": command}, "error" if code else "ok", {"exit_code": code}, 1)
+    assert turn.check_result()[0] == grade
+    if grade:
+        assert turn.check_kind == "test"
+        turn.tool("patch", {}, "ok", {}, 1)
+        assert turn.check_result() == (None, "later_tool")
+
+
 def test_check_grades_are_separate_from_operator_review():
     home = get_hermes_home()
     for code in (0, 1):

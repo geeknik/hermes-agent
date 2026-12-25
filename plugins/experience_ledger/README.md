@@ -76,6 +76,24 @@ turns to `check_grades`. The rate is `graded / completed`, or `null` without
 a sample. `graded_reviewed` counts graded turns with a human verdict,
 regardless of agreement.
 
+`check_agreement` compares the final check with the current operator verdict
+on the same completed turn, including older turns with a recorded grade.
+A zero exit agrees with `verified`. A nonzero exit agrees with
+`needs_correction` or `rejected`. The `rate` is `agreements / compared`,
+or `null` when no turn has both signals. `session_groups` counts distinct
+anonymous groups among compared turns. `by_kind` breaks the pairs down by
+check kind, exit grade and verdict. For example, a zero exit followed by
+`needs_correction` can expose a gap in test coverage. A check can also
+fail for unrelated reasons. Agreement alone cannot prove improvement.
+
+Completed turns missing evidence count separately as `graded_unreviewed`,
+`reviewed_ungraded` or `neither`. `review_ids` lists up to five recent
+graded, unrated turns, one per session group. Inspect one with
+`hermes improve observations --id NUMBER`. Only after independently
+checking the work, use `hermes improve review NUMBER VERDICT` in a terminal.
+The next report reflects revised reviews. The comparison never assigns a
+verdict, promotes guidance or authorizes a replay.
+
 Each ungraded turn in that sample has one reason. `no_runner_observed`
 means no recognized runner name appeared in the bounded terminal commands.
 `runner_mention_only` includes pipelines, background jobs, missing exit codes
@@ -95,8 +113,12 @@ read was a foreground check with an attributable exit code. Supported checks inc
 - Lint via `ruff check` with optional paths
 - Compilation via `python -m py_compile` or `python3 -m py_compile` with Python files
 
-Only tests contribute to test run counts. Lean checks and Lake builds accept
-a simple `cd DIR &&` prefix only for zero exits. A successful Lean exit alone
+Only tests contribute to test run counts. Pytest can run directly or via
+`python -m pytest` or `python3 -m pytest`, including from `venv/bin/` or
+`.venv/bin/` and with an empty `PYTHONPATH=` prefix. For example,
+`cd project && PYTHONPATH= .venv/bin/python -m pytest -q tests` counts
+on success. Test commands, Lean checks and Lake builds accept a simple
+`cd DIR &&` prefix only for zero exits. A successful Lean exit alone
 cannot establish proof completeness. Pipelines remain ungraded.
 Mixed check exits, later edits and older observations without
 ordering evidence stay `ungraded`. A tool error or nonzero command anywhere

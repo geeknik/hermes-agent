@@ -348,6 +348,42 @@ def _wrapper_summary(conn: sqlite3.Connection, end: int) -> dict:
     return {key: int(row[key]) for key in row.keys()}
 
 
+def _check_agreement(conn: sqlite3.Connection, end: int) -> dict:
+    """Compare two observations of the same completed turn without assigning a verdict."""
+    rows = conn.execute(
+        "SELECT id, session_tag, grade, coalesce(kind, 'test'), verdict FROM turns"
+        " LEFT JOIN check_grades ON id = check_grades.turn_id"
+        " LEFT JOIN check_kinds ON id = check_kinds.turn_id"
+        " WHERE state = 'completed' AND recorded > ? AND recorded <= ? ORDER BY id DESC",
+        (end - _WEEK, end),
+    )
+    compared = agreements = reviewed_ungraded = graded_unreviewed = neither = 0
+    groups = set()
+    candidates: dict[str, int] = {}
+    by_kind: dict[str, dict[str, dict[str, int]]] = {}
+    for number, group, grade, kind, verdict in rows:
+        reviewed = verdict in ("verified", "needs_correction", "rejected")
+        if grade is None:
+            reviewed_ungraded += int(reviewed)
+            neither += int(not reviewed)
+        elif not reviewed:
+            graded_unreviewed += 1
+            if verdict == "unrated" and len(candidates) < 5:
+                candidates.setdefault(group, number)
+        else:
+            groups.add(group)
+            compared += 1
+            agreements += int((grade == "zero_exit") == (verdict == "verified"))
+            counts = by_kind.setdefault(kind, {}).setdefault(grade, {})
+            counts[verdict] = counts.get(verdict, 0) + 1
+    return {
+        "compared": compared, "session_groups": len(groups), "agreements": agreements,
+        "disagreements": compared - agreements, "rate": _ratio(agreements, compared),
+        "reviewed_ungraded": reviewed_ungraded, "graded_unreviewed": graded_unreviewed,
+        "neither": neither, "by_kind": by_kind, "review_ids": list(candidates.values()),
+    }
+
+
 def _weekly_report(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dict:
     report = _week(conn, end, tag)
     grades = {"zero_exit": 0, "nonzero_exit": 0, "ungraded": 0}
@@ -363,6 +399,7 @@ def _weekly_report(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dic
         " WHERE recorded > ? AND recorded <= ? GROUP BY kind", (end - _WEEK, end),
     ))
     return {**report, "check_kinds": kinds, "check_grades": grades, "check_coverage": _check_coverage(conn, end),
+            "check_agreement": _check_agreement(conn, end),
             "test_output": _output_summary(conn, end), "wrapper_status": _wrapper_summary(conn, end)}
 
 

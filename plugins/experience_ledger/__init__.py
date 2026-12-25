@@ -30,6 +30,12 @@ _RUNNER_MENTION = re.compile(
     r"\b(?:pytest|unittest|run_tests\.sh|just test|cargo test|go test|npm test|ctest|make test|vitest|node --test|"
     r"lake build|lean|cargo build|cargo check|ruff check|mypy|tsc|py_compile)\b"
 )
+_TEST_COMMAND = re.compile(
+    r"(?P<cd>cd +[\w./~-]+ +&& +)?"
+    r"(?:(?:PYTHONPATH= +)?(?:(?:\./)?\.?venv/bin/)?(?:python3? -m )?pytest"
+    r"|(?:[.]/)?scripts/run_tests[.]sh|just test|cargo test|go test|npm test)"
+    r"(?P<options>(?: +[\w./:=@+-]+)* *)", re.ASCII,
+)
 _VERIFICATION = re.compile(
     r"(?P<build>cargo build)|(?P<typecheck>cargo check|tsc --noEmit|mypy(?: +[\w./][\w./-]*)+)"
     r"|(?P<lint>ruff check(?: +[\w./][\w./-]*)*)"
@@ -131,16 +137,16 @@ class Turn:
             self.wrapper_status = runner_output.wrapper_status(self.wrapper_status, command, output)
         kind = self.lean.observe(command, code, output)
         self.test_output = runner_output.observe(self.test_output, command, output)
-        runner = re.fullmatch(
-            r"((?:python3? -m )?pytest|(?:[.]/)?scripts/run_tests[.]sh|just test|cargo test|go test|npm test)"
-            r"(?: +[a-zA-Z0-9_./:=@+-]+)* *", command,
-        )
+        runner = _TEST_COMMAND.fullmatch(command)
+        # A failing cd can short-circuit the runner, so only a clean exit is attributable.
+        if runner and runner["cd"] and code:
+            return
         if runner:
             self.test_passes += int(code == 0)
             self.test_failures += int(code != 0)
             # Keep historical counters broad. Grade only ordinary test runs,
             # excluding discovery, help, dry runs and ambiguous tool statuses.
-            options = command[runner.end(1):].split()
+            options = runner["options"].split()
             kind = "test"
             ordinary = all(arg in {"-q", "-v"} or not arg.startswith(("-", "@")) for arg in options)
         else:
