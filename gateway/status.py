@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, NamedTuple, Optional
 from hermes_dir_acl import make_user_dir
 
-from gateway.status_inline_source import command_line_runs_inline_source, inline_bootstrap_argv, inline_source_flag_index
+from gateway.status_inline_source import gateway_entry_argv, inline_bootstrap_argv, inline_source_flag_index
 from gateway.status_launcher import resolve_cli_launcher_names
 from hermes_constants import _get_platform_default_hermes_home, get_hermes_home, get_process_hermes_home, profile_layout_name
 from hermes_cli._subprocess_compat import pid_exists_stdlib, process_start_time_stdlib
@@ -539,51 +539,27 @@ def _gateway_command_subcommand(command: str | None) -> str | None:
         raw_tokens = command.split()
     # Strip surrounding quotes, normalize slashes + case per token.
     cased_tokens = [t.strip("\"'").replace("\\", "/") for t in raw_tokens]
-    tokens = [t.lower() for t in cased_tokens]
+    # ps flattens both unquoted paths in Atomic Hermes' dedicated launcher (#22418).
+    if re.match(r"^(/[^\n]*?/Atomic Hermes\.app/Contents/Resources/python-server/)python \1desktop-gateway\.py(?:\s|$)", command):
+        return "run"
+    tokens = [t.lower() for t in gateway_entry_argv(cased_tokens)]
     if not tokens:
         return None
-    basenames = [t.rsplit("/", 1)[-1] for t in tokens]
-    # ``python -c <src> … -m hermes_cli.main gateway run``: the trailing argv belongs to the program
-    # the inline source will spawn later, not to this process (#107002). Case-preserving tokens:
-    # the operand-taking ``-X``/``-W``/``-Q`` must not be conflated with ``-q``/``-b``.
-    if command_line_runs_inline_source(cased_tokens):
-        # …unless the source is a Hermes bootstrap running the entry point in THIS process (store
-        # launcher, launcher script, venv_sync re-entry): then its argv is this process's (#124318).
-        cased_tokens = inline_bootstrap_argv(cased_tokens)
-        if cased_tokens is None:
-            return None
-        tokens = [t.lower() for t in cased_tokens]
-        basenames = [t.rsplit("/", 1)[-1] for t in tokens]
-    # The launchd job's osascript wrapper (gateway_launchd.launchd_program_arguments) carries the gateway argv
-    # inside one JXA script string; the gateway itself is its child and is matched on its own command line.
-    if basenames[0] == "osascript":
-        return None
-    # Gateway-dedicated entrypoints carry no subcommand to inspect (``python -m gateway.run`` is the
-    # module spelling of the same script: its PID record renders argv as ``gateway/run.py``, and a
-    # liveness probe that read the live ``-m`` cmdline as "not a gateway" made every fixture-launched
-    # standalone owner invisible to the multiplex preflight).
-    if any(t == "gateway/run.py" or t.endswith("/gateway/run.py") for t in tokens):
+    entry = tokens[0]
+    name = entry.rsplit("/", 1)[-1]
+    if name in ("hermes-gateway", "hermes-gateway.exe", "desktop-gateway.py") or (
+        entry == "gateway/run.py" or entry.endswith("/gateway/run.py")
+    ):
         return "run"
-    if any(tokens[i] == "-m" and tokens[i + 1] == "gateway.run" for i in range(len(tokens) - 1)):
-        return "run"
-    # Atomic Hermes' bundled desktop runner shares HERMES_HOME with the CLI; without this,
-    # `gateway run --replace` does not recognise it as a running gateway, skips the
-    # terminate-and-scoped-lock-handoff path, and collides with its still-held scoped locks
-    # (e.g. the Discord bot-token lock). See #22418.
-    if any(b == "desktop-gateway.py" for b in basenames):
-        return "run"
-    if any(b in ("hermes-gateway", "hermes-gateway.exe") for b in basenames):
-        return "run"
-    joined = " ".join(tokens)
-    if "hermes_cli.main" not in joined and "hermes_cli/main.py" not in joined and cli_launcher_names().isdisjoint(basenames):
+    if name not in cli_launcher_names() and entry != "hermes_cli/main.py" and not entry.endswith("/hermes_cli/main.py"):
         return None
     # Drop --profile X / -p X / --profile=X / -p=X (consumes a VALUE of "gateway" too).
     filtered = [t for i, t in enumerate(tokens) if t not in ("--profile", "-p")
                 and not t.startswith(("--profile=", "-p=")) and not (i and tokens[i - 1] in ("--profile", "-p"))]
-    if "gateway" not in filtered:
+    if filtered[1:2] != ["gateway"]:
         return None
     # Gateway-level flags may precede the action (`gateway --accept-hooks run`); bare `gateway` runs.
-    rest = filtered[filtered.index("gateway") + 1:]
+    rest = filtered[2:]
     return None if {"-h", "--help"} & set(rest) else next((t for t in rest if not t.startswith("-")), "run")
 
 
@@ -615,7 +591,8 @@ def gateway_spawn_intent_subcommand(command: str | None) -> str | None:
     # the embedded argv starts at an unknown offset (the watcher prefixes it with the old PID).
     start = flag_index + 2
     for i in range(start, len(cased_tokens)):
-        nested = _gateway_command_subcommand(" ".join(raw_tokens[i:]))
+        suffix = " ".join(raw_tokens[i:])
+        nested = _gateway_command_subcommand("python " + suffix if raw_tokens[i] == "-m" else suffix)
         if nested is not None:
             return nested
     return None

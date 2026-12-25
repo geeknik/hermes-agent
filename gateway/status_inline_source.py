@@ -33,6 +33,12 @@ def inline_source_flag_index(tokens: Sequence[str]) -> int | None:
     *tokens* must be CASE-PRESERVING: the operand-taking ``-Q``/``-W``/``-X`` differ from the
     operand-less ``-q``/``-b``, so a lowercased argv would skip the token after a plain ``-q``.
     """
+    kind, index = python_program(tokens)
+    return index if kind == "c" else None
+
+
+def python_program(tokens: Sequence[str]) -> tuple[str, int]:
+    """Locate the script or the -m/-c switch, skipping interpreter option operands."""
     from process_identity import (
         _PYTHON_LONG_OPTIONS_WITH_OPERANDS,
         _PYTHON_SHORT_OPTIONS_WITH_OPERANDS,
@@ -42,7 +48,7 @@ def inline_source_flag_index(tokens: Sequence[str]) -> int | None:
     while index < len(tokens):
         token = tokens[index]
         if token == "--":
-            return None
+            return "script", index + 1
         if token in _PYTHON_LONG_OPTIONS_WITH_OPERANDS:
             index += 2  # the next token is this option's operand, not the end of the option block
             continue
@@ -50,20 +56,20 @@ def inline_source_flag_index(tokens: Sequence[str]) -> int | None:
             index += 1  # ``--opt=value`` and operand-less long options
             continue
         if not token.startswith("-") or token == "-":
-            return None
+            return "script", index
         # Clustered short options (``-uc``, ``-IsB``). An operand-taking letter consumes the rest of
         # the cluster as its attached value, or the following token when the cluster ends there --
         # so ``-Xc`` is ``-X c``, NOT an inline-source ``-c``.
         cluster = token[1:]
         for position, letter in enumerate(cluster):
-            if letter == "c":
-                return index
+            if letter in ("c", "m"):
+                return letter, index
             if letter in _PYTHON_SHORT_OPTIONS_WITH_OPERANDS:
                 index += 1 if cluster[position + 1 :] else 2
                 break
         else:
             index += 1
-    return None
+    return "script", index
 
 
 def command_line_runs_inline_source(tokens: list[str]) -> bool:
@@ -169,3 +175,27 @@ def _inline_bootstrap_argv_cached(tokens: tuple[str, ...]) -> tuple[str, ...] | 
             if entry is not None:
                 return (tokens[0], *entry)
     return None
+
+
+def gateway_entry_argv(tokens: list[str]) -> list[str]:
+    """Only the launched program can identify a gateway. SSH and service arguments are data."""
+    if not tokens:
+        return []
+    executable = tokens[0].rsplit("/", 1)[-1].lower()
+    if not re.fullmatch(r"(?:pythonw?|pypy|py)(?:\d+(?:\.\d+)*t?)?(?:\.exe)?", executable):
+        return tokens
+    kind, index = python_program(tokens)
+    if kind == "c":
+        # Only Hermes' own in-process bootstraps supply a new entry point (#124318).
+        tokens = inline_bootstrap_argv(tokens) or []
+        kind, index = python_program(tokens)
+    if kind == "m":
+        if not tokens[index].endswith("m") or index + 1 >= len(tokens):
+            return []
+        module = tokens[index + 1]
+        if module == "gateway.run":
+            return ["gateway/run.py"]
+        if module not in ("hermes_cli.main", "hermes_cli/main.py"):
+            return []
+        return ["hermes_cli/main.py", *tokens[index + 2:]]
+    return tokens[index:]

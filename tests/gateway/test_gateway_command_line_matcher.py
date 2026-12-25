@@ -25,6 +25,9 @@ ACCEPT = [
     "python -m hermes_cli.main gateway run --replace",
     "python -m hermes_cli/main.py gateway run",
     "python gateway/run.py",
+    "/opt/bin/python3.14 -I -X utf8 /opt/bin/hermes-gateway",
+    "python3 -u /opt/desktop-gateway.py",
+    "python3 -B /opt/bin/hermes -p work gateway run",
     "python -m gateway.run",   # module spelling of the dedicated entrypoint
     "hermes-gateway.exe",
     "hermes gateway",          # bare `hermes gateway` defaults to run
@@ -68,6 +71,23 @@ def test_accepts_real_gateway_run(cmd):
 @pytest.mark.parametrize("cmd", REJECT)
 def test_rejects_non_gateway_run(cmd):
     assert matches(cmd) is False
+
+
+@pytest.mark.parametrize("command", [
+    "ssh host systemctl --user show hermes-gateway -p MainPID",
+    "systemctl --user restart hermes-gateway",
+    "ssh host python -m hermes_cli.main gateway run",
+    "ssh host hermes gateway restart",
+    "rg pattern /opt/gateway/run.py",
+    "python helper.py desktop-gateway.py",
+    "python -m other -m gateway.run",
+    "python -X hermes-gateway helper.py",
+    "hermes chat gateway run",
+    "hermes -p hermes-gateway status",
+])
+def test_gateway_arguments_do_not_identify_the_calling_process(command):
+    assert not matches(command)
+    assert not matches_runtime(command)
 
 
 # ``python -c <src> <old_pid> <gateway argv…>`` — the detached restart watcher
@@ -169,5 +189,7 @@ ATOMIC_DESKTOP = (
 def test_accepts_atomic_desktop_gateway():
     assert matches(ATOMIC_DESKTOP) is True
     assert matches_runtime(ATOMIC_DESKTOP) is True
+    assert matches(ATOMIC_DESKTOP.replace("/Applications/", "/Users/Shared/") + " --replace")
+    assert not matches("ssh host " + ATOMIC_DESKTOP)
 
 

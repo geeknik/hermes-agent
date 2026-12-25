@@ -48,6 +48,8 @@ This fork excludes the Google model-provider plugin, including Connect with Gemi
 
 Run `hermes update` from the installed CLI. Check for `geeknik/hermes-agent` and channel `main`. If prompted to merge upstream directly, decline to stay on the fork. Adding an upstream remote alone does not change the update source.
 
+The updater checks the executable or Python entry point when identifying gateway processes. An SSH command that mentions the gateway service can stay connected during a local update.
+
 If the gateway reports a separate checkout, updating the CLI leaves that service on its own revision. Check `hermes gateway status` and the [update guide](apps/docs/content/en/getting-started/updating.md) before restarting services.
 
 ## Review learning and maintenance
