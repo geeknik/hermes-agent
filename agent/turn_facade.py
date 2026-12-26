@@ -166,9 +166,8 @@ class TurnFacadeMixin:
                     ),
                 )
                 task_started = True
-            # Ambient Nous Portal tagging: every LLM call in this turn (loop, compression,
-            # vision, MoA, review forks) inherits `conversation=<root>`; host-declared
-            # affinity scope falls back to it; accounting handles route aux usage to the session.
+            # Auxiliary calls inherit the turn root for cache affinity when the host
+            # has not declared a separate routing scope.
             token = set_conversation_context(self._conversation_root_id())
             affinity_token = set_affinity_scope(declared_conversation_scope_safe(self))
             # Publish the session accounting handles the same way so auxiliary calls record their token

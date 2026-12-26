@@ -6,8 +6,19 @@ result is ever left without its call (or vice versa).
 """
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from evals.compaction.fixtures import synthetic_transcript, total_tokens
-from evals.compaction.jev_arm import JevCompactor, JevOptions, fake_asker, message_text
+from evals.compaction.jev_arm import JevCompactor, JevOptions, fake_asker, message_text, openrouter_asker
+
+
+def test_decisions_request_omits_optional_attribution():
+    with patch("urllib.request.urlopen") as send:
+        send.return_value.__enter__.return_value.read.return_value = b"{}"
+        assert openrouter_asker(api_key="test-key")({}, []) == {}
+    headers = {k.lower(): v for k, v in send.call_args.args[0].header_items()}
+    assert headers["authorization"] == "Bearer test-key"
+    assert {"http-referer", "x-title"}.isdisjoint(headers)
 
 
 def _pairs(messages):

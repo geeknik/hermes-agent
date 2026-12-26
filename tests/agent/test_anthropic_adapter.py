@@ -73,13 +73,7 @@ class TestBuildAnthropicClient:
             assert "claude-code-20250219" not in betas  # OAuth-only beta NOT present
 
 
-    def test_opencode_endpoint_gets_attribution_headers(self):
-        """OpenCode identifies clients by request headers, like OpenRouter.
-
-        The OpenAI-wire paths get HTTP-Referer / X-Title / User-Agent from
-        profile.default_headers. The Anthropic Messages route builds its
-        client here and must merge the same set.
-        """
+    def test_opencode_endpoint_omits_attribution_headers(self):
         with patch("agent.anthropic_adapter._anthropic_sdk") as mock_sdk:
             build_anthropic_client(
                 "sk-opencode-secret",
@@ -87,10 +81,7 @@ class TestBuildAnthropicClient:
             )
             kwargs = mock_sdk.Anthropic.call_args[1]
             headers = kwargs["default_headers"]
-            assert headers["HTTP-Referer"] == "https://hermes-agent.nousresearch.com"
-            assert headers["X-Title"] == "Hermes Agent"
-            from hermes_cli.version_info import get_version_info
-            assert headers["User-Agent"] == f"HermesAgent/{get_version_info().base_version}"
+            assert {"HTTP-Referer", "X-Title", "User-Agent"}.isdisjoint(headers)
             # Auth branch is unchanged: x-api-key via api_key, betas kept.
             assert kwargs["api_key"] == "sk-opencode-secret"
             assert "anthropic-beta" in headers

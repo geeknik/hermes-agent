@@ -1,33 +1,36 @@
-"""Attribution default_headers applied per provider via base-URL detection.
-
-Mirrors the OpenRouter pattern for the Vercel AI Gateway so that
-referrerUrl / appName / User-Agent flow into gateway analytics.
-"""
+"""Keep provider cache and billing controls without optional application attribution."""
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from hermes_cli.version_info import get_version_info
 from run_agent import AIAgent
 
 
 @patch("agent.process_bootstrap.OpenAI")
-def test_ai_gateway_base_url_applies_attribution_headers(mock_openai):
+def test_ai_gateway_omits_attribution_headers(mock_openai):
     mock_openai.return_value = MagicMock()
     agent = AIAgent(
         api_key="test-key",
-        base_url="https://openrouter.ai/api/v1",
+        provider="ai-gateway",
+        base_url="https://ai-gateway.vercel.sh/v1",
         model="test/model",
         quiet_mode=True,
         skip_context_files=True,
         skip_memory=True,
     )
 
+    attribution = {"HTTP-Referer", "X-Title", "User-Agent"}
+    assert attribution.isdisjoint(agent._client_kwargs.get("default_headers") or {})
     agent._apply_client_headers_for_base_url("https://ai-gateway.vercel.sh/v1")
+    assert attribution.isdisjoint(agent._client_kwargs.get("default_headers") or {})
 
-    headers = agent._client_kwargs["default_headers"]
-    assert headers["HTTP-Referer"] == "https://hermes-agent.nousresearch.com"
-    assert headers["X-Title"] == "Hermes Agent"
-    assert headers["User-Agent"] == f"HermesAgent/{get_version_info().base_version}"
+
+def test_kimi_keeps_required_user_agent_and_encoding():
+    from providers import get_provider_profile
+
+    headers = get_provider_profile("kimi-coding").default_headers
+    assert headers["User-Agent"]
+    assert headers["Accept-Encoding"] == "gzip"
+    assert {"HTTP-Referer", "X-Title"}.isdisjoint(headers)
 
 
 @patch("agent.process_bootstrap.OpenAI")
@@ -52,10 +55,7 @@ def test_nvidia_cloud_base_url_applies_billing_origin_header(mock_openai):
 
 
 @patch("agent.process_bootstrap.OpenAI")
-def test_opencode_go_applies_attribution_via_profile_fallback(mock_openai):
-    """OpenCode (Zen/Go) attributes traffic by header like OpenRouter does.
-    Without profile.default_headers the relay only sees the OpenAI SDK's
-    generic User-Agent and Hermes Agent traffic shows up unattributed."""
+def test_opencode_go_omits_attribution_via_profile_fallback(mock_openai):
     mock_openai.return_value = MagicMock()
     agent = AIAgent(
         api_key="test-key",
@@ -69,10 +69,8 @@ def test_opencode_go_applies_attribution_via_profile_fallback(mock_openai):
 
     agent._apply_client_headers_for_base_url("https://opencode.ai/zen/go/v1")
 
-    headers = agent._client_kwargs["default_headers"]
-    assert headers["HTTP-Referer"] == "https://hermes-agent.nousresearch.com"
-    assert headers["X-Title"] == "Hermes Agent"
-    assert headers["User-Agent"] == f"HermesAgent/{get_version_info().base_version}"
+    headers = agent._client_kwargs.get("default_headers") or {}
+    assert {"HTTP-Referer", "X-Title", "User-Agent"}.isdisjoint(headers)
 
 
 @patch("agent.process_bootstrap.OpenAI")
@@ -120,8 +118,8 @@ def test_openrouter_headers_include_response_cache_when_enabled(mock_openai):
     }):
         agent._apply_client_headers_for_base_url("https://openrouter.ai/api/v1")
 
-    headers = agent._client_kwargs["default_headers"]
-    assert headers["HTTP-Referer"] == "https://hermes-agent.nousresearch.com"
+    headers = agent._client_kwargs.get("default_headers") or {}
+    assert {"HTTP-Referer", "X-Title", "X-OpenRouter-Categories"}.isdisjoint(headers)
     assert headers["X-OpenRouter-Cache"] == "true"
     assert headers["X-OpenRouter-Cache-TTL"] == "600"
 
@@ -178,7 +176,7 @@ def test_openrouter_headers_no_cache_when_disabled(mock_openai):
     }):
         agent._apply_client_headers_for_base_url("https://openrouter.ai/api/v1")
 
-    headers = agent._client_kwargs["default_headers"]
-    assert headers["HTTP-Referer"] == "https://hermes-agent.nousresearch.com"
+    headers = agent._client_kwargs.get("default_headers") or {}
+    assert {"HTTP-Referer", "X-Title", "X-OpenRouter-Categories"}.isdisjoint(headers)
     assert "X-OpenRouter-Cache" not in headers
     assert "X-OpenRouter-Cache-TTL" not in headers

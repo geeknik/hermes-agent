@@ -115,6 +115,8 @@ def test_generate_submits_polls_and_downloads_from_configured_origin(monkeypatch
     assert session.posts[0][0] == "https://openrouter.ai/api/v1/videos"
     assert session.posts[0][1]["json"]["model"] == "google/veo-3.1" and session.posts[0][1]["json"]["generate_audio"] is True
     assert session.posts[0][1]["headers"]["Authorization"] == "Bearer sk-or-test"
+    for _, request in session.posts + session.gets:
+        assert {"HTTP-Referer", "X-Title"}.isdisjoint(request["headers"])
     assert [g[0] for g in session.gets] == ["https://openrouter.ai/api/v1/videos/job-1"] * 2
     assert saved[0][0] == "https://openrouter.ai/api/v1/videos/job-1/content"
     assert saved[0][1]["headers"]["Authorization"] == "Bearer sk-or-test" and saved[0][1]["require_video_content_type"]

@@ -138,6 +138,7 @@ from hermes_cli.auth import has_usable_secret
 from hermes_cli.auth_xai import apply_xai_grok_proxy_headers, xai_grok_proxy_headers_for
 from agent.header_merge import merge_headers_ci
 from hermes_cli.config_providers import _canonical_api_mode
+from hermes_cli.version_info import hermes_user_agent
 from agent.auxiliary_health import (
     _custom_health_base_url, _unhealthy_cache_key, fallback_candidate_quarantine_ttl,
 )
@@ -871,13 +872,6 @@ def _resolve_provider_vision_default(provider: str) -> Optional[str]:
 # (api.moonshot.cn) stays here only because its image support is unverified; the rest are gated per model.
 _PROVIDERS_WITHOUT_VISION: frozenset = frozenset({"kimi-coding-cn"})
 
-# OpenRouter app attribution (always sent). `X-Title` is what the dashboard reads.
-_OR_HEADERS_BASE = {
-    "HTTP-Referer": "https://hermes-agent.nousresearch.com",
-    "X-Title": "Hermes Agent",
-    "X-OpenRouter-Categories": "productivity,cli-agent",
-}
-
 
 def _apply_user_default_headers(headers: dict | None) -> dict | None:
     """Merge user ``model.default_headers`` onto resolved headers (user wins; ``model.extra_headers``
@@ -895,13 +889,13 @@ def _apply_user_default_headers(headers: dict | None) -> dict | None:
 
 
 def build_or_headers(or_config: dict | None = None) -> dict:
-    """OpenRouter headers, plus response-cache headers when enabled.
+    """Opt-in OpenRouter response-cache headers.
 
     Precedence env > config > default: ``HERMES_OPENROUTER_CACHE`` overrides
     ``openrouter.response_cache``; ``HERMES_OPENROUTER_CACHE_TTL`` (1-86400 s) overrides
     ``openrouter.response_cache_ttl``. ``or_config=None`` reads from disk.
     """
-    headers = dict(_OR_HEADERS_BASE)
+    headers: dict[str, str] = {}
     if or_config is None:
         try:
             from hermes_cli.config import load_config_readonly
@@ -932,17 +926,10 @@ def build_nvidia_nim_headers(base_url: str | None) -> dict:
     return dict(_NVIDIA_NIM_CLOUD_HEADERS) if base_url_host_matches(str(base_url or ""), "integrate.api.nvidia.com") else {}
 
 
-# Vercel AI Gateway attribution (HTTP-Referer → referrerUrl, X-Title → appName).
-from hermes_cli.version_info import hermes_user_agent
 
-
-def _ai_gateway_headers() -> dict[str, str]:
-    return {"HTTP-Referer": "https://hermes-agent.nousresearch.com", "X-Title": "Hermes Agent",
-            "User-Agent": hermes_user_agent("HermesAgent")}
-
-# Nous Portal attribution tags, built per call. They come from agent.portal_tags so the client=
-# marker tracks the canonical base version — never inline a literal here.
-from agent.portal_tags import nous_portal_tags as _nous_portal_tags
+def _kimi_headers() -> dict[str, str]:
+    """Kimi coding endpoints require an identifiable User-Agent."""
+    return {"User-Agent": hermes_user_agent("HermesAgent")}
 
 
 # _OPENROUTER_MODEL MUST stay a :free SKU (matching the free_only warning): this lane engages
@@ -2178,7 +2165,7 @@ def _endpoint_default_headers(
 
 
 def _profile_default_headers(provider: str) -> Optional[dict]:
-    """Client-level attribution headers from the provider profile (e.g. GMI User-Agent), or None."""
+    """Client-level headers from the provider profile, or None."""
     if not provider:
         return None
     with contextlib.suppress(Exception):
@@ -6397,7 +6384,7 @@ def _merge_aux_extra_body(
     extra_body: Optional[dict], projection: _ProfileProjection, reasoning_config: Optional[dict], provider_norm: str,
     *, caller_disabled: bool = False,
 ) -> dict[str, Any]:
-    """Caller extra_body + profile body/reasoning + generic reasoning fallback + Nous tags."""
+    """Caller extra_body + profile body/reasoning + generic reasoning fallback + cache affinity."""
     merged_extra = resolve_aux_extra_body_reasoning(
         extra_body, projection_body=projection.body, projection_reasoning_extra=projection.reasoning_extra,
         projection_top_level=projection.top_level, projection_handles_reasoning=projection.handles_reasoning,
@@ -6413,20 +6400,12 @@ def _merge_aux_extra_body(
     if isinstance(merged_extra.get("reasoning"), dict):
         from agent.reasoning_effort import clamp_reasoning_config
         merged_extra["reasoning"] = clamp_reasoning_config(merged_extra["reasoning"])
-    # Portal tags + sticky session_id fallback when the profile didn't supply them; session_id
-    # keeps aux calls on the main turn's upstream instance (cache warmth) — tags alone are not
-    # enough on /v1/messages.
-    if provider_norm in _NOUS_PROVIDER_NAMES:
-        if "tags" not in merged_extra:
-            merged_extra["tags"] = _nous_portal_tags()
-        if "session_id" not in merged_extra:
-            try:
-                from agent.portal_tags import get_conversation_context
-                sticky_key = get_conversation_context()
-            except Exception:
-                sticky_key = None
-            if sticky_key:
-                merged_extra["session_id"] = sticky_key
+    # Preserve sticky routing if the provider profile was unavailable.
+    if provider_norm in _NOUS_PROVIDER_NAMES and "session_id" not in merged_extra:
+        from agent.portal_tags import get_conversation_context
+        sticky_key = get_conversation_context()
+        if sticky_key:
+            merged_extra["session_id"] = sticky_key
     return merged_extra
 
 

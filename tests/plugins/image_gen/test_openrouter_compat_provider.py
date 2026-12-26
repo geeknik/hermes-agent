@@ -343,14 +343,15 @@ class TestGenerate:
         assert len(image_parts) == 1
         assert image_parts[0]["image_url"]["url"].startswith("data:image/png;base64,")
 
-    def test_auth_header(self):
+    def test_auth_header(self, tmp_path):
         with patch(_RUNTIME, return_value=_runtime_ok()), \
              patch("requests.post", return_value=_mock_chat_response([_PNG_DATA_URI])) as mock_post, \
-             patch("plugins.image_gen.openrouter.save_b64_image", return_value=Path("/tmp/x.png")):
+             patch("plugins.image_gen.openrouter.save_b64_image", return_value=tmp_path / "x.png"):
             _openrouter().generate(prompt="a pet")
 
         headers = mock_post.call_args.kwargs["headers"]
         assert headers["Authorization"] == "Bearer sk-or-test"
+        assert {"HTTP-Referer", "X-Title"}.isdisjoint(headers)
 
     def test_generate_uses_model_kwarg_from_dispatch(self):
         """image_generate passes image_gen.model as a model kwarg — honor it."""

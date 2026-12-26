@@ -284,13 +284,12 @@ class TestChatCompletionsBuildKwargs:
 
 
 
-    def test_nous_tags(self, transport):
-        from agent.portal_tags import nous_portal_tags
+    def test_nous_omits_attribution(self, transport):
         from providers import get_provider_profile
         profile = get_provider_profile("nous")
         msgs = [{"role": "user", "content": "Hi"}]
         kw = transport.build_kwargs(model="gpt-4o", messages=msgs, provider_profile=profile)
-        assert kw["extra_body"]["tags"] == nous_portal_tags()
+        assert "tags" not in kw.get("extra_body", {})
 
 
     def test_nous_omits_disabled_reasoning_for_unknown_model(self, transport):
@@ -688,7 +687,7 @@ class TestChatCompletionsCacheStats:
 
 
 class TestChatCompletionsGeminiNativeExtraBodyStrip:
-    """Profile extra_body (e.g. Nous portal tags) must not reach a native
+    """Profile extra_body (e.g. Nous sticky key) must not reach a native
     Gemini endpoint — Google's REST API rejects unknown fields with HTTP 400.
     """
 
@@ -696,7 +695,7 @@ class TestChatCompletionsGeminiNativeExtraBodyStrip:
         from providers import get_provider_profile
         return get_provider_profile("nous")
 
-    def test_tags_stripped_when_endpoint_is_native_gemini(self, transport):
+    def test_sticky_key_stripped_when_endpoint_is_native_gemini(self, transport):
         kw = transport.build_kwargs(
             "anthropic/claude-sonnet-4.6",
             [{"role": "user", "content": "hi"}],
@@ -707,7 +706,7 @@ class TestChatCompletionsGeminiNativeExtraBodyStrip:
             max_tokens=None,
         )
         eb = kw.get("extra_body")
-        assert not eb or "tags" not in eb
+        assert not eb or "session_id" not in eb
 
 
 class TestPromptCacheKeyCapability:

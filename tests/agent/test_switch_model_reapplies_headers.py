@@ -1,10 +1,8 @@
 """Regression tests for #61099: switch_model must reapply provider-specific
 default headers when it rebuilds _client_kwargs from scratch.
 
-Without _apply_client_headers_for_base_url() in the rebuild path, a /model
-switch drops OpenRouter attribution headers (HTTP-Referer / X-Title → logs
-show "Unknown") and, worse, functional headers like Kimi's User-Agent
-sentinel (403 without it).
+Provider changes must retain cache controls and required authentication
+headers while dropping headers from the previous endpoint.
 """
 
 from unittest.mock import MagicMock, patch
@@ -43,10 +41,9 @@ def _make_agent(provider="copilot", base_url="https://api.githubcopilot.com") ->
 
 
 @patch("agent.model_metadata.get_model_context_length", return_value=131_072)
-def test_switch_to_openrouter_reapplies_attribution_headers(mock_ctx_len):
-    """Switching to an openrouter.ai base_url must attach the OpenRouter
-    attribution headers (HTTP-Referer / X-Title) to the rebuilt client
-    kwargs — not ship a bare api_key+base_url client (#61099)."""
+def test_switch_to_openrouter_reapplies_cache_headers(mock_ctx_len, monkeypatch):
+    """Rebuilding the client preserves cache controls without attribution."""
+    monkeypatch.setenv("HERMES_OPENROUTER_CACHE", "1")
     agent = _make_agent(provider="copilot", base_url="https://api.githubcopilot.com")
 
     agent.switch_model(
@@ -57,8 +54,8 @@ def test_switch_to_openrouter_reapplies_attribution_headers(mock_ctx_len):
     )
 
     headers = agent._client_kwargs.get("default_headers") or {}
-    assert "HTTP-Referer" in headers
-    assert headers.get("X-Title")
+    assert headers["X-OpenRouter-Cache"] == "true"
+    assert {"HTTP-Referer", "X-Title", "X-OpenRouter-Categories"}.isdisjoint(headers)
 
 
 

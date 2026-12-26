@@ -48,10 +48,9 @@ def xai_default_headers() -> dict:
 # Builders resolve their module lazily so run_agent keeps its import-time cost and avoids cycles.
 _ROUTE_DEFAULT_HEADERS = (
     ("openrouter.ai", lambda self, url: _lazy_attr("agent.auxiliary_client", "build_or_headers")()),
-    ("ai-gateway.vercel.sh", lambda self, url: _lazy_attr("agent.auxiliary_client", "_ai_gateway_headers")()),
     ("integrate.api.nvidia.com", lambda self, url: _lazy_attr("agent.auxiliary_client", "build_nvidia_nim_headers")(url)),
     ("api.routermint.com", lambda self, url: _routermint_headers()),
-    ("api.kimi.com", lambda self, url: _lazy_attr("agent.auxiliary_client", "_ai_gateway_headers")()),
+    ("api.kimi.com", lambda self, url: _lazy_attr("agent.auxiliary_client", "_kimi_headers")()),
     ("portal.qwen.ai", lambda self, url: _qwen_portal_headers()),
     ("chatgpt.com", lambda self, url: _lazy_attr("agent.codex_headers", "codex_cloudflare_headers")(
         self._client_kwargs.get("api_key", ""), base_url=url)),
@@ -779,7 +778,7 @@ class ClientLifecycleMixin:
             self._anthropic_api_key, self._anthropic_base_url = self.api_key, self.base_url
             self._rebuild_anthropic_client()
             return True
-        # Nous requests should not inherit OpenRouter-only attribution headers.
+        # Nous requests should not inherit OpenRouter cache headers.
         self._client_kwargs.pop("default_headers", None)
         return self._adopt_openai_credentials(api_key, base_url, reason="nous_credential_refresh")
 
