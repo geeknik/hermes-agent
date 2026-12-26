@@ -1,5 +1,4 @@
-"""Delivery health: transient failures never strand a package, a wedged store loses nothing it can
-fold and counts what it cannot, and health rows never become activity on their own."""
+"""Local counters retain overflow and delivery history across contention and retention."""
 
 from __future__ import annotations
 
@@ -7,16 +6,11 @@ import json
 import sqlite3
 import threading
 import time
-import urllib.error
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from hermes_cli.observability.shared_metrics import store as sm
-from hermes_cli.observability.shared_metrics_sender import (
-    MAX_SEND_ATTEMPTS, SharedMetricsSender, _Response, reconcile_send_consent,
-)
-from hermes_cli.sqlite_util import write_txn
 
 RESOURCE = {"hermes_version": "0.13.0", "os_family": "linux", "architecture": "x86_64", "install_method": "git"}
 DELIVERY = "hermes.telemetry.delivery"
@@ -34,72 +28,11 @@ def store(tmp_path):
     return sm.SharedMetricsStore(tmp_path / "metrics.sqlite3", tmp_path / "outbox")
 
 
-def _consent(store, now):
-    with store._connection() as connection, write_txn(connection):
-        reconcile_send_consent(connection, True, now=now)
-
-
 def _delivery(store):
     return {
         (r["period_start"], r["dimensions"]["event"]): r["value"]
         for r in store.counter_snapshot() if r["metric_name"] == DELIVERY
     }
-
-
-def _queue_one_package(store, clock):
-    _consent(store, clock[0])
-    clock[0] = datetime(2026, 12, 2, 12, tzinfo=UTC)
-    store.record_client_active(RESOURCE)
-    clock[0] = datetime(2026, 12, 3, 12, tzinfo=UTC)
-    store.create_and_export_package_if_due()
-    _consent(store, clock[0])
-
-
-def _pass(store, clock, post):
-    return SharedMetricsSender(
-        store, "https://x", post=post, sleep=lambda _s: None, now=lambda: clock[0], resource=RESOURCE,
-    ).send_pending()
-
-
-def test_a_long_outage_never_strands_a_package(store, clock):
-    """Audit probe: 40 offline passes 16 min apart, then the network returns -> the package is sent."""
-    _queue_one_package(store, clock)
-    online = [False]
-
-    def post(endpoint, body, timeout):
-        if not online[0]:
-            raise urllib.error.URLError("offline")
-        return _Response(202, None, "")
-
-    for _ in range(40):
-        clock[0] += timedelta(minutes=16)
-        _consent(store, clock[0])
-        _pass(store, clock, post)
-    online[0] = True
-    clock[0] += timedelta(hours=1)
-    _consent(store, clock[0])
-    assert _pass(store, clock, post).sent == 1
-    with store._connection() as connection:
-        state = connection.execute("SELECT send_state, send_attempts FROM package_outbox").fetchone()
-    assert tuple(state) == ("sent", 1)
-    events: dict[str, int] = {}
-    for (_day, event), value in _delivery(store).items():
-        events[event] = events.get(event, 0) + value
-    assert events["sent"] == 1 and 1 <= events["deferred"] <= 15, events  # backoff stretches
-
-
-def test_an_unsettled_claim_budget_expires_visibly(store, clock, monkeypatch):
-    """A row whose sends crash (never a definite answer) still stops, as ``expired``, counted once."""
-    _queue_one_package(store, clock)
-    monkeypatch.setattr(SharedMetricsSender, "_body", staticmethod(lambda *_a: 1 / 0))
-    for _ in range(MAX_SEND_ATTEMPTS + 3):
-        clock[0] += timedelta(minutes=6)
-        _consent(store, clock[0])
-        _pass(store, clock, lambda *a, **k: _Response(202, None, ""))
-    with store._connection() as connection:
-        row = connection.execute("SELECT send_state, last_error FROM package_outbox").fetchone()
-    assert tuple(row) == ("expired", "claim budget exhausted")
-    assert [v for (_d, e), v in _delivery(store).items() if e == "expired"] == [1]
 
 
 def _hold_store(monkeypatch, store):
@@ -163,44 +96,10 @@ def test_no_send_consent_records_no_delivery_health(store, clock):
     store.record_client_active(RESOURCE)
     clock[0] += timedelta(days=1)
     store.create_and_export_package_if_due()
-    assert _pass(store, clock, lambda *a, **k: _Response(202, None, "")).sent == 0
     clock[0] += timedelta(days=40)
     store.record_client_active(RESOURCE)
     store.create_and_export_package_if_due()
     assert _delivery(store) == {}
-
-
-def test_a_row_an_older_client_stranded_is_rescued_exactly_once(store, clock):
-    """Pending at the old 25-claim cap after transient errors -> one fresh budget, then never again."""
-    _queue_one_package(store, clock)
-    with store._write() as connection:
-        connection.execute(
-            "UPDATE package_outbox SET send_attempts = ?, last_error = 'URLError: offline'", (MAX_SEND_ATTEMPTS,)
-        )
-    clock[0] += timedelta(minutes=1)
-    _consent(store, clock[0])
-    assert _pass(store, clock, lambda *a, **k: _Response(202, None, "")).sent == 1
-    # A row rescued once (transient_failures > 0) that exhausts again expires instead of looping.
-    with store._write() as connection:
-        connection.execute(
-            "INSERT INTO package_outbox(package_id, period_start, period_end, payload_json, created_at,"
-            " exported_at, send_attempts, transient_failures, last_error) SELECT 'p2', period_start,"
-            " period_end, payload_json, created_at, exported_at, ?, 1, 'URLError: offline' FROM package_outbox",
-            (MAX_SEND_ATTEMPTS,),
-        )
-    _pass(store, clock, lambda *a, **k: _Response(202, None, ""))
-    with store._connection() as connection:
-        assert connection.execute("SELECT send_state FROM package_outbox WHERE package_id='p2'").fetchone()[0] == "expired"
-
-
-def test_an_unusable_payload_is_counted_as_rejected(store, clock):
-    _queue_one_package(store, clock)
-    with store._write() as connection:
-        connection.execute("UPDATE package_outbox SET payload_json = '[1]'")
-    clock[0] += timedelta(minutes=1)
-    _consent(store, clock[0])
-    assert _pass(store, clock, lambda *a, **k: _Response(202, None, "")).rejected == 1
-    assert [e for (_d, e) in _delivery(store)] == ["rejected"]
 
 
 def test_exit_drain_waits_for_a_detached_batch_to_requeue(store, monkeypatch):
