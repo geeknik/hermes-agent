@@ -344,9 +344,14 @@ View agent, gateway, and error log files with filtering and live tailing.
 - **Auto-refresh** — toggle live tailing that polls for new log lines every 5 seconds
 - **Color-coded** — log lines are colored by severity (red for errors, yellow for warnings, dim for debug)
 
+The dashboard has no diagnostics upload button. To inspect logs on the Hermes host, run
+[`hermes debug share --local`](../../reference/cli-commands.md#hermes-debug).
+To publish a **public** summary, confirm `hermes debug share` or enter `/debug upload` in chat.
+The summary excludes logs and message text.
+
 ### Analytics
 
-Usage and cost analytics computed from session history. Select a time period (7, 30, or 90 days) to see:
+The dashboard computes usage and costs from session history on your Hermes host. It does not send usage statistics to Nous. Select a time period (7, 30, or 90 days) to see:
 
 - **Summary cards** — total tokens (input/output), cache hit percentage, total estimated or actual cost, and total session count with daily average
 - **Daily token chart** — stacked bar chart showing input and output token usage per day, with hover tooltips showing breakdowns and cost
@@ -802,7 +807,7 @@ The management endpoint families — `/api/config`, `/api/env`, `/api/skills`,
 `/api/tools/toolsets`, `/api/mcp`,
 `/api/model/{info,options,auxiliary,set,recommended-default}`,
 `/api/cron/{delivery-targets,blueprints}`, `/api/audio/voice-config`,
-`/api/ops/debug-share`, `/api/learning/{graph,node}`, and `/api/dashboard/plugins/hub` —
+`/api/learning/{graph,node}`, and `/api/dashboard/plugins/hub` —
 accept an optional `?profile=<name>` query parameter (or `"profile"` in the
 JSON body for writes) that scopes the read/write to that agent's
 `HERMES_HOME`. Omitted = the dashboard's own agent. Unknown agent names
@@ -1024,7 +1029,7 @@ same auth gate as the rest of `/api/`.
 | `POST /api/cloud/agents/{id}/connect` | Reconnect one previously disconnected machine without waking it (`?account=`): clears its `disconnectedCloudMachines` entry and re-saves its connection atomically (re-listing if cached state is cold, errored, or not yet connectable), returning the refreshed `/api/cloud/machines` snapshot (`404 agent_not_found` / `409 not_connectable` / `409 busy` keep suppression intact) |
 | `POST /api/cloud/agents/{id}/token` | A machine pass from the account's sign-in (`?account=`; RFC 8693 exchange; `Cache-Control: no-store`), reused from the relay's pass cache until about 60 s before it expires, so repeat calls cost one portal exchange; body `{rejectedToken}` names a pass the machine just refused, which is re-minted instead of returned. Only for a machine the account's listing names (re-listed once when it does not) → else `404 invalid_target`; a re-list the portal fails is `502`, never `invalid_target`. A portal that does not allow it → `409 exchange_unsupported` |
 | `POST /api/ops/prompt-size` · `/dump` · `/config-migrate` | Diagnostics (backgrounded) |
-| `POST /api/ops/debug-share` | `hermes debug share --nous` for the scoped profile: upload the redacted report and full logs privately to Nous diagnostics storage (never a public paste) and return `{destination: "nous", view_url, upload_id, expires_at}` (synchronous). Body: `{nous_consent: true, lines?}`; without `"nous_consent": true` (including a legacy `consent: true`) it returns `400` and uploads nothing |
+| `POST /api/ops/debug-share` | Retired. The handler returns `410 Gone` without collecting or uploading logs. |
 | `PUT /api/webhooks/{name}/enabled` | Enable / disable a webhook route |
 | `POST /api/skills/hub/install` · `/uninstall` · `/update` | Skills hub actions (backgrounded) |
 | `GET /api/skills/hub/search` | Search the skill hub across all sources |

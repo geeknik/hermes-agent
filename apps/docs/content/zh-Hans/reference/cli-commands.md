@@ -62,7 +62,7 @@ hermes [global-options] <command> [subcommand/options]
 | `hermes worktree` | 审计并回收累积的 git worktree 和已合并分支（`list`、`prune`、`restore`）。 |
 | `hermes security audit` | 对 venv、plugin 依赖和固定 MCP 服务器进行按需供应链审计（OSV.dev）。 |
 | `hermes dump` | 可直接复制粘贴的设置摘要，用于支持/调试。 |
-| `hermes debug` | 调试工具——上传日志和系统信息以获取支持。 |
+| `hermes debug` | 在本地查看诊断日志，或手动发布调试摘要。 |
 | `hermes backup` | 将 Hermes 主目录备份为 zip 文件。 |
 | `hermes checkpoints` | 检查/修剪/清除 `~/.hermes/checkpoints/`（`/rollback` 使用的影子存储）。不带参数运行可查看状态概览。 |
 | `hermes import` | 从 zip 文件恢复 Hermes 备份。 |
@@ -589,27 +589,26 @@ config_overrides:
 hermes debug share [options]
 ```
 
-将调试摘要上传到公共粘贴服务并获取可分享的 URL；或使用 `--nous` 将完整的脱敏日志发送到 Nous 私有存储。
+**本地排查**时，请在运行 Hermes 的机器上执行 `hermes debug share --local`。该命令在终端打印系统报告和可用日志，每个日志文件最多显示 512 KB，不会上传。默认会遮盖密钥，但仍可能包含姓名、路径和对话内容。分享前请先检查输出。
+
+**公开发布摘要**时，请执行 `hermes debug share` 并确认上传，或在聊天中输入 `/debug upload`。摘要会上传到 paste.rs，失败时改用 dpaste.com。任何获得链接的人都能查看摘要。摘要包含软件版本、安装方式、平台和内置工具集名称、配置键名、自定义条目数量和错误统计，不含配置值、日志行或消息正文。
 
 | 选项 | 说明 |
 |--------|-------------|
-| `--lines <N>` | 每个日志文件的行数：用于摘要中的错误计数，并在 `--nous` / `--local` 中（脱敏后）包含（默认：200）。 |
-| `--expire <days>` | dpaste.com 备用粘贴的保留天数（默认：1）。 |
-| `--nous` | 上传到 Nous 内部诊断存储，而非公共粘贴服务。 |
-| `--local` | 在本地打印报告而非上传。 |
-| `--no-redact` | 关闭 `--nous` / `--local` 日志的密钥脱敏。对公共粘贴无影响，公共粘贴从不包含日志文本。 |
+| `--local` | 在终端打印报告和日志，不上传。 |
+| `--lines <N>` | 生成报告或摘要时读取每份日志末尾的行数，默认为 200。 |
+| `--no-redact` | 关闭本地输出的密钥脱敏。凭据可能出现在终端历史记录中。 |
+| `--yes` | 跳过提示，直接确认公开上传。非交互式上传必须指定此选项。 |
+| `--expire <days>` | dpaste.com 的保留天数，最少 1 天，默认为 1 天。Hermes 无法提前删除。 |
 
-**公共粘贴（默认）。** 上传内容是白名单摘要，绝不包含日志行或消息文本：Hermes、Python 和操作系统版本；安装方式；已连接平台和已配置内置工具集的名称；`config.yaml` 中设置了哪些键（仅键名，无值；提供商、MCP 服务器等用户命名的条目只计数不列名）；以及近期日志中按 logger、异常类和 HTTP 状态统计的警告/错误数。gateway 的 `/debug upload` 命令上传的也是这份摘要。依次尝试的粘贴服务：paste.rs、dpaste.com。
-
-**私有包（`--nous`）。** 完整调试报告、系统 dump 以及 agent、gateway、GUI/仪表盘和桌面端日志（每文件 512 KB），以及存在时的更新与桌面更新交接日志，会发送到 Nous 私有诊断存储。除非设置 `--no-redact`，密钥会被脱敏；日志中的其他个人数据（名称、ID、消息文本）不会被脱敏。返回的查看链接仅供 Nous 团队使用，14 天后自动删除。桌面端和仪表盘 System 页面的 **Debug share** 按钮发送的也是这份包（始终脱敏），对应你当前查看的配置。
+Hermes 会安排在六小时后删除 paste.rs 上的摘要。也可以执行 `hermes debug delete <url>` 请求提前删除。此分支禁用了向 Nous 上传诊断信息的功能。旧版私密上传请求不会转为公开发布。
 
 ### 示例
 
 ```bash
-hermes debug share              # 上传调试报告，打印 URL
-hermes debug share --lines 500  # 为摘要扫描更多日志行
-hermes debug share --expire 30  # 粘贴保留 30 天
-hermes debug share --local      # 在终端打印报告（不上传）
+hermes debug share --local      # 在本地查看诊断信息，不上传
+hermes debug share              # 确认后公开发布摘要
+hermes debug share --lines 500  # 为公开摘要扫描更多日志行
 ```
 
 ## `hermes backup`

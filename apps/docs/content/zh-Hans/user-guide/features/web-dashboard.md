@@ -149,9 +149,14 @@ Chat 标签页是每次 `hermes dashboard` 启动的一部分——内嵌的浏�
 - **Auto-refresh** — 切换实时追踪，每 5 秒轮询新日志行
 - **Color-coded** — 日志行按严重程度着色（错误为红色，警告为黄色，debug 为暗色）
 
+仪表盘不提供诊断上传按钮。如需在 Hermes 主机上查看完整日志，请执行
+[`hermes debug share --local`](../../reference/cli-commands.md#hermes-debug)。
+如需**公开发布**摘要，请执行 `hermes debug share` 并确认，或在聊天中输入 `/debug upload`。
+摘要不含日志和消息正文。旧接口 `POST /api/ops/debug-share` 返回 `410 Gone`，不会收集或上传日志。
+
 ### Analytics（分析）
 
-基于会话历史计算的用量和成本分析。选择时间段（7、30 或 90 天）查看：
+仪表盘根据 Hermes 主机上的会话历史计算用量和成本，不会向 Nous 发送使用统计。选择时间段（7、30 或 90 天）查看：
 
 - **Summary cards** — 总 token 数（输入/输出）、缓存命中率、总估算或实际成本，以及总会话数和日均值
 - **Daily token chart** — 堆叠柱状图，显示每日输入和输出 token 用量，悬停提示显示明细和成本

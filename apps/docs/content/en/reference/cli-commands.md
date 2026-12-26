@@ -82,7 +82,7 @@ The install also ships `hermes-agent`, a minimal runner that sends one query and
 | `hermes approvals` | Approval-prompt tools — mine approval history into allowlist proposals. |
 | `hermes dump` | Copy-pasteable setup summary for support/debugging. |
 | `hermes prompt-size` | Show a byte breakdown of the system prompt + tool schemas (skills index, memory, profile). Runs offline. |
-| `hermes debug` | Debug tools — upload logs and system info for support. |
+| `hermes debug` | Inspect local diagnostics or publish a summary manually. |
 | `hermes backup` | Back up Hermes home directory to a zip file. |
 | `hermes checkpoints` | Inspect / prune / clear `~/.hermes/checkpoints/` (the shadow store used by `/rollback`). Run with no args for a status overview. |
 | `hermes import` | Restore a Hermes backup from a zip file. |
@@ -1170,29 +1170,26 @@ config_overrides:
 hermes debug share [options]
 ```
 
-Upload a debug summary to a public paste service and get a shareable URL, or (with `--nous`) send the full redacted logs to private Nous storage.
+**For local troubleshooting**, run `hermes debug share --local` on the machine running Hermes. It prints the system report and available logs without uploading them. Log output is limited to 512 KB per file. Hermes redacts secrets by default, but names, paths and conversation text may remain. Review the output before sharing it.
+
+**To publish a summary**, run `hermes debug share` and confirm the upload, or enter `/debug upload` in chat. Both publish to paste.rs with dpaste.com as a fallback. Anyone with the link can read the summary. It includes software versions, installation type, platform and built-in toolset names, configuration key names, counts of custom entries and error statistics. It excludes configuration values, log lines and messages.
 
 | Option | Description |
 |--------|-------------|
-| `--lines <N>` | Log lines per file: scanned for the summary's error counts, and included (redacted) with `--nous` / `--local` (default: 200). |
-| `--expire <days>` | dpaste.com fallback retention in days (minimum 1; default: 1). paste.rs pastes are always deleted after 6 hours; dpaste.com pastes cannot be deleted early. |
-| `--nous` | Upload to Nous-internal diagnostics storage instead of a public paste service. Use this when Nous support asks for a private diagnostic bundle. |
-| `--local` | Print the report locally instead of uploading. |
-| `--no-redact` | Disable secret redaction of the logs sent with `--nous` or printed with `--local`. It has no effect on the public paste, which never carries log text. |
-| `--yes` | Skip the confirmation prompt (required when stdin is not a TTY). |
+| `--local` | Print the report and logs in the terminal without uploading. |
+| `--lines <N>` | Number of recent lines per log to use for the report or summary. Defaults to 200. |
+| `--no-redact` | Disable secret redaction for local output. This can expose credentials in your terminal history. |
+| `--yes` | Confirm public upload without prompting. Required for non-interactive uploads. |
+| `--expire <days>` | Retention for dpaste.com uploads, at least one day and one day by default. Hermes cannot delete these early. |
 
-**Public paste (default).** The upload is an allowlisted summary, never log lines or message text: Hermes, Python and OS versions; install kind; names of connected platforms and configured built-in toolsets; which `config.yaml` keys are set (key names only, no values; user-named entries such as providers or MCP servers are counted, not named); and counts of warnings/errors by logger, exception class and HTTP status from the recent log tails. The same summary is what the gateway `/debug upload` command uploads. Public uploads go to paste.rs, falling back to dpaste.com.
-
-**Private bundle (`--nous`).** The full debug report, the system dump and the agent, gateway, GUI/dashboard and desktop logs (512 KB per file), plus the update and Desktop update hand-off logs when present, go to private Nous diagnostics storage. Secrets are redacted unless `--no-redact` is set; other personal data in the logs (names, IDs, message text) is not. The returned viewer link is only for the Nous team and auto-deletes after 14 days. The **Debug share** button on the Desktop and dashboard System pages sends this same bundle (always redacted) for the profile you are viewing. `--local` prints the same bundle without uploading anything.
+Hermes schedules deletion of paste.rs uploads after six hours. You can also run `hermes debug delete <url>` to request early deletion. This fork disables uploads to Nous. Legacy requests for private uploads never fall back to a public paste.
 
 ### Examples
 
 ```bash
-hermes debug share              # Upload debug report, print URL
-hermes debug share --lines 500  # Scan more log lines for the summary
-hermes debug share --expire 30  # Keep a dpaste.com fallback paste for 30 days
-hermes debug share --nous       # Upload a private diagnostics bundle for Nous support
-hermes debug share --local      # Print report to terminal (no upload)
+hermes debug share --local      # View diagnostics without uploading
+hermes debug share              # Confirm publication of a public summary
+hermes debug share --lines 500  # Scan more log lines for the public summary
 ```
 
 ## `hermes backup`
@@ -1741,7 +1738,7 @@ The curator reviews managed skills and can archive inactive ones. Library-wide c
 | Subcommand | Description |
 |------------|-------------|
 | `status` | Show curator status and skill stats |
-| `usage` | Usage telemetry for every skill (built-in, hub, agent, plugin) with its provenance. `--provenance agent\|bundled\|hub\|external\|plugin` filters by origin, `--sort activity\|recent\|name` orders the table, `--json` prints the full report. |
+| `usage` | Local usage statistics for every skill (built-in, hub, agent, plugin) with its provenance. `--provenance agent\|bundled\|hub\|external\|plugin` filters by origin, `--sort activity\|recent\|name` orders the table, `--json` prints the full report. |
 | `run` | Trigger a curator review now (blocks until the LLM pass finishes) |
 | `run --background` | Start the LLM pass in a background thread and return immediately |
 | `run --dry-run` | Preview only — produce the review report with no mutations |

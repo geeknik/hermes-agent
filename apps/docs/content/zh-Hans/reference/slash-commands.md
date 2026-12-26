@@ -135,7 +135,7 @@ Hermes 有两个斜杠命令入口，均由 `hermes_cli/commands.py` 中的中�
 | `/paste` | 附加剪贴板图片 |
 | `/copy [number]` | 将最后一条助手回复复制到剪贴板（或用数字指定倒数第 N 条）。仅限 CLI。 |
 | `/image <path>` | 为下一条 prompt 附加本地图片文件。 |
-| `/debug [upload\|nous upload\|local]` | 调试报告。单独的 `/debug` 只显示隐私说明，不上传任何内容；`/debug upload` 上传到公开粘贴服务并返回可分享链接；`/debug nous upload` 上传到 Nous 内部存储（仅限经典 CLI：消息平台、TUI 和桌面应用会拒绝，并提示改用 `hermes debug share --nous` 或 Desktop 的“发送诊断信息”）；`/debug local` 只打印报告，不上传。消息平台中也可用。 |
+| `/debug [upload\|local]` | 单独输入 `/debug` 只显示隐私说明。`/debug local` 在本地会话中显示报告。`/debug upload` 会立即将不含日志和消息正文的摘要发布到公开粘贴服务。 |
 | `/profile` | 显示活动智能体名称和主目录 |
 | `/palette` | 打开模糊搜索命令面板（也可按 **Ctrl+P**）——输入以筛选所有命令和 skill，↑/↓ 移动，Enter 将所选命令插入输入框（绝不自动运行），Esc 取消。匹配优先按命令名排序，因此简短的查询依然精确。 |
 | `/login` | 使用 Nous 账户登录。在轮次之外运行：授权链接和验证码会发送到会话中，你在浏览器中批准后登录完成。 |
@@ -276,7 +276,7 @@ hermes config set model.aliases.grok x-ai/grok-4
 | `/deny [all] [reason]` | 拒绝最早的一条待处理危险命令；`/deny all` 拒绝全部待处理命令。可选的一行理由会转告 agent。 |
 | `/update` | 将 Hermes Agent 更新到最新版本。 |
 | `/restart` | 在排空活动运行后优雅重启 gateway。gateway 重新上线后，会向请求者的聊天/线程发送确认消息。 |
-| `/debug [upload\|local]` | 单独的 `/debug` 只显示隐私说明，不上传任何内容；从消息聊天中调用 `/debug local` 会被拒绝，因为报告无法留在你的机器上；`/debug upload` 上传调试摘要（版本、配置键名、错误计数；不含日志或消息文本）并获取可分享链接。 |
+| `/debug [upload\|local]` | 单独输入 `/debug` 只显示隐私说明。`/debug upload` 会公开发布摘要并返回链接。消息平台拒绝执行 `/debug local`。如需查看完整日志，请在运行 Hermes 的机器上执行 `hermes debug share --local`。 |
 | `/help [page]` | 显示消息平台帮助；`/help <page>` 分页浏览所有命令和 skill。 |
 | `/<skill-name>` | 按名称调用任意已安装的 skill。 |
 

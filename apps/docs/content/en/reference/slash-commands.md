@@ -139,7 +139,7 @@ Type `/` in the CLI to open the autocomplete menu. Built-in commands are case-in
 | `/paste` | Attach a clipboard image |
 | `/copy [number]` | Copy the last assistant response to clipboard (or the Nth-from-last with a number). CLI-only. |
 | `/image <path>` | Attach a local image file for your next prompt. |
-| `/debug [upload\|nous upload\|local]` | Debug report. Bare `/debug` shows the privacy notice and uploads nothing; `/debug upload` uploads to a public paste and returns shareable links, `/debug nous upload` uploads to Nous-internal storage (classic CLI only: messaging, the TUI and the desktop app refuse it and point to `hermes debug share --nous` or Desktop's Send diagnostics), `/debug local` prints the report without uploading. Also available in messaging. |
+| `/debug [upload\|local]` | Use `/debug` for the privacy notice or `/debug local` to display the report in a local session. `/debug upload` publishes a summary immediately to a public paste service. It excludes log lines and message text. |
 | `/update` | Update Hermes Agent to the latest version. |
 | `/profile` | Show active agent name and home directory |
 
@@ -298,7 +298,7 @@ The messaging gateway supports the following built-in commands inside Telegram, 
 | `/deny [all] [reason]` | Reject the oldest pending dangerous command; `/deny all` rejects every pending one. An optional one-line reason is relayed back to the agent. |
 | `/update` | Update Hermes Agent to the latest version. |
 | `/restart` | Gracefully restart the gateway after draining active runs. When the gateway comes back online, it sends a confirmation to the requester's chat/thread. |
-| `/debug [upload\|local]` | Bare `/debug` shows the privacy notice and uploads nothing; `/debug local` is refused from a messaging chat, because the report cannot stay on your machine there; `/debug upload` uploads an allowlisted summary (versions, config key names, error counts; no log or message text) to a public paste and returns a shareable link; full logs go only to private storage via `hermes debug share --nous`. |
+| `/debug [upload\|local]` | Use `/debug` to read the privacy notice. `/debug upload` publishes a summary and returns a public link. Messaging chats refuse `/debug local`. For full logs, run `hermes debug share --local` on the host. |
 | `/help [page]` | Show messaging help; `/help <page>` browses all commands and skills page by page |
 | `/<skill-name>` | Invoke any installed skill by name. |
 
