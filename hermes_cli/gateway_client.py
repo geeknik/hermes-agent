@@ -35,10 +35,8 @@ EVENT_STALL_TIMEOUT = 30
 # queue's only consumer). Bounded: past either cap the reader waits for the consumer again.
 EVENT_OVERFLOW_FRAMES = 16384
 EVENT_OVERFLOW_BYTES = 8 * 1024 * 1024
-# The largest frame a client socket accepts. A ``session.resume`` answer carries the whole history,
-# so this bounds long Bot Chats: any dial that can receive a resume must pass it (``connect_gateway``
-# and ``tui_gateway.owner_forward.connect_owner`` both read it, so the two paths cannot drift).
 DEFAULT_MAX_FRAME_BYTES = 8 * 1024 * 1024
+LOCAL_RESUME_BYTES = 32 * 1024 * 1024
 
 
 def gateway_ws_target(endpoint, ticket):
@@ -50,12 +48,28 @@ def gateway_ws_target(endpoint, ticket):
     return url, [GATEWAY_WS_PROTOCOL, GATEWAY_WS_TICKET_PREFIX + ticket]
 
 
-def gateway_owner_keepalive(url: str) -> dict[str, None]:
-    """Suppress client pings on loopback owner dials, where a busy loop can starve pongs."""
+def _loopback_owner(url: str) -> bool:
     from agent.proxy_bypass import is_loopback_host
 
     host = (urlsplit(url).hostname or "").removesuffix(".")
-    return {"ping_interval": None, "ping_timeout": None} if is_loopback_host(host) else {}
+    return is_loopback_host(host)
+
+
+def gateway_owner_keepalive(url: str) -> dict[str, None]:
+    """Suppress client pings on loopback owner dials, where a busy loop can starve pongs."""
+    return {"ping_interval": None, "ping_timeout": None} if _loopback_owner(url) else {}
+
+
+def session_socket_options(url: str, max_size: int | None, *, explicit: bool = False) -> dict:
+    """Both native attach paths receive the live transcript in a single resume reply."""
+    # Explicit URLs can be tunnel entrances even when their address is loopback.
+    if explicit or not _loopback_owner(url):
+        return {"max_size": DEFAULT_MAX_FRAME_BYTES if max_size is None else max_size}
+    keepalive = gateway_owner_keepalive(url)
+    if max_size is not None:
+        return {**keepalive, "max_size": max_size}
+    # Quadruple the local message ceiling but quarter the default 16-frame queue.
+    return {**keepalive, "max_size": LOCAL_RESUME_BYTES, "max_queue": 4}
 
 
 class GatewayClientError(ValueError):
@@ -230,6 +244,7 @@ class GatewayClient:
 
     async def _read(self):
         from websockets.exceptions import ConnectionClosed
+        detail = DISCONNECTED
         try:
             async for raw in self.websocket:
                 frame = json.loads(raw)
@@ -241,10 +256,13 @@ class GatewayClient:
                         future.set_result(frame.get("result", {}))
                 elif "method" in frame:
                     await self._deliver(frame, len(raw))
-        except (ConnectionClosed, OSError, ValueError, TimeoutError):
+        except ConnectionClosed as exc:
+            if any(close is not None and close.code == 1009 for close in (exc.sent, exc.rcvd)):
+                detail = "A gateway message exceeded the size limit. " + DISCONNECTED
+        except (OSError, ValueError, TimeoutError):
             pass
         finally:
-            error = GatewayClientError(DISCONNECTED)
+            error = GatewayClientError(detail)
             for future in self.pending.values():
                 if not future.done():
                     future.set_exception(error)
@@ -369,7 +387,7 @@ def outside_restart_wait():
 
 
 @asynccontextmanager
-async def connect_gateway(endpoint=None, subject=None, *, max_size=DEFAULT_MAX_FRAME_BYTES, sessions_only=None):
+async def connect_gateway(endpoint=None, subject=None, *, max_size=None, sessions_only=None):
     """Attach to this home's owner. ``endpoint``: an already-discovered ready owner to dial as-is
     (maintenance that must never start a gateway); default ensures one, starting it if needed.
     ``sessions_only``: a gateway this call has to start serves sessions only (no messaging platform,
@@ -427,14 +445,12 @@ async def connect_gateway(endpoint=None, subject=None, *, max_size=DEFAULT_MAX_F
             raise GatewayUnavailableError(f"Gateway inaccessible: {exc.reason}" + (f" ({detail})" if detail else ""),
                                           "inaccessible", exc.reason) from exc
         url, protocols = gateway_ws_target(endpoint, ticket)
-    # Explicit URLs can be tunnel entrances even when their address is loopback.
-    keepalive = {} if remote else gateway_owner_keepalive(url)
+    options = session_socket_options(url, max_size, explicit=bool(remote))
     try:
         # The gateway is a loopback (or explicitly named) peer, never something to route through the
         # user's HTTP(S) proxy; websockets>=14 reads HTTP_PROXY/HTTPS_PROXY by default and a proxy that
         # cannot reach 127.0.0.1 turns every launch into a 10 s open timeout.
-        async with connect(url, subprotocols=protocols, open_timeout=10, max_size=max_size,
-                           proxy=None, **keepalive) as ws:
+        async with connect(url, subprotocols=protocols, open_timeout=10, proxy=None, **options) as ws:
             if protocols and ws.subprotocol != GATEWAY_WS_PROTOCOL:
                 raise GatewayClientError("Gateway protocol mismatch; update/restart required")
             async with GatewayClient(ws) as client:

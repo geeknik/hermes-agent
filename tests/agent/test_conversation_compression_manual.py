@@ -41,6 +41,23 @@ def test_preview_leaves_history_and_agent_byte_identical(raw):
     agent._compress_context.assert_not_called()
 
 
+def test_full_compression_survives_a_client_with_the_previous_store_loaded(monkeypatch):
+    # A client opened before an in-place update already loaded its compression engine.
+    from agent import conversation_compression, conversation_compression_store
+
+    assert callable(conversation_compression.finalize_context_engine_compression_notification)
+    monkeypatch.delattr(conversation_compression_store, "RetainedTail")
+    agent, history = _agent(), _history()
+    assert compress_now(agent, history, parse_compress_args("here 1 --preview")).status == "preview"
+    with pytest.raises(RuntimeError, match="restart"):
+        compress_now(agent, history, parse_compress_args("here 1"))
+    agent._compress_context.assert_not_called()
+    result = compress_now(agent, history, parse_compress_args(""))
+    assert result.status == "compressed"
+    assert "verbatim_tail" not in agent._compress_context.call_args.kwargs
+    assert history == _history()
+
+
 def test_compressed_result_rejoins_verbatim_tail_and_never_mutates_input():
     agent, history = _agent(), _history()
     frozen = copy.deepcopy(history)

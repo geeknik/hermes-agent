@@ -85,13 +85,11 @@ async def connect_owner(home: Path, endpoint, *, scope=None, max_size: int | Non
     from hermes_cli.gateway_client import GATEWAY_WS_PROTOCOL, GatewayClient, _session_ticket, gateway_ws_target
     from websockets.asyncio.client import connect
 
-    if max_size is None:
-        max_size = gateway_client.DEFAULT_MAX_FRAME_BYTES
     ticket = await asyncio.to_thread(_session_ticket, home, endpoint, scope=scope)
     url, protocols = gateway_ws_target(endpoint, ticket)
     # Loopback owner dial: never through HTTP(S)_PROXY (websockets>=14 honours it by default).
-    async with connect(url, subprotocols=protocols, open_timeout=10, proxy=None, max_size=max_size,
-                       **gateway_client.gateway_owner_keepalive(url)) as ws:
+    async with connect(url, subprotocols=protocols, open_timeout=10, proxy=None,
+                       **gateway_client.session_socket_options(url, max_size)) as ws:
         if ws.subprotocol != GATEWAY_WS_PROTOCOL:
             raise OwnerUnavailable("the gateway answered with another protocol")
         async with GatewayClient(ws) as client:

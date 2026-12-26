@@ -77,6 +77,35 @@ def estimate_request_tokens(agent: Any, messages: Sequence[dict[str, Any]]) -> i
         tools=getattr(agent, "tools", None) or None)
 
 
+def _retained_tail(tail):
+    """Only partial compression needs the store's row adoption protocol."""
+    from agent.context_compressor import _DB_PERSISTED_MARKER, _fresh_compaction_message_copy
+    from agent import conversation_compression_store as store
+
+    # A long-running client can still hold the pre-update store. Never fake adoption with a plain list.
+    if not hasattr(store, "RetainedTail"):
+        raise RuntimeError("Partial compression requires a client restart. Reopen Hermes and resume this session.")
+    # An in-place commit archives every durable row under the lease watermark, the kept tail's included, so
+    # it must store the tail again itself. It gets copies because the insert writes row ids onto them. A copy
+    # keeps its source's row id only while the source is unchanged since it was loaded (marker present): a
+    # resume merge rewrote the row and dropped the marker, and its id no longer bounds what the row holds.
+    tail_rows = store.RetainedTail()
+    for m in tail:
+        row = _fresh_compaction_message_copy(m)
+        if not m.get(_DB_PERSISTED_MARKER):
+            # A rewritten row's id does not bound the archive, but it and any row a merge
+            # folded into it were still in the compressor's input. Keep them named so the
+            # commit archives those originals instead of cloning them beside the tail.
+            dropped = row.pop("_row_id", None)
+            if isinstance(dropped, int) and not isinstance(dropped, bool) and dropped > 0:
+                absorbed = [*(row.get("_absorbed_row_ids") or ())]
+                if dropped not in absorbed:
+                    absorbed.append(dropped)
+                row["_absorbed_row_ids"] = absorbed
+        tail_rows.append(row)
+    return tail_rows
+
+
 def compress_now(
     agent: Any, history: Sequence[dict[str, Any]], request: CompressRequest, *,
     system_message: Any = None, task_id: str = "default", skip_without_window: bool = False,
@@ -101,9 +130,8 @@ def compress_now(
     ``_compress_context`` still does useful work there — codex_app_server native compaction, and the
     phase-1 tool-result prune / blank-echo drop that ``ContextCompressor.compress`` commits even when no
     summary window exists."""
-    from agent.context_compressor import _DB_PERSISTED_MARKER, _fresh_compaction_message_copy, stamp_db_persisted_markers
+    from agent.context_compressor import _DB_PERSISTED_MARKER, stamp_db_persisted_markers
     from agent.conversation_compression import finalize_context_engine_compression_notification
-    from agent.conversation_compression_store import RetainedTail
     from agent.manual_compression_feedback import summarize_manual_compression
     from hermes_cli.partial_compress import (
         rejoin_compressed_head_and_tail, split_history_for_partial_compress, summarize_compress_preview)
@@ -123,24 +151,7 @@ def compress_now(
     has_content = getattr(compressor, "has_content_to_compress", None)
     if skip_without_window and callable(has_content) and has_content(head) is False:
         return CompressResult("nothing_to_do", before, before, before_tokens, before_tokens, request)
-    # An in-place commit archives every durable row under the lease watermark, the kept tail's included, so
-    # it must store the tail again itself. It gets copies because the insert writes row ids onto them. A copy
-    # keeps its source's row id only while the source is unchanged since it was loaded (marker present): a
-    # resume merge rewrote the row and dropped the marker, and its id no longer bounds what the row holds.
-    tail_rows = RetainedTail()
-    for m in tail:
-        row = _fresh_compaction_message_copy(m)
-        if not m.get(_DB_PERSISTED_MARKER):
-            # A rewritten row's id does not bound the archive, but it and any row a merge
-            # folded into it were still in the compressor's input. Keep them named so the
-            # commit archives those originals instead of cloning them beside the tail.
-            dropped = row.pop("_row_id", None)
-            if isinstance(dropped, int) and not isinstance(dropped, bool) and dropped > 0:
-                absorbed = [*(row.get("_absorbed_row_ids") or ())]
-                if dropped not in absorbed:
-                    absorbed.append(dropped)
-                row["_absorbed_row_ids"] = absorbed
-        tail_rows.append(row)
+    tail_rows = _retained_tail(tail) if tail else None
     agent._last_compression_outcome = None  # set by an attempt that reaches its summary phase
     try:
         compressed, _ = agent._compress_context(
@@ -161,7 +172,7 @@ def compress_now(
                               lock_holder=lock_signal if isinstance(lock_signal, str) else None)
     # Stamped copies mean the commit (in place or rotated) stored the tail and already returned head + tail.
     # A no-op or a rolled-back commit leaves them unstamped, and the tail is then only in the caller's dicts.
-    if tail_rows.adopted_parent is not None and agent.session_id == tail_rows.adopted_parent:
+    if tail_rows is not None and tail_rows.adopted_parent is not None and agent.session_id == tail_rows.adopted_parent:
         # A rotation that adopted the grown parent re-cut the tail from its stored rows (late appends included) and
         # then published nothing: those rows, not the caller's, follow the head it handed back. Checked first: a
         # resume merge in that tail is projected, not stored, so it carries no stamp either way. Every one of them
@@ -169,9 +180,9 @@ def compress_now(
         # not write a merge a second time.
         stamp_db_persisted_markers(tail_rows)
         compressed = rejoin_compressed_head_and_tail(compressed, tail_rows)
-    elif tail and not all(row.get(_DB_PERSISTED_MARKER) is True for row in tail_rows):
+    elif tail_rows is not None and not all(row.get(_DB_PERSISTED_MARKER) is True for row in tail_rows):
         compressed = rejoin_compressed_head_and_tail(compressed, tail)
-    if tail_rows.adopted_parent is not None:
+    if tail_rows is not None and tail_rows.adopted_parent is not None:
         # Published or not, only the history handed back to the open chat gets the original attachments.
         compressed = tail_rows.with_live_media(compressed)
     after_tokens = estimate_request_tokens(agent, compressed)

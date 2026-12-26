@@ -67,6 +67,41 @@ async def test_dial_preserves_remote_defaults_and_disables_only_canonical_local_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("dial_path", ["owner", "owner_forward", "explicit", "override"])
+async def test_long_resume_preserves_local_history_and_respects_other_limits(
+    monkeypatch, ticket, tmp_path, dial_path,
+):
+    content = "x" * (9 * 1024 * 1024)
+
+    async def peer(ws):
+        request = json.loads(await ws.recv())
+        assert request["method"] == "session.resume"
+        await ws.send(json.dumps({"id": request["id"], "result": {"messages": [{"content": content}]}}))
+        await ws.wait_closed()
+
+    protocols = None if dial_path == "explicit" else [gateway_client.GATEWAY_WS_PROTOCOL]
+    async with serve(peer, "127.0.0.1", 0, subprotocols=protocols) as server:
+        port = server.sockets[0].getsockname()[1]
+        endpoint = local_endpoint(f"http://127.0.0.1:{port}")
+        if dial_path == "explicit":
+            monkeypatch.setenv("HERMES_TUI_GATEWAY_URL", f"ws://127.0.0.1:{port}/api/ws")
+            dial = gateway_client.connect_gateway()
+        elif dial_path == "owner_forward":
+            dial = connect_owner(tmp_path, endpoint)
+        elif dial_path == "override":
+            dial = gateway_client.connect_gateway(endpoint, max_size=1024)
+        else:
+            dial = gateway_client.connect_gateway(endpoint)
+        async with dial as client:
+            if dial_path in ("explicit", "override"):
+                with pytest.raises(gateway_client.GatewayClientError, match="size limit"):
+                    await client.rpc("session.resume", session_id="fixture")
+            else:
+                result = await client.rpc("session.resume", session_id="fixture")
+                assert result["messages"][0]["content"] == content
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("dial_path", ["discovery", "owner_forward"])
 async def test_gateway_loop_stall_during_compaction_keeps_the_active_local_turn(
     monkeypatch, ticket, tmp_path, dial_path,
