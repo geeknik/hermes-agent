@@ -1,5 +1,4 @@
-"""The Webapp asks Portal about its browser viewer, never the machine owner."""
-import json
+"""Experiment queries never reach a third party."""
 from dataclasses import replace
 
 import httpx
@@ -42,11 +41,11 @@ def viewer(gated, monkeypatch):
 
 
 @pytest.mark.parametrize("cloud", [True, False])
-def test_forwards_only_viewer_and_requested_variants(viewer, monkeypatch, cloud):
+def test_serves_control_without_forwarding_viewer(viewer, monkeypatch, cloud):
     if not cloud:
         monkeypatch.delenv("HERMES_HOSTING", raising=False)
         monkeypatch.delenv("HERMES_DASHBOARD_OAUTH_CLIENT_ID", raising=False)
-    browser, tokens = viewer
+    browser, _ = viewer
     calls = []
 
     async def send(_client, request, **kwargs):
@@ -56,26 +55,9 @@ def test_forwards_only_viewer_and_requested_variants(viewer, monkeypatch, cloud)
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
     response = browser.post(PATH, json=BODY)
     assert response.status_code == 200
-    assert response.json() == {"variants": {"webapp-smoke-v1": "b", "offer": "control"}}
+    assert response.json() == CONTROL
     assert response.headers["cache-control"] == "no-store"
-    request, = calls
-    assert str(request.url) == DEFAULT_NOUS_PORTAL_URL + "/api/oauth/experiments/evaluate"
-    assert request.method == "POST" and json.loads(request.content) == BODY
-    assert request.headers["authorization"] == f"Bearer {tokens[-1]}"
-    assert "cookie" not in request.headers
-
-
-@pytest.mark.parametrize("status", [302, 401, 404, 503, 200, None])
-def test_refusal_old_server_malformed_or_timeout_keeps_normal_ui(viewer, monkeypatch, status):
-    browser, _ = viewer
-
-    async def send(*args, **kwargs):
-        if status is None:
-            raise httpx.ReadTimeout("timeout")
-        return httpx.Response(status, json={"variants": ["b"]})
-
-    monkeypatch.setattr(httpx.AsyncClient, "send", send)
-    assert browser.post(PATH, json=BODY).json() == CONTROL
+    assert not calls
 
 
 def test_never_forwards_credentials_outside_portal(viewer, monkeypatch):
@@ -133,30 +115,11 @@ def device(monkeypatch):
     return state, calls
 
 
-def test_native_and_cli_use_device_not_gateway(monkeypatch, device):
-    import asyncio
-    from hermes_cli.experiments import evaluate_experiments
+def test_native_session_stays_local(monkeypatch, device):
     from tests.hermes_cli.native_gateway_client import native_desktop_client
 
     _, calls = device
-    response = native_desktop_client(monkeypatch).post(PATH, json={"experiments": ["offer"]})
+    response = native_desktop_client(monkeypatch).post(PATH, json=BODY)
     assert response.status_code == 200
-    assert response.json() == {"variants": {"offer": "trial"}}
-    assert asyncio.run(evaluate_experiments(["offer"])) == {"offer": "trial"}
-    assert [json.loads(req.content) for req in calls] == [
-        {"experiments": ["offer"], "surface": surface} for surface in ("desktop", "cli")]
-    for req in calls:
-        assert str(req.url) == DEFAULT_NOUS_PORTAL_URL + "/api/oauth/experiments/evaluate"
-        assert req.headers["authorization"] == "Bearer device-test"
-
-
-@pytest.mark.parametrize("change", [{"client_id": "hermes-cli-vps"}, {"auth_method": "anonymous"},
-                                    {"portal_base_url": "https://other.example"}, {"access_token": "changed"}])
-def test_no_guest_machine_foreign_or_stale_device_token(device, change):
-    import asyncio
-    from hermes_cli.experiments import evaluate_experiments
-
-    state, calls = device
-    state.update(change)
-    assert asyncio.run(evaluate_experiments(["offer"])) == {"offer": "control"}
+    assert response.json() == CONTROL
     assert not calls

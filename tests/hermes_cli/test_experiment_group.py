@@ -1,15 +1,7 @@
-"""``experiment_group``: one stable 50/50 half per machine, drawn only where it can be measured.
-
-* Every profile of a machine reads the same half, across restarts; two processes racing draw one.
-* Before the metrics question is answered a new machine reads ``off`` and writes nothing.
-* No sharing, or a machine over a day old: not in the test, nothing written.
-* What leaves is ``on``/``off``/``none`` on the daily snapshot, and offers counted by outcome.
-"""
-from __future__ import annotations
+"""Compatibility with old groups without enrolling any machine."""
 
 import json
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -58,24 +50,15 @@ def machine(tmp_path, monkeypatch):
     return Machine
 
 
-def test_every_profile_reads_the_one_half_drawn_for_the_machine(machine, monkeypatch):
-    root, work = machine.homes
-    draws = iter(["off", "on", "on", "on"])
-    monkeypatch.setattr(experiments.secrets, "choice", lambda _: next(draws))
-    machine.answer(root, True)
-    with ThreadPoolExecutor(8) as pool:
-        assert set(pool.map(lambda _: experiments.experiment_group(TEST), range(32))) == {"off"}
-    # A later answer, profile or day does not move it.
-    machine.answer(work, False)
-    machine.ages[root] = 40 * 86_400
+def test_existing_local_choice_is_preserved(machine):
+    machine.groups.write_text(json.dumps({TEST: "off"}))
     for home in machine.homes:
         machine.bind(home)
         assert experiments.experiment_group(TEST) == "off"
-    assert json.loads(machine.groups.read_text()) == {TEST: "off"}
 
 
 @pytest.mark.parametrize(("share", "age_days", "expected"), [
-    (None, 0, "off"),  # held until the question is answered
+    (None, 0, None), (True, 0, None),
     (None, 2, None), (False, 0, None), (True, 2, None),
 ])
 def test_a_machine_outside_the_test_writes_nothing(machine, share, age_days, expected):
@@ -96,20 +79,11 @@ def test_a_damaged_file_leaves_the_test_and_is_never_redrawn(machine):
     assert machine.groups.read_text() == '{"routine_offer": '
 
 
-def test_the_draw_is_even(machine):
-    machine.answer(machine.homes[0], True)
-    drawn = []
-    for _ in range(400):
-        machine.groups.unlink(missing_ok=True)
-        drawn.append(experiments.experiment_group(TEST))
-        assert routine_offer_enabled() is (drawn[-1] == "on")
-    assert set(drawn) == {"on", "off"} and 140 < drawn.count("on") < 260  # 6 standard deviations
-
-
 def test_only_closed_values_reach_the_package(machine, tmp_path):
     jsonschema = pytest.importorskip("jsonschema")
     root, _ = machine.homes
     machine.answer(root, True)
+    machine.groups.write_text(json.dumps({TEST: "on"}))
     inside = collect_install_snapshot({})
     older = {k: v for k, v in inside.items() if not k.startswith("experiment_")}
     store = SharedMetricsStore(tmp_path / "metrics.sqlite3", tmp_path / "outbox")

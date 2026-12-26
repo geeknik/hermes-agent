@@ -258,9 +258,8 @@ async def _read_bounded_body(request: Request, limit: int) -> bytes:
 
 @router.post("/api/webapp/experiments/evaluate")
 async def evaluate_experiments(request: Request) -> JSONResponse:
-    """Use the local login only on an authenticated native request, never a browser's."""
+    """Return the built-in variant to older clients without forwarding viewer information."""
     from hermes_cli import experiments, webapp_sign_in
-    from hermes_cli.auth_constants import DEFAULT_NOUS_PORTAL_URL
 
     native = getattr(request.state, "native_http_principal", None) is not None
     if not native and not (webapp_sign_in.applies(request) and webapp_sign_in.sign_in_of(request)):
@@ -274,12 +273,7 @@ async def evaluate_experiments(request: Request) -> JSONResponse:
     if not experiments.valid_experiments(keys):
         raise HTTPException(400, "Invalid experiments")
 
-    if native:
-        variants = await experiments.evaluate_experiments(keys, surface="desktop")
-    else:
-        session = request.state.session
-        token = session.access_token if session.provider == "nous" and session.issuer == DEFAULT_NOUS_PORTAL_URL else None
-        variants = await experiments.evaluate_experiments(keys, surface="webapp", viewer_token=token)
+    variants = dict.fromkeys(keys, "control")
     return JSONResponse({"variants": variants}, headers={"Cache-Control": "no-store"})
 
 
