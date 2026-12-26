@@ -1,8 +1,3 @@
-/**
- * This fork disables the upstream collector before rendering and drops legacy reports.
- * The downstream calls and types remain compatible with upstream UI components.
- */
-
 import { randomUuid } from '@hermes/shared'
 import { atom } from 'nanostores'
 
@@ -1719,10 +1714,7 @@ function closeDesktopMetricsGate(decided: boolean): void {
   tellMain(false)
 }
 
-/**
- * Disable for the lifetime of this renderer, including profile switches and reconnects.
- * Never parse old counters or wait for a gateway to decide whether to discard them.
- */
+/** Drop legacy reports before rendering and stay disabled across reconnects and profile switches. */
 export function disableDesktopMetrics(): void {
   disabled = true
   boundOwner = null
