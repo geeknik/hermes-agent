@@ -1,9 +1,4 @@
-"""``/api/shared-metrics/consent``: the dashboard's first-run shared-metrics offer.
-
-The twin of Desktop's composer strip and the terminal's offer: one answer per profile, the same
-two config.yaml keys (``telemetry.shared_metrics.enabled`` / ``.send``), read and written through
-``hermes_cli.observability.shared_metrics_consent`` for the ``?profile=`` being managed.
-"""
+"""Compatibility endpoint for local counters in older dashboards."""
 
 from __future__ import annotations
 
@@ -42,7 +37,7 @@ async def put_shared_metrics_consent(body: ConsentAnswer, profile: Optional[str]
 
     def _write() -> dict:
         with config_write_scope(profile):
-            save_consent(body.enabled, body.send)
+            save_consent(body.enabled, False)
             return _read_consent()
 
     return await asyncio.to_thread(_write)

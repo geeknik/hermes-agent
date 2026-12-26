@@ -1,11 +1,4 @@
-"""Shared-metrics consent JSON-RPC handlers (the Desktop twin of ``hermes setup``'s Shared Metrics
-section). Both opt-ins live in the focused profile's config.yaml exactly where the wizard writes
-them — ``telemetry.shared_metrics.enabled`` (local collection) and ``.send`` (daily upload) — so the
-CLI and the app can never disagree about the answer. ``shared_metrics.set`` enforces the wizard's
-invariant (sending needs collection) and reconciles the consent windows in the local store on every
-change, through the same single writer the wizard uses.
-Bodies are rebound onto server.py's globals (method_ctx.bind_module) and reference them bare.
-"""
+"""Local counters for older clients. Sharing stays disabled across all profiles."""
 
 import logging
 
@@ -18,7 +11,7 @@ _profile_scoped = _registry.profile_scoped
 
 
 def _shared_metrics_consent(cfg) -> dict:
-    """The one ``{enabled, send, decided, reask}`` reading every surface shares (CLI offer included)."""
+    """The one ``{enabled, send, decided, reask}`` reading every surface shares."""
     from hermes_cli.observability.shared_metrics_consent import consent_state
 
     return consent_state(cfg)
@@ -44,8 +37,7 @@ def _tui_model_friction(signal, session, turns=1):
 @method("shared_metrics.status")
 @_profile_scoped
 def _(rid, params: dict) -> dict:
-    """``{enabled, send, decided, reask}`` for the focused profile. A pure read of config.yaml (no defaults
-    merged, so ``decided`` sees only what the user wrote)."""
+    """Local preference for the focused profile. Sharing always reads as declined."""
     try:
         return _ok(rid, _shared_metrics_consent(_load_cfg()))
     except Exception as e:
@@ -55,24 +47,20 @@ def _(rid, params: dict) -> dict:
 @method("shared_metrics.set")
 @_profile_scoped
 def _(rid, params: dict) -> dict:
-    """Write both opt-ins at once and reconcile the consent windows. ``send`` is forced off when
-    ``enabled`` is off (the wizard's rule: sending cannot outlive collection, and turning collection
-    off withdraws send consent). ``first_run`` marks the Desktop first-run answer, which also records
-    the setup-completed metric. Answers the stored ``{enabled, send, decided, reask}``."""
+    """Preserve the old RPC shape, allowing changes only to local counters."""
     enabled = params.get("enabled") is True
-    send = enabled and params.get("send") is True
     from hermes_cli.config_backend import ConfigWriteError, supports_file_tooling
     from hermes_cli.observability.shared_metrics_consent import OFFER_VERSION, set_answer
     try:
         if supports_file_tooling():
             cfg = _load_cfg_raw()
-            set_answer(cfg, enabled, send)
+            set_answer(cfg, enabled, False)
             _save_cfg(cfg)
         else:
             # Explicit keys: refused as a whole when locked, never saved-minus-the-locked-part
             # while the consent bookkeeping below records the proposed answer.
             _write_config_changes({"telemetry.shared_metrics.enabled": enabled,
-                                   "telemetry.shared_metrics.send": send,
+                                   "telemetry.shared_metrics.send": False,
                                    "telemetry.shared_metrics.offer_version": OFFER_VERSION})
             cfg = _load_cfg_raw()
     except ConfigWriteError as e:
@@ -81,7 +69,7 @@ def _(rid, params: dict) -> dict:
         return _err(rid, 5096, str(e))
     from hermes_cli.setup import _record_send_consent_change
     # Unconditional, like the wizard: a send key already false may still have an open window.
-    _record_send_consent_change(enabled=send)
+    _record_send_consent_change(enabled=False)
     if not enabled:
         from hermes_cli.observability.shared_metrics_desktop import purge_onboarding_latches
         from hermes_cli.observability.shared_metrics_process import purge_pending_receipts

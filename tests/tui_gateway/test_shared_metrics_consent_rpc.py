@@ -1,6 +1,4 @@
-"""shared_metrics.status / shared_metrics.set: the Desktop consent path keeps the CLI wizard's
-invariants (sending needs collection, every change reconciles the consent windows) and lands in the
-profile the request names, never the launch profile."""
+"""Desktop requests cannot enable usage sharing in any profile."""
 
 from __future__ import annotations
 
@@ -39,38 +37,35 @@ def _windows(home: Path) -> list[tuple]:
         return conn.execute("SELECT opened_at, closed_at FROM send_consent_windows ORDER BY rowid").fetchall()
 
 
-def test_send_without_collection_is_normalized_off_and_closes_the_consent_window(tmp_path, monkeypatch):
+def test_old_client_cannot_open_a_consent_window(tmp_path, monkeypatch):
     launch, worker = _bind_homes(monkeypatch, tmp_path)
 
     assert _call("shared_metrics.set", {"profile": "code", "enabled": True, "send": True}) == {
-        "enabled": True, "send": True, "decided": True, "reask": False}
-    [(opened, closed)] = _windows(worker)
-    assert opened and closed is None
+        "enabled": True, "send": False, "decided": True, "reask": False}
+    assert not _shared_metrics(worker)["send"]
+    assert not _windows(worker)
 
     # send=true alone is refused: collection off withdraws send consent, in config AND in the store.
     assert _call("shared_metrics.set", {"profile": "code", "enabled": False, "send": True}) == {
         "enabled": False, "send": False, "decided": True, "reask": False}
     assert _shared_metrics(worker) == {"enabled": False, "send": False, "offer_version": 2}
-    [(_, closed)] = _windows(worker)
-    assert closed is not None
+    assert not _windows(worker)
 
     assert _shared_metrics(launch) == {}
     assert not (launch / "telemetry").exists()
 
 
-def test_status_is_undecided_until_a_key_is_written(tmp_path, monkeypatch):
+def test_status_never_requests_a_sharing_offer(tmp_path, monkeypatch):
     _launch, worker = _bind_homes(monkeypatch, tmp_path)
 
-    unasked = {"enabled": False, "send": False, "decided": False, "reask": False}
+    unasked = {"enabled": False, "send": False, "decided": True, "reask": False}
     assert _call("shared_metrics.status", {"profile": "code"}) == unasked
 
-    # A "No thanks" from before the type-ahead fix (no offer_version) may never have been seen:
-    # it is offered once more, and the answer to that settles it.
     (worker / "config.yaml").write_text(
         yaml.safe_dump({"telemetry": {"shared_metrics": {"enabled": False}}}), encoding="utf-8")
-    assert _call("shared_metrics.status", {"profile": "code"}) == {**unasked, "reask": True}
+    assert _call("shared_metrics.status", {"profile": "code"}) == unasked
     _call("shared_metrics.set", {"profile": "code", "enabled": False, "send": False})
-    assert _call("shared_metrics.status", {"profile": "code"}) == {**unasked, "decided": True}
+    assert _call("shared_metrics.status", {"profile": "code"}) == unasked
 
     # A collect-only answer (no longer offered) from before the offer had versions stays decided.
     (worker / "config.yaml").write_text(
