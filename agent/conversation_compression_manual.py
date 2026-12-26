@@ -80,16 +80,17 @@ def estimate_request_tokens(agent: Any, messages: Sequence[dict[str, Any]]) -> i
 def _retained_tail(tail):
     """Only partial compression needs the store's row adoption protocol."""
     from agent.context_compressor import _DB_PERSISTED_MARKER, _fresh_compaction_message_copy
-    from agent import conversation_compression_store as store
 
     # A long-running client can still hold the pre-update store. Never fake adoption with a plain list.
-    if not hasattr(store, "RetainedTail"):
-        raise RuntimeError("Partial compression requires a client restart. Reopen Hermes and resume this session.")
+    try:
+        from agent.conversation_compression_store import RetainedTail
+    except ImportError as exc:
+        raise RuntimeError("Partial compression requires a client restart. Reopen Hermes and resume this session.") from exc
     # An in-place commit archives every durable row under the lease watermark, the kept tail's included, so
     # it must store the tail again itself. It gets copies because the insert writes row ids onto them. A copy
     # keeps its source's row id only while the source is unchanged since it was loaded (marker present): a
     # resume merge rewrote the row and dropped the marker, and its id no longer bounds what the row holds.
-    tail_rows = store.RetainedTail()
+    tail_rows = RetainedTail()
     for m in tail:
         row = _fresh_compaction_message_copy(m)
         if not m.get(_DB_PERSISTED_MARKER):
