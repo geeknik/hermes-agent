@@ -490,6 +490,11 @@ export class JsonRpcRequestChannel {
     signal?: AbortSignal,
     notConnectedError: () => Error = () => new GatewayTransportError('not_connected', 'gateway not connected')
   ): Promise<T> {
+    // Remote gateways can run other builds. Reject reports before allocating an ID or serializing a payload.
+    if (method.startsWith('shared_metrics.') || method === 'diagnostics.share_nous') {
+      return Promise.reject(new Error('Telemetry uploads are disabled in this build'))
+    }
+
     const transport = this.transport
 
     if (!transport) {

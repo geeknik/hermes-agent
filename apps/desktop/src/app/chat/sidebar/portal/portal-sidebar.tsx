@@ -93,7 +93,6 @@ import { filterPortalSessions, sortPortalSessions } from './portal-session-filte
 import { PortalSidebarHead, PortalSidebarSearchField, usePortalSidebarSearch } from './portal-sidebar-head'
 import { PortalSidebarLiveRegion } from './portal-sidebar-live-region'
 import { PortalSubagentPopoverHost } from './portal-subagent-popover'
-import { UsageStatsCard } from './usage-stats-card'
 import { useSyncPortalBackendProjects } from './use-sync-portal-backend-projects'
 
 /** The owner pair an agent card filters its machine's sessions by: connection and served profile. */
@@ -986,7 +985,6 @@ export function PortalSidebar(props: ComponentProps<typeof ChatSidebar>) {
       {/* One mount for the whole app. The header of WorktreeDialog tells why. */}
       <WorktreeDialog />
       <CreateAccountCard />
-      <UsageStatsCard />
       <PortalSidebarLiveRegion sessions={all} />
       <PortalSubagentPopoverHost />
     </Sidebar>

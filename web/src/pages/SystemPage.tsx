@@ -3,22 +3,17 @@ import { Link } from "react-router";
 import {
   Activity,
   Brain,
-  Check,
-  Clock,
-  Copy,
   Cpu,
   Database,
   Download,
   Globe,
   HardDrive,
   KeyRound,
-  Link2,
   Play,
   Plus,
   Power,
   RotateCw,
   Server,
-  Share2,
   ShieldCheck,
   Sparkles,
   Stethoscope,
@@ -48,7 +43,6 @@ import { MultiplexMigrateOffer } from "@/components/MultiplexMigrateOffer";
 import { cn, themedBody } from "@/lib/utils";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
-import { copyTextToClipboard } from "@/lib/clipboard";
 import {
   gatewayStateNeedsLogs,
   gatewayStateDescription,
@@ -70,7 +64,6 @@ import type {
   UpdateCheckResponse,
   CuratorStatus,
   PortalStatus,
-  DebugShareResponse,
   GatewayMigratePlan,
 } from "@/lib/api";
 import { apiErrorFromResponse, errorMessage } from "@/lib/api-error";
@@ -216,51 +209,6 @@ const MEMORY_STATUS_TONE: Record<
   unavailable: "destructive",
   missing: "destructive",
 };
-
-/** "Send to Nous" + the consent dialog: the backend refuses an unconfirmed upload, so nothing
- *  leaves the machine until the user confirms what goes privately to the Nous team. */
-interface DebugShareButtonProps {
-  sharing: boolean;
-  onConfirm: () => void;
-}
-
-function DebugShareButton({
-  sharing,
-  onConfirm,
-}: DebugShareButtonProps) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Button
-        size="sm"
-        disabled={sharing}
-        prefix={
-          sharing ? (
-            <Spinner className="h-3.5 w-3.5" />
-          ) : (
-            <Share2 className="h-3.5 w-3.5" />
-          )
-        }
-        onClick={() => setOpen(true)}
-      >
-        {sharing ? "Sending…" : "Send to Nous"}
-      </Button>
-      <ConfirmDialog
-        open={open}
-        title="Send debug report privately to the Nous team?"
-        description="Uploads a debug bundle to Nous-internal storage, not a public paste. It includes system info (OS, Python and Hermes versions, provider, which API keys are configured, never the keys themselves) and the full agent, gateway and desktop logs (up to 512 KB each, plus update logs when present), which likely contain conversation content, tool outputs and file paths. Secrets are redacted before upload. Only Nous staff and allowlisted Discord moderators can view it, and it auto-deletes after 14 days."
-        destructive
-        confirmLabel="Send to Nous"
-        cancelLabel="Cancel"
-        onCancel={() => setOpen(false)}
-        onConfirm={() => {
-          setOpen(false);
-          onConfirm();
-        }}
-      />
-    </>
-  );
-}
 
 export default function SystemPage() {
   const { toast, showToast } = useToast();
@@ -587,45 +535,6 @@ export default function SystemPage() {
       setImportingBackup(false);
     }
   };
-
-  // ── Debug share ────────────────────────────────────────────────────
-  // Unlike the fire-and-forget ops above, `debug share --nous` returns the
-  // staff-only link / reference ID the user hands to support, so we surface
-  // them as copyable values rather than a log tail.
-  const [sharing, setSharing] = useState(false);
-  const [shareResult, setShareResult] = useState<DebugShareResponse | null>(
-    null,
-  );
-  const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
-
-  const copyToClipboard = useCallback(
-    async (text: string, label: string) => {
-      if (await copyTextToClipboard(text)) {
-        setCopiedLabel(label);
-        setTimeout(
-          () => setCopiedLabel((cur) => (cur === label ? null : cur)),
-          1500,
-        );
-      } else {
-        showToast("Couldn't copy to clipboard", "error");
-      }
-    },
-    [showToast],
-  );
-
-  const runDebugShare = useCallback(async () => {
-    setSharing(true);
-    setShareResult(null);
-    try {
-      setShareResult(await api.runDebugShare());
-      showToast("Debug report sent privately to the Nous team", "success");
-    } catch (e) {
-      showToast(`Debug share failed: ${errorMessage(e)}`, "error");
-    } finally {
-      setSharing(false);
-    }
-  }, [showToast]);
-
 
   // ── Update check / apply ───────────────────────────────────────────
   const checkForUpdate = useCallback(
@@ -1415,76 +1324,6 @@ export default function SystemPage() {
                 if (target) void runBackupImport(target);
               }}
             />
-          </CardContent>
-        </Card>
-
-        {/* Debug share — `hermes debug share --nous`: full logs go privately to
-            Nous storage. Separated from the buttons above because its output is
-            a copyable staff link / reference ID, not a fire-and-forget log tail. */}
-        <Card>
-          <CardContent className="flex flex-col gap-3 py-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-start gap-2">
-                <Share2 className="h-4 w-4 mt-0.5 text-muted-foreground" />
-                <div className="flex flex-col">
-                  <span className="text-sm font-medium">Share debug report</span>
-                  <span className="text-xs text-muted-foreground max-w-prose">
-                    Sends a debug bundle with full logs (secrets redacted) privately to the Nous team, the
-                    same as <code>hermes debug share --nous</code>. Not a public paste; only Nous staff can
-                    view it, and it auto-deletes after 14 days.
-                  </span>
-                </div>
-              </div>
-              <DebugShareButton
-                sharing={sharing}
-                onConfirm={() => void runDebugShare()}
-              />
-            </div>
-
-            {shareResult && (
-              <div className="flex flex-col gap-2 border-t border-border pt-3">
-                <div className="flex items-center gap-2">
-                  <Badge tone="success">sent to Nous</Badge>
-                  <Badge tone="outline">redacted</Badge>
-                  <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                    <Clock className="h-3 w-3" />
-                    auto-deletes after 14 days
-                  </span>
-                </div>
-                <span className="text-xs text-muted-foreground">
-                  Only Nous staff can open this link. Share it, or the reference ID, in your
-                  support thread.
-                </span>
-
-                {(
-                  [
-                    ["Staff link", shareResult.view_url],
-                    ["Reference ID", shareResult.upload_id],
-                  ] as const
-                ).map(([label, value]) =>
-                  value ? (
-                    <div
-                      key={label}
-                      className="flex items-center gap-2 bg-background/50 border border-border px-3 py-2"
-                    >
-                      <Link2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                      <span className="font-mono text-xs shrink-0 w-24 truncate text-muted-foreground">
-                        {label}
-                      </span>
-                      <span className="font-mono text-xs truncate flex-1">{value}</span>
-                      <Button
-                        ghost
-                        size="icon"
-                        aria-label={`Copy ${label}`}
-                        onClick={() => void copyToClipboard(value, label)}
-                      >
-                        {copiedLabel === label ? <Check /> : <Copy />}
-                      </Button>
-                    </div>
-                  ) : null,
-                )}
-              </div>
-            )}
           </CardContent>
         </Card>
       </section>

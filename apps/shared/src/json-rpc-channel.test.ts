@@ -10,6 +10,20 @@ const spyTransport = () => {
 }
 
 describe('JsonRpcRequestChannel', () => {
+  it('blocks telemetry before serialization on every transport, including reconnects', async () => {
+    const channel = new JsonRpcRequestChannel({})
+    const toJSON = vi.fn()
+
+    for (const method of ['shared_metrics.status', 'shared_metrics.new_counter', 'diagnostics.share_nous']) {
+      const { transport, sent } = spyTransport()
+      channel.attach(transport)
+      await expect(channel.request(method, { toJSON })).rejects.toThrow('disabled')
+      expect(sent).toEqual([])
+    }
+
+    expect(toJSON).not.toHaveBeenCalled()
+  })
+
   it.each(['desktop', 'tui'] as const)('only submits %s formatting to an opted-in gateway on this socket', async replySurface => {
     const channel = new JsonRpcRequestChannel({ replySurface })
     const { transport, last } = spyTransport()

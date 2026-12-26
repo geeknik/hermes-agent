@@ -1,39 +1,6 @@
 /**
- * Desktop love/hate telemetry: which areas get used, which buttons get
- * pressed, what gets in the way, what gets turned off, and where first run
- * stops. No UI of its own — every fact is a counter wired into an existing
- * interaction, reported over the shared-metrics RPCs (`shared_metrics.desktop_*`).
- *
- * Opt-in only. Everything here is gated on `$desktopMetricsGate`, the focused
- * profile's `telemetry.shared_metrics.enabled` as last read from the backend
- * (the same switch the consent strip and Settings › Privacy write). While it is
- * not `on` no measurements are persisted or sent; turning it off purges payloads,
- * revokes sleeping peer collectors, and drops main's pending renderer-crash record. Binding
- * another (connection, profile) forgets the gate until that profile's switch is
- * read, so nothing of one profile is ever kept or sent under another's.
- *
- * Before the first-run consent answer, onboarding transitions are held in memory
- * only (never persisted or sent) and replayed if the user opts in during that
- * app session; a known "no" drops them.
- *
- * Every value is a code-defined id from the closed sets below (mirrored by
- * hermes_cli/observability/shared_metrics_contract.py, which collapses any
- * stranger to `other`). Never a session id, path, message, bot name or setting
- * value.
- *
- * Local state (localStorage, under the `hermes.desktop.metrics.v1:<hash of connection|profile>`
- * scope, written only while on): each unsent UTC day in its own `:frames:day:<day>` record
- * (aggregated action counts, per-mode activity, bot count) and a small `:frames:meta` record
- * (areas already reported today, per-day caps, the onboarding latch). Today's counters are
- * incremented in memory and coalesced into one write per window; a write merges this window's
- * delta over the last durable view, so peer windows add instead of overwriting each other and
- * older days are never parsed or rewritten. Metadata-gated events (once-per-day areas, capped
- * friction/dislikes, onboarding) instead merge that record under the coordination lock before
- * deciding, so peer windows report each event once. A pre-split single-blob record is migrated
- * once on read. Frame histograms and visible time use single-writer journals under the same
- * scope's `:frames` family. A finished day waits for peer visible tails to checkpoint or exceed
- * the suspend limit. Off retains only a payload-free revocation token; no local owner id crosses
- * the RPC boundary.
+ * This fork disables the upstream collector before rendering and drops legacy reports.
+ * The downstream calls and types remain compatible with upstream UI components.
  */
 
 import { randomUuid } from '@hermes/shared'
@@ -46,6 +13,7 @@ import { readJson, writeJson } from '@/lib/storage'
 
 import {
   activateConnectionScope,
+  CONNECTION_METRICS_KEY,
   flushConnectionDays,
   noteConnectionInUse,
   purgeConnectionMetrics,
@@ -501,6 +469,7 @@ const recentClicks = new Map<string, number[]>()
 let visibleMaxSpanMs = 0
 let frameMetrics: DesktopFrameMetrics | null = null
 let gateOwner = 0
+let disabled = false
 let buffer: MetricsBuffer | null = null
 let persistTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -1750,12 +1719,45 @@ function closeDesktopMetricsGate(decided: boolean): void {
   tellMain(false)
 }
 
+/**
+ * Disable for the lifetime of this renderer, including profile switches and reconnects.
+ * Never parse old counters or wait for a gateway to decide whether to discard them.
+ */
+export function disableDesktopMetrics(): void {
+  disabled = true
+  boundOwner = null
+  preConsent = null
+  request = null
+  releaseConnectionScope('drop')
+  $desktopMetricsGate.set('off')
+  forgetInMemory()
+
+  try {
+    const storage = window.localStorage
+    storage.removeItem(CONNECTION_METRICS_KEY)
+
+    for (let i = storage.length - 1; i >= 0; i -= 1) {
+      const key = storage.key(i)
+
+      if (key === STATE_KEY || key?.startsWith(`${STATE_KEY}:`)) {
+        storage.removeItem(key)
+      }
+    }
+  } catch {
+    // Storage may be unavailable. Collection remains disabled.
+  }
+}
+
 /** Capture before an asynchronous consent read/write. A withdrawal owns its original permit
  * even after a rename or focus change; a positive result never authorizes a newer bound owner. */
 export async function captureDesktopMetricsGate(profileScope?: string): Promise<(
   next: DesktopMetricsGate,
   decided?: boolean
 ) => Promise<boolean>> {
+  if (disabled) {
+    return async () => false
+  }
+
   const ownerScope = profileScope === undefined ? scope : scopeKey(profileScope)
   const key = `${STATE_KEY}:${ownerScope}`
   const collector = ownerScope === scope ? frameMetrics : null
@@ -1859,6 +1861,10 @@ function setDesktopMetricsGate(next: Exclude<DesktopMetricsGate, 'off'>, capture
  *  `profileScope` (`connection|profile`) other than the bound one forgets the gate until that
  *  profile's switch is read. */
 export function bindDesktopMetrics(next: SharedMetricsRequester | null, profileScope?: string): void {
+  if (disabled) {
+    return
+  }
+
   const nextOwner = profileScope ?? requestScopeOwner()
 
   if (!ownsRequestScope(nextOwner)) {
@@ -1884,7 +1890,7 @@ export function bindDesktopMetrics(next: SharedMetricsRequester | null, profileS
 // React effects rebind later. Revoke the previous owner's authority at publication,
 // before any newly rendered recorder can borrow its consent or transport.
 $apiRequestScope.listen((next, previous) => {
-  if (next.connectionId === previous.connectionId && next.profile === previous.profile) {
+  if (disabled || (next.connectionId === previous.connectionId && next.profile === previous.profile)) {
     return
   }
 
@@ -1905,6 +1911,10 @@ if (typeof window !== 'undefined') {
 }
 /** Profile deletion also revokes sleeping windows before their next frame checkpoint. */
 export function dropDesktopMetricsForProfile(profile: string, connectionId = 'local'): void {
+  if (disabled) {
+    return
+  }
+
   for (const connection of connectionId === 'local' ? ['', 'local'] : [connectionId]) {
     const key = `${STATE_KEY}:${scopeKey(`${connection}|${profile}`)}`
 
@@ -1920,7 +1930,7 @@ export function dropDesktopMetricsForProfile(profile: string, connectionId = 'lo
 
 /** Renames are local, like migrateTilesForProfile. Move the whole family without retaining names. */
 export async function migrateDesktopMetricsForProfile(from: string, to: string): Promise<void> {
-  if (from === to) {
+  if (disabled || from === to) {
     return
   }
 

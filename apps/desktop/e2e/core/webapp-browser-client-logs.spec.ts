@@ -1,13 +1,11 @@
 /**
- * Real-build Webapp proof of redacted browser client-log capture for Send Diagnostics
+ * Real-build Webapp proof of redacted browser client-log capture for local diagnostics
  * and the boot-failure recovery log view (HADESK-158):
  *  - `console.warn`, `console.error`, `unhandledrejection`, and `[boot]` timings are
  *    captured into `window.hermesDesktop.getRecentLogs()` with secrets, tokens, tickets,
  *    headers, and `/api/` query strings redacted before storage, while `revealLogs()`
  *    remains safely disabled (`ok: false`);
- *  - clicking Send Diagnostics -> Upload attaches the captured log as
- *    `extra_files['browser-client.log']` on `diagnostics.share_nous` (and sends nothing
- *    before explicit user consent);
+ *  - failures expose local details and never upload a report or usage counters;
  *  - on a boot failure, BootFailureOverlay exposes "Show recent logs" and renders the
  *    redacted browser logs on separate lines.
  */
@@ -55,7 +53,7 @@ async function startFailingProvider(): Promise<{ close: () => Promise<void>; url
   }
 }
 
-test('Webapp captures redacted browser client logs for getRecentLogs and Send Diagnostics while keeping revealLogs disabled', async () => {
+test('Webapp captures redacted browser client logs for getRecentLogs while keeping revealLogs disabled', async () => {
   await withWebapp('browser-client-logs-diag', async (sandbox, provider, browser) => {
     const failingProvider = await startFailingProvider()
     const configPath = path.join(sandbox.hermesHome, 'config.yaml')
@@ -68,7 +66,7 @@ test('Webapp captures redacted browser client logs for getRecentLogs and Send Di
       const page = await context.newPage()
       const ws = recordWebSockets(page)
 
-      const capturedUploads: Array<Record<string, unknown>> = []
+      const capturedUploads: string[] = []
 
       await page.routeWebSocket(/\/api\/ws/, route => {
         const server = route.connectToServer()
@@ -76,22 +74,10 @@ test('Webapp captures redacted browser client logs for getRecentLogs and Send Di
         route.onMessage(raw => {
           if (typeof raw === 'string') {
             try {
-              const frame = JSON.parse(raw) as { id?: string; method?: string; params?: Record<string, unknown> }
+              const frame = JSON.parse(raw) as { method?: string }
 
-              if (frame.method === 'diagnostics.share_nous' && frame.id) {
-                capturedUploads.push(frame.params ?? {})
-                route.send(
-                  JSON.stringify({
-                    id: frame.id,
-                    result: {
-                      expires_at: '2026-12-20T00:00:00Z',
-                      ok: true,
-                      upload_id: 'e2e-diag-1',
-                      view_url: 'https://diagnostics.invalid/view/e2e-diag-1'
-                    }
-                  })
-                )
-
+              if (frame.method === 'diagnostics.share_nous' || frame.method?.startsWith('shared_metrics.')) {
+                capturedUploads.push(frame.method)
                 return
               }
             } catch {
@@ -154,7 +140,7 @@ test('Webapp captures redacted browser client logs for getRecentLogs and Send Di
         expect(localJoined).not.toContain(secret)
       }
 
-      // Trigger a real non-retryable failed-turn error card with the Send Diagnostics button.
+      // Trigger a real non-retryable failed-turn error card.
       await send(page, 'U1-diagfail trigger error card', 'Enter', ws)
 
       const detailsToggle = page.locator('.aui-error-card-toggle').first()
@@ -171,29 +157,12 @@ test('Webapp captures redacted browser client logs for getRecentLogs and Send Di
           await detailsToggle.click({ timeout: 5_000 })
         }
 
-        await expect(sendDiagnosticsBtn).toBeVisible({ timeout: 5_000 })
-        await sendDiagnosticsBtn.click({ timeout: 5_000 })
-        await expect(uploadBtn).toBeVisible({ timeout: 5_000 })
+        await expect(detailsToggle).toHaveAttribute('aria-expanded', 'true')
       }).toPass({ timeout: 30_000 })
 
-      // Consent gate: nothing is uploaded before clicking Upload.
-      expect(capturedUploads).toHaveLength(0)
-
-      await uploadBtn.click()
-      await expect(page.getByText('https://diagnostics.invalid/view/e2e-diag-1')).toBeVisible({ timeout: 30_000 })
-
-      expect(capturedUploads).toHaveLength(1)
-      const extraFiles = capturedUploads[0]?.extra_files as Record<string, string> | undefined
-      expect(extraFiles).toBeDefined()
-      const browserLog = extraFiles?.['browser-client.log'] ?? ''
-      expect(browserLog).toContain('[browser warn]')
-      expect(browserLog).toContain('[browser error]')
-      expect(browserLog).toContain('[browser rejection]')
-      expect(browserLog).toContain('/api/ws?[REDACTED]')
-
-      for (const secret of Object.values(secrets)) {
-        expect(browserLog).not.toContain(secret)
-      }
+      await expect(sendDiagnosticsBtn).toHaveCount(0)
+      await expect(uploadBtn).toHaveCount(0)
+      expect(capturedUploads).toEqual([])
     } finally {
       await context.close()
       await failingProvider.close()

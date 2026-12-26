@@ -51,6 +51,7 @@ import { startUiPreferencesSync } from './lib/ui-preferences/sync'
 import { installBrowserTabIcon } from './store/browser-tab-icon'
 import { installBrowserTabTitle } from './store/browser-tab-title'
 import { showCrashRecoveryNotices } from './store/crash-recovery-notice'
+import { disableDesktopMetrics } from './store/desktop-metrics'
 import { installShellAttribute } from './store/shell-variant'
 import { installSidebarSnapshotBoot } from './store/sidebar-snapshot'
 import { installVisitorAccess } from './store/visitor-access'
@@ -58,6 +59,7 @@ import { redialAfterNousSignIn } from './store/window-machine-redial'
 import { isAuxiliaryWindow } from './store/windows'
 import { ThemeProvider } from './themes/context'
 
+disableDesktopMetrics()
 installClipboardShim()
 // Desktop and the Webapp: a Cloud machine's refused Nous login, met by a request the user made,
 // shows the one sign-in prompt.

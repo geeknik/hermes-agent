@@ -6,17 +6,13 @@ import { Button } from '@/components/ui/button'
 import {
   type ActionResponse,
   type CuratorStatusResponse,
-  type DebugShareResponse,
   getActionStatus,
   getCuratorStatus,
   getMemoryStatus,
-  isPreNousDebugShareRefusal,
   type MemoryStatusResponse,
   resetMemory,
-  resolveOwnerNow,
   runBackup,
   runCurator,
-  runDebugShare,
   runDoctor,
   runSecurityAudit,
   setCuratorPaused
@@ -63,7 +59,7 @@ function formatBytes(size: number): string {
 }
 
 /** Maintenance panel — desktop parity for `hermes doctor` / `security audit` /
- *  `backup` / `debug share` / `curator` / `memory` (the dashboard System page's
+ *  `backup` / `curator` / `memory` (the dashboard System page's
  *  ops section). Spawn-based actions tail their logs inline via the shared
  *  /api/actions status endpoint. */
 /** Backup copies config.yaml; a cloud agent on remote configuration has none (as in Settings), and
@@ -87,8 +83,6 @@ export function MaintenancePanel() {
   const [curatorBusy, setCuratorBusy] = useState(false)
   const [memory, setMemory] = useState<MemoryStatusResponse | null>(null)
   const [memoryBusy, setMemoryBusy] = useState(false)
-  const [share, setShare] = useState<DebugShareResponse | null>(null)
-  const [sharing, setSharing] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -163,38 +157,6 @@ export function MaintenancePanel() {
     [mm]
   )
 
-  const shareDebug = useCallback(async () => {
-    // The backend refuses an unconfirmed upload; ask before anything leaves the machine.
-    // The consent covers the profile shown when it was asked, not one switched to behind the dialog.
-    const owner = resolveOwnerNow()
-
-    if (
-      !(await confirm({
-        confirmLabel: mm.debugShareSend,
-        description: mm.debugShareConfirmDesc,
-        destructive: true,
-        title: mm.debugShareConfirm
-      }))
-    ) {
-      return
-    }
-
-    setSharing(true)
-    setShare(null)
-    setError('')
-
-    try {
-      setShare(await runDebugShare(owner))
-    } catch (err) {
-      const tooOld = isPreNousDebugShareRefusal(err)
-      const message = tooOld ? mm.debugShareBackendTooOld : err instanceof Error ? err.message : String(err)
-      setError(message)
-      notifyError(tooOld ? new Error(message) : err, mm.debugShareFailed)
-    } finally {
-      setSharing(false)
-    }
-  }, [mm])
-
   const toggleCurator = useCallback(async () => {
     if (!curator) {
       return
@@ -258,37 +220,11 @@ export function MaintenancePanel() {
           onRun={() => void launch(mm.securityAudit, runSecurityAudit)}
         />
         <OpRow
-          description={mm.debugShareDesc}
-          disabled={sharing}
-          label={sharing ? mm.debugShareRunning : mm.debugShare}
-          onRun={() => void shareDebug()}
-        />
-        <OpRow
           description={backup.unavailable ? t.settings.backup.unavailableHere : mm.backupDesc}
           disabled={actionStatus?.running === true || backup.blocked}
           label={mm.backup}
           onRun={() => void launch(mm.backup, runBackup)}
         />
-
-        {share && (
-          <div
-            className="mt-2 rounded-lg border border-(--ui-stroke-tertiary) bg-(--ui-bg-quinary) p-3"
-            data-slot="debug-share-result"
-          >
-            <div className="mb-1 text-[0.68rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-              {mm.debugShareSent}
-            </div>
-            <div className="mb-1.5 text-[length:var(--conversation-caption-font-size)] text-(--ui-text-tertiary)">
-              {mm.debugShareSentDesc}
-            </div>
-            {share.view_url && (
-              <CopyRow copiedLabel={mm.linkCopied} copyLabel={mm.copyLink} label={mm.debugShareViewLink} value={share.view_url} />
-            )}
-            {share.upload_id && (
-              <CopyRow copiedLabel={mm.idCopied} copyLabel={mm.copyId} label={mm.debugShareReference} value={share.upload_id} />
-            )}
-          </div>
-        )}
 
         {actionStatus && (
           <div className="mt-2">
@@ -408,36 +344,6 @@ function OpRow({
       </div>
       <Button disabled={disabled} onClick={onRun} size="xs" variant="textStrong">
         {label}
-      </Button>
-    </div>
-  )
-}
-
-function CopyRow({
-  copiedLabel,
-  copyLabel,
-  label,
-  value
-}: {
-  copiedLabel: string
-  copyLabel: string
-  label: string
-  value: string
-}) {
-  return (
-    <div className="flex min-w-0 items-center justify-between gap-2 py-1">
-      <span className="min-w-0 truncate font-mono text-[0.7rem]" data-selectable-text="true">
-        {label}: {value}
-      </span>
-      <Button
-        onClick={() => {
-          void window.hermesDesktop.writeClipboard(value)
-          notify({ durationMs: 1500, kind: 'success', message: copiedLabel })
-        }}
-        size="xs"
-        variant="text"
-      >
-        {copyLabel}
       </Button>
     </div>
   )

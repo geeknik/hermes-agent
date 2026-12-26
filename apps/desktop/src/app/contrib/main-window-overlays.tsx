@@ -4,7 +4,6 @@ import { DesktopInstallOverlay } from '@/components/desktop-install-overlay'
 import { FreeTierSignInDialog } from '@/components/free-tier/sign-in-dialog'
 import { DesktopOnboardingOverlay } from '@/components/onboarding'
 import { OnboardingEnd } from '@/components/onboarding/onboarding-end'
-import { SharedMetricsConsentDialog } from '@/components/shared-metrics/consent-dialog'
 import { isAuxiliaryWindow } from '@/store/windows'
 
 type MainWindowOverlaysProps = Pick<
@@ -35,7 +34,6 @@ export function MainWindowOverlays({
         requestGateway={requestGateway}
       />
       <OnboardingEnd />
-      <SharedMetricsConsentDialog enabled={enabled} profile={profile} />
       <FreeTierSignInDialog onSelectModel={onSelectModel} />
     </>
   )

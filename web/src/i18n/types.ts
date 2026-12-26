@@ -131,14 +131,6 @@ export interface Translations {
     multiplexStandaloneBanner?: string;
     dashboardDeprecatedBanner?: string;
     dismiss?: string;
-    /** First-run shared-metrics offer — optional, English fallback. */
-    sharedMetricsTitle?: string;
-    sharedMetricsBody?: string;
-    sharedMetricsReaskBody?: string;
-    sharedMetricsShare?: string;
-    sharedMetricsOff?: string;
-    sharedMetricsDetails?: string;
-    sharedMetricsSaveFailed?: string;
     /** Hermes Cloud "dashboard is moving" modal — optional, English fallback. */
     dashboardMovingMeta?: string;
     dashboardMovingNotice?: string;

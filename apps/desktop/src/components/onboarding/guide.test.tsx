@@ -48,9 +48,6 @@ beforeEach(() => {
       case 'onboarding.set_run':
         return { run: params?.run === true, started: true, step: params?.step ?? 'model' }
 
-      case 'shared_metrics.status':
-        return { decided: true, enabled: false }
-
       case 'setup.status':
         return { provider_configured: false }
 
@@ -159,6 +156,7 @@ it('puts Use free model last, after Check readiness and Connect a provider (HADE
   const dialog = await screen.findByRole('dialog')
   await screen.findByRole('button', { name: enFirstRun.guide.freeModel })
 
+  expect(transport.request.mock.calls.some(([method]) => method.startsWith('shared_metrics.'))).toBe(false)
   const row = dialog.querySelector('.justify-end')
   expect(row).toBeTruthy()
   expect(Array.from(row!.querySelectorAll('button')).map(button => button.textContent?.trim())).toEqual([

@@ -615,14 +615,6 @@ export const api = {
         body: JSON.stringify(body),
       },
     ),
-  getSharedMetricsConsent: (profile = getManagementProfile()) =>
-    fetchJSON<SharedMetricsConsent>(appendProfileParam("/api/shared-metrics/consent", profile)),
-  saveSharedMetricsConsent: (answer: { enabled: boolean; send: boolean }, profile = getManagementProfile()) =>
-    fetchJSON<SharedMetricsConsent>(appendProfileParam("/api/shared-metrics/consent", profile), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(answer),
-    }),
   saveConfig: (config: Record<string, unknown>, profile = getManagementProfile()) =>
     fetchJSON<{ ok: boolean }>(appendProfileParam("/api/config", profile), {
       method: "PUT",
@@ -1367,16 +1359,6 @@ export const api = {
   runDump: () => fetchJSON<ActionResponse>("/api/ops/dump", { method: "POST" }),
   runConfigMigrate: () =>
     fetchJSON<ActionResponse>("/api/ops/config-migrate", { method: "POST" }),
-  runDebugShare: (opts?: { lines?: number }) =>
-    fetchJSON<DebugShareResponse>("/api/ops/debug-share", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        nous_consent: true, // sent only after the Nous-private confirm dialog; refused if absent
-        lines: opts?.lines ?? 200,
-      }),
-    }),
-
   getCheckpoints: () => fetchJSON<CheckpointsResponse>("/api/ops/checkpoints"),
   pruneCheckpoints: () =>
     fetchJSON<ActionResponse>("/api/ops/checkpoints/prune", { method: "POST" }),
@@ -1457,17 +1439,6 @@ export interface ActionResponse {
   message?: string;
   uploaded_bytes?: number;
   update_command?: string;
-}
-
-// `hermes debug share --nous`: the bundle went privately to Nous storage; support finds it by
-// the staff-only view URL or, failing that, the reference id.
-export interface DebugShareResponse {
-  ok: boolean;
-  destination: "nous";
-  view_url: string | null;
-  upload_id: string | null;
-  expires_at: string | null;
-  redacted: boolean;
 }
 
 export interface SessionStoreStats {
@@ -1831,15 +1802,6 @@ export interface ActionStatusResponse {
   name: string;
   pid: number | null;
   running: boolean;
-}
-
-/** One profile's shared-metrics answer; `reask` = a pre-fix "off" asked once more. */
-export interface SharedMetricsConsent {
-  enabled: boolean;
-  send: boolean;
-  decided: boolean;
-  managed: boolean;
-  reask?: boolean;
 }
 
 export interface ChatWorkspaceProject {

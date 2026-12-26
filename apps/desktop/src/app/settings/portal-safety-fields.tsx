@@ -16,7 +16,6 @@ import { configFieldValue, enumOptionsFor, setConfigField } from './helpers'
 import { ListRow } from './primitives'
 import { SettingsCard, SettingsDisclosure, SettingsGroup, SettingsOverview } from './settings-card'
 import { useSettingsPagesCopy } from './settings-pages-copy'
-import { SharedMetricsSettings } from './shared-metrics-settings'
 
 const APPROVAL_MODES = ['smart', 'manual', 'off'] as const
 
@@ -153,37 +152,31 @@ export function PortalSafetyFields({
 export function PortalSafetySettings({
   config,
   fields = [],
-  onChange,
-  usageStats = false
+  onChange
 }: {
   config: HermesConfigRecord
   fields?: [string, ConfigFieldSchema][]
   onChange: (config: HermesConfigRecord) => void
-  /** Global Settings' usage-stats switch: this one page carries it for every subpage. */
-  usageStats?: boolean
 }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const targetField = searchParams.get('field')
 
   return (
-    <>
-      <PortalSafetyFields
-        advancedOpen={Boolean(targetField && !PRIMARY_SAFETY_FIELDS[targetField])}
-        config={config}
-        fields={fields}
-        onChange={onChange}
-        onManagePasswords={() =>
-          setSearchParams(previous => {
-            const next = new URLSearchParams(previous)
-            next.set('tab', 'vault')
-            next.delete('page')
-            next.delete('field')
+    <PortalSafetyFields
+      advancedOpen={Boolean(targetField && !PRIMARY_SAFETY_FIELDS[targetField])}
+      config={config}
+      fields={fields}
+      onChange={onChange}
+      onManagePasswords={() =>
+        setSearchParams(previous => {
+          const next = new URLSearchParams(previous)
+          next.set('tab', 'vault')
+          next.delete('page')
+          next.delete('field')
 
-            return next
-          })
-        }
-      />
-      {usageStats && <SharedMetricsSettings />}
-    </>
+          return next
+        })
+      }
+    />
   )
 }

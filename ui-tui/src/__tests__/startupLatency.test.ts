@@ -25,9 +25,6 @@ const buildCtx = (request: ReturnType<typeof vi.fn>) =>
     voice: { setProcessing: vi.fn(), setRecording: vi.fn(), setVoiceEnabled: vi.fn() }
   }) as any
 
-const latencyCalls = (request: ReturnType<typeof vi.fn>) =>
-  request.mock.calls.filter(([method]) => method === 'shared_metrics.startup_latency')
-
 describe('startup latency metric', () => {
   beforeEach(() => {
     resetOverlayState()
@@ -35,24 +32,15 @@ describe('startup latency metric', () => {
     resetTurnState()
   })
 
-  it('reports launch->ready once per process across repeated gateway.ready and handler remounts', () => {
-    // Older backends reject the unknown method; the report must not surface that.
-    const request = vi.fn(async () => {
-      throw new Error('method not found')
-    })
-
+  it('keeps launch data local across gateway connections and handler remounts', () => {
+    const request = vi.fn(async (_method: string) => ({}))
     const ready = { payload: {}, type: 'gateway.ready' } as any
     const onEvent = createGatewayEventHandler(buildCtx(request))
 
     onEvent(ready)
     onEvent(ready)
-    // A reconnect after a gateway respawn can rebuild the handler; still no second report.
     createGatewayEventHandler(buildCtx(request))(ready)
 
-    const calls = latencyCalls(request)
-
-    expect(calls).toHaveLength(1)
-    expect(calls[0]![1]).toEqual({ elapsed_ms: expect.any(Number), launch_id: expect.any(String), surface: 'tui' })
-    expect(calls[0]![1].elapsed_ms).toBeGreaterThanOrEqual(0)
+    expect(request.mock.calls.filter(([method]) => String(method).startsWith('shared_metrics.'))).toEqual([])
   })
 })

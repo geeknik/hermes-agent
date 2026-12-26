@@ -13,7 +13,6 @@ import { useEffect, useRef, useState } from 'react'
 
 import { canonicalOwnerProfile } from '@/api/canonical-protocol'
 import { createGatewayEventDedupe } from '@/app/gateway/gateway-event-dedupe'
-import { reportStartupLatency } from '@/app/gateway/report-startup-latency'
 import { routeSessionId } from '@/app/routes'
 import { shouldApplyPostBootProgressError } from '@/components/boot-failure-reauth'
 import type { DesktopBootProgress, HermesConnection, HermesWindowState } from '@/global'
@@ -1794,8 +1793,6 @@ export function useGatewayBoot({
 
         stage = 'connected'
         initialDialCompleted = true
-
-        void reportStartupLatency(desktop, (method, params) => gateway.request(method, params))
 
         await adopted // before the cwd seed
 

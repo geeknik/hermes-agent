@@ -1950,17 +1950,6 @@ export interface CuratorStatusResponse {
   archive_after_days: number | null
 }
 
-/** `POST /api/ops/debug-share` — `hermes debug share --nous`: the bundle went privately to Nous
- *  storage; support finds it by the staff-only view URL or, failing that, the reference id. */
-export interface DebugShareResponse {
-  ok: boolean
-  destination: 'nous'
-  view_url: null | string
-  upload_id: null | string
-  expires_at: null | string
-  redacted: boolean
-}
-
 export interface ModelAssignmentResponse {
   /** Persisted endpoint URL for custom/local providers (echoed back). */
   base_url?: string

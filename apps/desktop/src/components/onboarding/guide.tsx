@@ -15,7 +15,6 @@ import {
   startManualOnboarding
 } from '@/store/onboarding'
 import { captureOnboardingScope, requestOnboardingGateway } from '@/store/onboarding-scope'
-import { normalizeProfileKey } from '@/store/profile'
 import {
   $guideOfferDismissed,
   $guideRecovery,
@@ -27,7 +26,6 @@ import {
   resumeOnboarding,
   saveGuideStep
 } from '@/store/setup-guide'
-import { answerSharedMetricsOffer, type SharedMetricsChoice, type SharedMetricsConsent } from '@/store/shared-metrics'
 import { $setupGuideOnboarding } from '@/store/shell-policy'
 import { useTheme } from '@/themes/context'
 import type { FreeTierStatus } from '@/types/hermes'
@@ -118,7 +116,6 @@ export function SetupGuide({ ctx }: { ctx: OnboardingContext }) {
 
   const [runtime, setRuntime] = useState<RuntimeReadinessResult | null>(null)
   const [free, setFree] = useState<FreeTierStatus | null>(null)
-  const [consent, setConsent] = useState<SharedMetricsConsent | null>(null)
   const [busy, setBusy] = useState(false)
   const [checking, setChecking] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -165,11 +162,6 @@ export function SetupGuide({ ctx }: { ctx: OnboardingContext }) {
   }
 
   useEffect(() => {
-    void request<SharedMetricsConsent>('shared_metrics.status')
-      .then(setConsent)
-      .catch(err => setError(err instanceof Error ? err.message : String(err)))
-  }, [request])
-  useEffect(() => {
     if (step === 'model' && !manual) {
       void check()
     }
@@ -187,13 +179,6 @@ export function SetupGuide({ ctx }: { ctx: OnboardingContext }) {
       window.clearInterval(timer)
     }
   }, [])
-
-  const chooseConsent = (choice: SharedMetricsChoice) =>
-    act(async () => {
-      // Pinned to the guide's owner: an answer that lands after a switch saves but opens no gate.
-      await answerSharedMetricsOffer(request, choice, `${scope.connectionId ?? ''}|${normalizeProfileKey(scope.profile)}`)
-      setConsent(await request<SharedMetricsConsent>('shared_metrics.status'))
-    })
 
   const ready = runtime?.ready === true && runtime.source === 'runtime_check'
   const failure = freeTierSetupFailure(free)
@@ -283,20 +268,6 @@ export function SetupGuide({ ctx }: { ctx: OnboardingContext }) {
               </div>
             </div>
             <StartupPreferenceSection autostart={autostart} disabled={busy} />
-            <p className="text-sm text-muted-foreground">{copy.privacy}</p>
-            {consent?.decided === false && (
-              <div className="grid gap-3">
-                <h2 className="font-medium">{t.sharedMetrics.consentTitle}</h2>
-                <p className="text-sm text-muted-foreground">{t.sharedMetrics.stripBody}</p>
-                <div className="flex flex-wrap gap-2">
-                  {(['share', 'off'] as const).map(choice => (
-                    <Button disabled={busy} key={choice} onClick={() => void chooseConsent(choice)} variant="outline">
-                      {t.sharedMetrics.stripChoices[choice]}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
         ) : (
           <div className="grid gap-4">

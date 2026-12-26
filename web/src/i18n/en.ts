@@ -115,15 +115,6 @@ export const en: Translations = {
     dashboardDeprecatedBanner:
       "The Web Dashboard is deprecated: the gateway's Webapp (`hermes webapp`) and Hermes Desktop replace it. See what a move would do with `hermes gateway migrate --backends`.",
     dismiss: "Dismiss",
-    sharedMetricsTitle: "Help improve Hermes?",
-    sharedMetricsBody:
-      "Shared metrics are bounded counters, including Desktop layout (classic or redesigned interface, saved sidebar style, interface density and session list density, including defaults). Sharing sends counts to Nous daily, never prompts, files, paths or error text.",
-    sharedMetricsReaskBody:
-      "Asking once more: an earlier version could save \"No thanks\" before you saw this question.",
-    sharedMetricsShare: "Share with Nous",
-    sharedMetricsOff: "No thanks",
-    sharedMetricsDetails: "Details",
-    sharedMetricsSaveFailed: "Couldn't save your choice",
     dashboardMovingMeta: "Legacy dashboard / Retirement",
     dashboardMovingNotice: "This dashboard moves to the Hermes web app on {date}.",
     dashboardMovingTitle: "Your dashboard is moving",

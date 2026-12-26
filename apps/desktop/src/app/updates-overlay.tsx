@@ -164,7 +164,7 @@ function OverlayBody({
   if (phase === 'error') {
     return (
       <ErrorView
-        // One report per failure: switching target remounts the box.
+        // Switching targets resets the expanded log.
         key={target}
         log={apply.log.map(entry => entry.message)}
         message={apply.message}
@@ -287,9 +287,7 @@ export function UpdatesOverlay() {
       {/* This dialog has no inputs, so Radix's default autofocus would land on
           the close button and trigger its tooltip immediately on open. */}
       <DialogContent
-        // The error box grows (output, inline report notice), and so does a
-        // failed check's message: let the body scroll there so short windows
-        // still reach Upload and the end of the error.
+        // Keep expanded logs readable in short windows.
         bodyClassName={cn('p-0 gap-0', phase !== 'error' && !isBackend && !status?.error && 'overflow-hidden')}
         className={dialogClassName}
         onOpenAutoFocus={preventCloseButtonAutoFocus}
@@ -534,7 +532,7 @@ function ErrorView({
           {u.tryAgain}
         </Button>
       </div>
-      <UpdateErrorReport log={log} message={message || u.errorBody} />
+      <UpdateErrorReport log={log} />
     </ErrorState>
   )
 }

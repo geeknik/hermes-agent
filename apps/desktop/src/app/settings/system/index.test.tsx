@@ -44,7 +44,6 @@ vi.mock('@/hermes', async importOriginal => ({
   resolveOwnerNow: () => ({ connectionId: 'local', profile: 'default' }),
   runBackup: vi.fn(),
   runCurator: vi.fn(),
-  runDebugShare: vi.fn(),
   runDoctor: vi.fn(),
   runSecurityAudit: vi.fn(),
   setCuratorPaused: vi.fn()
