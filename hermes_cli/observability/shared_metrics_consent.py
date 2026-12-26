@@ -51,7 +51,3 @@ def save_consent(enabled: bool, send: bool, config: dict | None = None) -> None:
         from .shared_metrics_process import purge_pending_receipts
 
         purge_pending_receipts(get_hermes_home())
-
-
-def offer_consent_before_chat(args: Any) -> None:
-    """First-run sharing offers are retired."""
