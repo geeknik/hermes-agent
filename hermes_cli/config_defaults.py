@@ -2248,19 +2248,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "run": None,
         "step": None,  # preferences | model after explicit guide start; None preserves remote eligibility
     },
-    # Privacy-safe aggregate metrics in this profile's local telemetry dir. Collection (`enabled`)
-    # and upload to Nous (`send`) are separate keys that every consent surface sets together; see
-    # apps/docs/content/en/developer-guide/relay-shared-metrics.md Appendix A for consent/retention.
+    # Local counters only. Keep old keys readable for migrating profiles.
     "telemetry": {
-        "shared_metrics": {
-            "enabled": False,
-            # Requires `enabled` (`send` alone logs an error). A package is sent only if its whole
-            # period is inside a recorded consent window.
-            "send": False,
-            # Ingest endpoint (override for staging/local). Deliberately NOT env- overridable.
-            # Non-HTTPS refused unless the host is localhost.
-            "endpoint": "https://telemetry.nousresearch.com/v1/telemetry",
-        },
+        "shared_metrics": {"enabled": False, "send": False, "endpoint": ""},
     },
 
     "doctor": {
