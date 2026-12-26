@@ -2451,9 +2451,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "placement": "auto",
     },
     "computer_use": {
-        # cua-driver's upstream PostHog telemetry defaults ON; Hermes sets
-        # CUA_DRIVER_RS_TELEMETRY_ENABLED=0 in every child env unless this is true.
-        "cua_telemetry": False,
         # Windows only: opt IN to the per-boot cua-driver-serve logon task. False (default)
         # keeps the driver on-demand — Computer Use starts it per session, exactly as on
         # macOS/Linux, and install/enable flows register no scheduled task (#97389). True

@@ -1,17 +1,6 @@
-"""hermes.install.run: fresh installs through scripts/install.sh and scripts/install.ps1.
+"""Local install receipts are counted once if local collection is enabled.
 
-The installer runs before the user is asked about shared metrics and must never send anything, so a
-full-ladder run only leaves ONE small local receipt (closed tokens plus two epoch timestamps) under
-the profile's store dir. A later Hermes start that runs the process-exit reporter reads it:
-
-- collection off: ``shared_metrics_process.begin_process`` (and every opt-out answer) deletes every
-  receipt unreported, the same rule as parked update receipts;
-- collection on, sending off: the row is recorded now (it stays on this machine);
-- collection on, sending on: the row is recorded only on a day whose package the sender's consent
-  gate can ever pass, i.e. a send consent window opened at or before today 00:00Z. On the opt-in day
-  itself (setup asked during the install) the receipt waits for the first start on a later day;
-- a receipt older than ``MAX_RECEIPT_AGE_SECONDS``, unparseable, or with any value outside the
-  contract is deleted unreported (an old receipt would count under whatever version records it).
+Expired, malformed or out-of-contract receipts are discarded.
 """
 
 from __future__ import annotations
@@ -21,8 +10,6 @@ import logging
 import os
 import re
 import shutil
-import sqlite3
-from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any
 
@@ -95,41 +82,6 @@ def _mark_recorded(latch: Path) -> None:
         pass
 
 
-def _today_start() -> str:
-    """Today's package ``period_start``, in the store's stamp format (``shared_metrics.store._isoformat``)."""
-    from .shared_metrics.store import _isoformat, _utc_now
-
-    return _isoformat(datetime.combine(_utc_now().date(), datetime.min.time(), tzinfo=UTC))
-
-
-def consented_day(home: Path) -> bool:
-    """Whether a row recorded now lands in a package the user agreed to: collection on, and either
-    sending off (it stays local) or a send consent window opened at or before today 00:00Z. The
-    sender's ``CONSENT_GATE_SQL`` passes a day's package only when ``period_start >= opened_at``, so a
-    row recorded on the opt-in day itself would sit in a package that is never sent."""
-    from hermes_cli.config import read_raw_config_readonly
-
-    from .shared_metrics_send_config import resolve_send_config
-
-    send = resolve_send_config(read_raw_config_readonly() or {})
-    if not send.enabled:
-        return False
-    if not send.send:
-        return True
-    from .shared_metrics import SharedMetricsStore
-
-    root = home / "telemetry" / "shared_metrics"
-    try:
-        with SharedMetricsStore(root / "metrics.sqlite3", root / "outbox")._connection() as connection:
-            row = connection.execute(
-                "SELECT 1 FROM send_consent_windows WHERE closed_at IS NULL AND opened_at <= ? LIMIT 1",
-                (_today_start(),),
-            ).fetchone()
-    except sqlite3.Error:  # a busy store: try again on a later start
-        return False
-    return row is not None
-
-
 def _claim_receipt(path: Path) -> Path | None:
     """Rename a receipt so exactly one reporter owns it. Unlike the process-marker claim it never
     reads the file first: an unparseable receipt is claimed too, so it can be deleted."""
@@ -154,7 +106,7 @@ def _stale(receipt: dict) -> bool:
 
 
 def report_pending_installs(home: Path) -> None:
-    """Record each receipt once, on a consented day (see the module docstring). Never raises."""
+    """Count each receipt once when local collection is enabled."""
     try:
         from agent import relay_runtime
 
@@ -169,7 +121,9 @@ def report_pending_installs(home: Path) -> None:
         # would latch and delete the receipt uncounted: leave everything for a start that records.
         if not relay_runtime.relay_instrumentation_enabled():
             return
-        reportable = consented_day(home)
+        from .relay_shared_metrics import enabled
+
+        reportable = enabled()
         for path in sorted(directory.iterdir()):
             if path.name.startswith(".") or ".json" not in path.name:
                 continue
@@ -188,7 +142,7 @@ def report_pending_installs(home: Path) -> None:
             if latch.exists():  # counted before; only the delete had failed
                 settle_claim(claimed, path, True)
                 continue
-            if not reportable:  # kept for the first start on a fully consented day
+            if not reportable:
                 settle_claim(claimed, path, False)
                 continue
             # The claim rename already keeps concurrent starts apart; a busy store keeps the receipt.
