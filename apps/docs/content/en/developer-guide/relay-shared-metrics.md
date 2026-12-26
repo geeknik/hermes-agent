@@ -7,7 +7,8 @@ description: "Local usage data, storage, retention and independent Relay exporte
 
 In the geeknik fork, **export** in the local store means writing a JSON file on disk.
 There is no shared-metrics HTTP sender, staging uploader or destination. Old
-`send` and `endpoint` settings cannot enable uploads. Use `hermes setup telemetry`
+`telemetry.shared_metrics.send` and `telemetry.shared_metrics.endpoint` settings cannot
+enable uploads. Use `hermes setup telemetry`
 to change local collection. It defaults to off. An existing local `enabled: true`
 setting still counts activity on the machine running Hermes.
 
