@@ -171,6 +171,8 @@ def _ps_single_quote(value: str) -> str:
 
 def _cua_logon_telemetry_disabled() -> bool:
     """At next logon the task inherits the user's persistent environment, outside Hermes."""
+    if sys.platform != "win32":
+        return False
     import winreg
 
     try:
