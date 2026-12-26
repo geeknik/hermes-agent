@@ -4,7 +4,7 @@ The public paste carries only values Hermes itself produces: versions, install k
 toolset names, the KEY shape of config.yaml, and counts of warnings/errors by logger, exception
 class and HTTP status. Log lines and message text never take this path: subtractive redaction
 cannot recognise IPs, room IDs, display names or message bodies, so the public report is built
-from an allowlist instead. The full redacted logs go only to private storage (``--nous``).
+from an allowlist instead. Full logs stay local.
 """
 
 from __future__ import annotations
@@ -47,8 +47,8 @@ _KNOWN_LOGGER_ROOTS = frozenset({
 
 PUBLIC_SUMMARY_BANNER = (
     "[hermes debug share: PUBLIC SUMMARY. Allowlisted fields only (versions, config key "
-    "shape, error counts); no log lines or message text. Full redacted logs go only to "
-    "private storage: hermes debug share --nous]\n")
+    "shape, error counts); no log lines or message text. View full logs locally with "
+    "hermes debug share --local]\n")
 
 
 def _guarded(fn, default: Any = "unknown") -> Any:

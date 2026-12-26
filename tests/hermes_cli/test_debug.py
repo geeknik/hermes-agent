@@ -354,7 +354,7 @@ class TestRunDebugShare:
         out = capsys.readouterr().out
         assert len(uploaded_content) == 1
         assert "paste.rs/paste1" in out and "Report" in out
-        assert "hermes debug share --nous" in out  # where full logs go instead
+        assert "hermes debug share --local" in out  # where full logs go instead
         summary = uploaded_content[0]
         assert "--- hermes debug summary ---" in summary
         assert "session started" not in summary and "connection lost" not in summary
@@ -552,7 +552,7 @@ class TestRunDebugShareRedaction:
     def test_public_paste_carries_the_summary_banner(
         self, hermes_home_with_secret, capsys
     ):
-        """The public paste says what it is: an allowlisted summary, full logs via --nous."""
+        """The public paste says what it is: an allowlisted summary, full logs via --local."""
         from hermes_cli.debug import run_debug_share
 
         args = MagicMock(lines=50, expire=7, local=False, nous=False, no_redact=False)
@@ -567,7 +567,7 @@ class TestRunDebugShareRedaction:
             run_debug_share(args)
 
         assert len(captured) == 1
-        assert "PUBLIC SUMMARY" in captured[0] and "--nous" in captured[0]
+        assert "PUBLIC SUMMARY" in captured[0] and "--local" in captured[0]
 
     def test_no_redact_flag_disables_redaction_and_banner_in_the_private_bundle(
         self, hermes_home_with_secret
@@ -962,91 +962,17 @@ class TestConcurrentDumpCapture:
         assert "OTHER-THREAD-NOISE" in capsys.readouterr().out
 
 
-class TestBuildNousBundle:
-    def test_envelope_shape_and_gzip(self, hermes_home):
-        import gzip
-        import json as _json
-
-        from hermes_cli.debug import build_nous_bundle
-
-        files = {"report": "hello", "agent.log": "log line"}
-        blob = build_nous_bundle(files, redact=True)
-
-        # It's gzip — magic bytes.
-        assert blob[:2] == b"\x1f\x8b"
-        envelope = _json.loads(gzip.decompress(blob).decode())
-        assert envelope["format"] == "hermes-debug-share/1"
-        assert envelope["redacted"] is True
-        assert envelope["files"] == files
-        assert "created" in envelope
-
-    def test_redacted_false_recorded(self):
-        import gzip
-        import json as _json
-
-        from hermes_cli.debug import build_nous_bundle
-
-        blob = build_nous_bundle({"report": "x"}, redact=False)
-        envelope = _json.loads(gzip.decompress(blob).decode())
-        assert envelope["redacted"] is False
-
-
 class TestRunDebugShareNous:
-    def _args(self, **over):
-        class _A:
-            lines = 50
-            expire = 7
-            local = False
-            nous = True
-            no_redact = False
-            yes = True
-
-        a = _A()
-        for k, v in over.items():
-            setattr(a, k, v)
-        return a
-
-    def test_nous_success_prints_view_url(self, hermes_home, capsys):
+    def test_old_nous_option_cannot_fall_back_to_public_or_collect(self, capsys):
         from hermes_cli.debug import run_debug_share
 
-        res = {
-            "id": "id-1",
-            "viewUrl": "https://support.example.com/diagnostics/id-1",
-            "expiresAt": "2026-06-20T00:00:00Z",
-        }
-        with patch("hermes_cli.dump.run_dump"), patch(
-            "hermes_cli.diagnostics_upload.share_to_nous", return_value=res
-        ) as share:
-            run_debug_share(self._args())
-
-        out = capsys.readouterr().out
-        assert "https://support.example.com/diagnostics/id-1" in out
-        assert "2026-06-20T00:00:00Z" in out
-        # The blob passed to share_to_nous must be gzip bytes.
-        blob = share.call_args[0][0]
-        assert isinstance(blob, (bytes, bytearray)) and blob[:2] == b"\x1f\x8b"
-
-    def test_nous_failure_suggests_local(self, hermes_home, capsys):
-        from hermes_cli.debug import run_debug_share
-
-        with patch("hermes_cli.dump.run_dump"), patch(
-            "hermes_cli.diagnostics_upload.share_to_nous",
-            side_effect=RuntimeError("service down"),
-        ):
-            with pytest.raises(SystemExit) as exc:
-                run_debug_share(self._args())
-        assert exc.value.code == 1
-        err = capsys.readouterr().err
-        assert "--local" in err
-
-    def test_nous_does_not_touch_pastebin(self, hermes_home):
-        from hermes_cli.debug import run_debug_share
-
-        res = {"id": "id-1", "viewUrl": "https://v"}
-        with patch("hermes_cli.dump.run_dump"), patch(
-            "hermes_cli.diagnostics_upload.share_to_nous", return_value=res
-        ), patch("hermes_cli.debug.upload_to_pastebin") as paste:
-            run_debug_share(self._args())
+        args = MagicMock(nous=True, local=False, yes=True, no_redact=True)
+        with patch("hermes_cli.debug.collect_share_bundle") as collect, patch("hermes_cli.debug.upload_to_pastebin") as paste:
+            with pytest.raises(SystemExit) as error:
+                run_debug_share(args)
+        assert error.value.code != 0
+        assert "--local" in capsys.readouterr().err
+        collect.assert_not_called()
         paste.assert_not_called()
 
 
@@ -1082,11 +1008,9 @@ class TestDebugSlashCommand:
     def test_without_upload_word_prints_notice_and_uploads_nothing(self, cmd, capsys):
         """The privacy notice must precede any upload: no ``upload`` word, no network (#94876)."""
         with patch("hermes_cli.debug.upload_to_pastebin") as paste, \
-             patch("hermes_cli.diagnostics_upload.share_to_nous") as nous, \
              patch("hermes_cli.debug.collect_share_bundle") as collect:
             self._handler()(cmd)
         paste.assert_not_called()
-        nous.assert_not_called()
         collect.assert_not_called()
         out = capsys.readouterr().out
         assert "⚠️" in out and "upload" in out
@@ -1125,8 +1049,9 @@ class TestDebugSlashCommand:
         assert "stay public for 1 day(s)" in output
 
     def test_word_parsing_is_case_insensitive(self):
-        c = self._captured("/debug NOUS Upload")
-        assert c["nous"] is True and c["yes"] is True
+        with patch("hermes_cli.debug.run_debug_share") as run:
+            self._handler()("/debug NOUS Upload")
+        run.assert_not_called()
 
     def test_local_needs_no_upload_word(self):
         c = self._captured("/debug local")

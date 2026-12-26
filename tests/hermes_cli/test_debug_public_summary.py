@@ -3,11 +3,9 @@
 Subtractive redaction scrubs credentials but not IPs, room IDs, display names or message bodies,
 so every surface that publishes to the public paste (``hermes debug share``, the ``/debug`` gateway
 command, the dashboard ``POST /api/ops/debug-share``) must upload no log line text at all. The
-private ``--nous`` bundle still carries the redacted tails.
+local bundle still carries the redacted tails.
 """
 
-import gzip
-import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -133,20 +131,15 @@ async def test_gateway_debug_uploads_only_the_summary(pii_home):
     assert "RateLimitError" in uploaded[0]
 
 
-def test_nous_share_still_carries_redacted_log_tails(pii_home):
+def test_local_share_still_carries_redacted_log_tails(pii_home, capsys):
     from hermes_cli.debug import run_debug_share
 
-    with patch("hermes_cli.diagnostics_upload.share_to_nous",
-               return_value={"id": "x", "viewUrl": "https://v"}) as share, \
-            patch("hermes_cli.debug.upload_to_pastebin") as paste, \
-            patch("hermes_cli.debug._sweep_expired_pastes", return_value=(0, 0)):
-        run_debug_share(SimpleNamespace(lines=200, expire=1, local=False, nous=True,
+    with patch("hermes_cli.debug.upload_to_pastebin") as paste:
+        run_debug_share(SimpleNamespace(lines=200, expire=1, local=True, nous=False,
                                         yes=True, no_redact=False))
 
     paste.assert_not_called()
-    envelope = json.loads(gzip.decompress(share.call_args[0][0]))
-    assert _MESSAGE in envelope["files"]["agent.log"]
-    assert _MESSAGE in envelope["files"]["report"]
+    assert _MESSAGE in capsys.readouterr().out
 
 
 def test_lines_bounds_the_scanned_tail(tmp_path, monkeypatch):
