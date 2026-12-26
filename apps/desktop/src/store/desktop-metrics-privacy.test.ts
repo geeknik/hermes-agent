@@ -1,20 +1,25 @@
 // @vitest-environment jsdom
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 
-import { $apiRequestScope } from '@/api/client'
-
-import { CONNECTION_METRICS_KEY } from './desktop-connection-metrics'
-import {
-  $desktopMetricsGate,
-  bindDesktopMetrics,
-  captureDesktopMetricsGate,
-  DESKTOP_METRICS_STATE_KEY,
-  disableDesktopMetrics,
-  recordFeatureUse,
-  tickDesktopMetrics
-} from './desktop-metrics'
+afterEach(() => {
+  window.localStorage.removeItem('theme')
+  vi.resetModules()
+})
 
 it('discards queued reports and refuses collection after switching to a remote profile', async () => {
+  // The renderer restriction is permanent. Give this test its own renderer in shared Vitest workers.
+  vi.resetModules()
+  const { $apiRequestScope } = await import('@/api/client')
+  const { CONNECTION_METRICS_KEY } = await import('./desktop-connection-metrics')
+  const {
+    $desktopMetricsGate,
+    bindDesktopMetrics,
+    captureDesktopMetricsGate,
+    DESKTOP_METRICS_STATE_KEY,
+    disableDesktopMetrics,
+    recordFeatureUse,
+    tickDesktopMetrics
+  } = await import('./desktop-metrics')
   const storage = window.localStorage
   const request = vi.fn()
   const oldReport = `${DESKTOP_METRICS_STATE_KEY}:previous:frames:report:day`

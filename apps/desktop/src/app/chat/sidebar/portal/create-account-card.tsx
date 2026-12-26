@@ -8,8 +8,7 @@ import { $signUpRequired, startSignUp } from '@/store/visitor-access'
 
 /**
  * "Create an Account" at the foot of the chat sidebar (Figma 18695:18439), for as long as sign up is
- * required: the whole card is the way to sign up. It takes the foot before anything else that offers
- * itself there (the usage-stats card waits for it).
+ * required. Clicking anywhere on the card starts sign-up.
  */
 export function CreateAccountCard() {
   const copy = useFirstTimeCopy().account

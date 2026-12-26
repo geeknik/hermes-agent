@@ -45,7 +45,6 @@ import { $renameSplashReopenable, reopenRenameSplash } from '@/store/rename-spla
 import { $connection, $gatewayState } from '@/store/session'
 import { $updateSignal } from '@/store/update-signal'
 import { $backendUpdateApply, $updateOverlayOpen, openUpdateOverlayFor, startActiveUpdate } from '@/store/updates'
-import { $usageStatsOfferPlace, clearUsageStatsOffer, openUsageStatsDetails } from '@/store/usage-stats-offer'
 import { $signUpRequired, startSignUp } from '@/store/visitor-access'
 
 import { openMachinesSettings } from '../redesign/portal-update-row'
@@ -59,7 +58,6 @@ import { useBillingApi } from '../settings/billing/api'
 import { useDiscoveryCopy } from './discovery-copy'
 import { useFirstTimeCopy } from './first-time-copy'
 import { MOBILE_APP_DOWNLOAD_URL, type TrayCardQr, TrayQrAttachment } from './tray-qr'
-import { useUsageStatsCopy } from './usage-stats-copy'
 
 export interface TrayCardProps {
   /** Closes the tray: call it before an action that takes the person somewhere else. */
@@ -507,39 +505,6 @@ function CheckInCard({ close, unseen }: TrayCardProps) {
   )
 }
 
-/** The usage-stats question the sidebar card put away (store/usage-stats-offer.ts): listed until it
- *  is answered or cleared, news once. Review opens the short dialog, which can answer it. */
-const $usageStatsItem = computed($usageStatsOfferPlace, place => (place === 'tray' ? { news: 'v1' } : null))
-
-function UsageStatsCard({ close, dismiss, unseen }: TrayCardProps) {
-  const copy = useUsageStatsCopy().tray
-
-  return (
-    <TrayCard
-      data={{
-        category: 'feedback',
-        cta: {
-          label: copy.action,
-          run: () => {
-            close()
-            openUsageStatsDetails()
-          }
-        },
-        dismiss: {
-          label: copy.clear,
-          run: () => {
-            dismiss()
-            clearUsageStatsOffer()
-          }
-        },
-        headline: copy.title,
-        summary: copy.description
-      }}
-      unseen={unseen}
-    />
-  )
-}
-
 /** An optional free-tier notice the backend attached to its status read (Figma 666:1406 §4.1,
  *  4.2d, 4.4): a Cloud Agent card whose recovery action stays loud for as long as the condition is
  *  live. The row is news while the notice is active; its × records the notice as dismissed
@@ -764,7 +729,6 @@ export const TRAY_ITEMS: readonly TrayItemDefinition[] = [
   { Card: RoutineResultCard, $state: $routineResultItem, id: 'routine-result', section: 'from-hermes' },
   { Card: AppUpdateCard, $state: $pendingUpdate, id: 'app-update', section: 'app-updates' },
   { Card: BackendUpdateWaitCard, $state: $backendUpdateWaitItem, id: 'backend-update-wait', section: 'app-updates' },
-  { Card: UsageStatsCard, $state: $usageStatsItem, id: 'usage-stats', section: 'from-hermes' },
   { Card: FreePlanNoticeCard, $state: $freeTierNoticeItem, id: 'free-tier-notice', section: 'from-hermes' },
   {
     Card: NewVersionCard,
