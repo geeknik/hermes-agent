@@ -513,60 +513,15 @@ def setup_tools(config: dict, first_install: bool = False):
 # ── Shared Metrics ──
 
 
-_SEND_CONSENT_EXPLAINER = (
-    "", "Sharing uploads each daily package to the Nous telemetry",
-    "service. Packages carry your profile-scoped install ID, a",
-    "stable random UUID that identifies this profile across days",
-    "(it contains no personal information and is reset by deleting",
-    "the shared-metrics directory). Only packages whose entire",
-    "collection period falls inside a recorded consent window are",
-    "ever sent. Apart from the fresh-install note (noted on this",
-    "machine and counted only once you opt in), data from before",
-    "you opt in is never sent. Sharing can be turned off again at",
-    "any time.",
-)
-
-
 def setup_telemetry(config: dict):
-    """Turn shared metrics on (collect and send to Nous) or off: one answer sets both keys."""
-    print_header("Shared Metrics")
-    _info("Shared metrics contain only bounded counters: activity, session length,",
-          "outcomes, error classes (with a fixed-list reason when a memory write or",
-          "context compression is refused, fails or is skipped), task interruptions,",
-          "install triggers, metrics delivery status, model routes (including Welcome",
-          "or Portal), retries, fallbacks and",
-          "token totals, built-in tool, command and catalog names, bucketed setup",
-          "counts, update and install results and timing (with a fixed-list reason",
-          "and the stage when one fails; a fresh install is noted on this machine and",
-          "counted only once you opt in), crashes,",
-          "startup and reply speed, messaging-platform health, Desktop machine",
-          "connections by type, how they sign in and start up, and whether",
-          "connecting works, daily Desktop layout (classic or redesigned interface,",
-          "saved sidebar style, interface density and session list density, including",
-          "defaults), how Hermes gets used",
-          "(agent accuracy and efficiency, active time per surface, which features and",
-          "settings are used or switched off, provider setup outcomes), which half of a",
-          "feature test this machine is in (a new install that shares may get a new",
-          "feature later than others), and coarse",
-          "machine facts (RAM range, GPU type, version age and channel, updates behind,",
-          "local model server yes/no), and which settings differ from their defaults, by",
-          "name (for an on/off setting the name shows which way it is set, and a setting",
-          "left at a value an older Hermes shipped is marked as such). Never prompts,",
-          "files, paths, error text or any other setting value.")
-    _info(*_SEND_CONSENT_EXPLAINER)
-    # The answer is written to config.yaml here, not by the caller's later save: that save strips
-    # values equal to the defaults, so a "no" would vanish and every surface would ask again.
-    from hermes_cli.observability.shared_metrics_consent import save_consent
+    """Manage local counters without offering a network destination."""
+    from hermes_cli.observability.shared_metrics_consent import consent_state, save_consent
 
-    shared_metrics = _sub_dict(_sub_dict(config, "telemetry"), "shared_metrics")
-    sharing = shared_metrics.get("enabled") is True and shared_metrics.get("send") is True
-    # One answer for both keys: off also withdraws send consent and stops collection.
-    share = prompt_yes_no("Send shared metrics to Nous?", default=sharing)
-    save_consent(share, share, config)
-    if share:
-        print_success("Shared metrics sent to Nous once a day.")
-    else:
-        print_info("Shared metrics off.")
+    print_header("Local usage counters")
+    print_info("Counters stay in this profile. This fork does not upload usage reports.")
+    enabled = prompt_yes_no("Keep local usage counters on this machine?", default=consent_state(config)["enabled"])
+    save_consent(enabled, False, config)
+    print_info("Local counters on." if enabled else "Local counters off.")
 
 
 def _record_send_consent_change(*, enabled: bool) -> None:
@@ -603,7 +558,7 @@ SETUP_SECTIONS = [
     ("terminal", "Terminal Backend", setup_terminal_backend),
     ("gateway", "Messaging Platforms (Gateway)", setup_gateway),
     ("tools", "Tools", setup_tools),
-    ("telemetry", "Shared Metrics", setup_telemetry),
+    ("telemetry", "Local usage counters", setup_telemetry),
     ("agent", "Agent Settings", setup_agent_settings),
 ]
 
@@ -773,11 +728,7 @@ def _run_setup_wizard_impl(args):
 
 
 def _record_setup_completed(config: dict) -> None:
-    """Count a wizard run that finished. Every setup flow ends here, so the one-time
-    shared-metrics offer runs first: a user who opts in now is counted; the API checks enablement."""
-    from hermes_cli.observability.shared_metrics_consent import offer_consent_if_undecided
-
-    offer_consent_if_undecided(config)
+    """Count completed setup locally when enabled."""
     from hermes_cli.observability.shared_metrics_events import record_setup_completed
     model = config.get("model")
     record_setup_completed(surface="cli", provider=model.get("provider") if isinstance(model, dict) else None)

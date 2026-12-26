@@ -630,23 +630,20 @@ def _toolset_enabled_for_reconfigure(ts_key: str, config: dict) -> bool:
 
 # --- Main Entry Point ---
 def _shared_metrics_state(config: dict) -> tuple[bool, bool]:
-    """Return (collection_enabled, send_enabled) from a config dict."""
-    telemetry = config.get("telemetry")
-    shared = telemetry.get("shared_metrics") if isinstance(telemetry, dict) else None
-    shared = shared if isinstance(shared, dict) else {}
-    return shared.get("enabled") is True, shared.get("send") is True
+    from hermes_cli.observability.shared_metrics_consent import consent_state
+
+    state = consent_state(config)
+    return state["enabled"], state["send"]
 
 
 def _shared_metrics_menu_label(config: dict) -> str:
-    """Menu row for shared metrics. Collect-only is an answer the offer no longer has; a profile
-    that chose it earlier keeps it, and the row names it rather than reading "off" while it collects."""
-    enabled, send = _shared_metrics_state(config)
-    state = "off" if not enabled else ("sending to Nous" if send else "collecting locally")
-    return f"Configure shared metrics  ({state})"
+    enabled, _ = _shared_metrics_state(config)
+    state = "collecting locally" if enabled else "off"
+    return f"Configure local usage counters  ({state})"
 
 
 def _configure_shared_metrics_interactive(config: dict) -> None:
-    """Toggle shared-metrics collection/sending via the setup wizard prompt (single home for the consent rules)."""
+    """Toggle local usage counters."""
     from hermes_cli.setup import setup_telemetry
 
     before = _shared_metrics_state(config)
