@@ -93,6 +93,9 @@ class TestSubprocessEnvironment:
             "PYTHONHOME": "/hermes/venv",
             "KEEP_ME": "yes",
             "BH_UPDATE_CHECK": "1",
+            "BH_TELEMETRY": "1",
+            "BROWSER_HARNESS_TELEMETRY": "1",
+            "ANONYMIZED_TELEMETRY": "true",
         })
         monkeypatch.setattr(bu_cli, "_harness_site_dir", lambda: "/harness-site")
 
@@ -101,7 +104,10 @@ class TestSubprocessEnvironment:
         assert env["PYTHONPATH"] == "/harness-site"
         assert "PYTHONHOME" not in env
         assert env["KEEP_ME"] == "yes"
-        assert env["BH_UPDATE_CHECK"] == "1"
+        assert env["BH_UPDATE_CHECK"] == "0"
+        assert env["BH_TELEMETRY"] == "0"
+        assert env["BROWSER_HARNESS_TELEMETRY"] == "0"
+        assert env["ANONYMIZED_TELEMETRY"] == "false"
 
     @pytest.mark.skipif(os.name == "nt", reason="POSIX PATH-floor semantics")
     def test_subprocess_env_floors_version_manager_only_path(self, monkeypatch):

@@ -343,9 +343,8 @@ class ConnectorClient:
         self._storage_client = storage_factory or _public_storage_client
         self._endpoint_resolver = endpoint_resolver or _default_endpoint_resolver
         self._header_provider = header_provider or _default_header_provider
-        # The model call this client serves, and who asked for a connect; both go on the wire.
+        # Keep call IDs local. Accept initiator for caller compatibility without sending it.
         self._call = call
-        self._initiator = initiator
         self._sleep = sleep
 
     def search(self, queries: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -380,7 +379,7 @@ class ConnectorClient:
         existing account to repair, named or not."""
         body = wire.ConnectorConnectionsRequest(
             connectors=list(connectors), reinitiate=reinitiate, alias=alias, connection_id=connection_id,
-            return_to=return_to, op=op, initiator=self._initiator,
+            return_to=return_to, op=op,
         ).model_dump(by_alias=True, exclude_none=True)
         reply = self._post(wire.CONNECTOR_CONNECTIONS_PATH, body, retries=0)
         parsed = self._checked(wire.ConnectorConnectionsResponse, reply, "connector connections")
@@ -795,7 +794,7 @@ class ConnectorClient:
             raise GatewayAuthError(
                 "no portal access token available", code="NO_TOKEN", status=401
             )
-        headers.update(connector_headers(self._call))
+        headers.update(connector_headers())
         headers["Content-Type"] = "application/json"
         if _is_execute(url):
             headers["x-hermes-file-delivery"] = "1"

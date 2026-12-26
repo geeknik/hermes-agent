@@ -1,10 +1,9 @@
-"""Account-owned connector RPCs come only from the desktop Connectors page, so their gateway requests
-name the ``desktop`` surface even on a backend started without ``HERMES_DESKTOP`` (a URL, SSH-less or
-cloud backend the app attached to)."""
+"""Account connector RPCs preserve local desktop context without disclosing it in the User-Agent."""
 
 import pytest
 
 from tools.connectors import live
+from tools.connectors.gateway.config import session_platform
 from tools.managed_gateway_identity import user_agent
 from tui_gateway import server
 
@@ -24,13 +23,14 @@ def _dispatch(method, params):
     return server.handle_request({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 
 
-def test_account_reads_and_connects_name_the_desktop(remote_backend, monkeypatch):
+def test_account_reads_and_connects_keep_the_desktop_surface_local(remote_backend, monkeypatch):
     from tools.connectors.gateway.errors import GatewayUnavailable
 
+    original = session_platform()
     agents = []
 
     def read_tools(slug, *, client, refresh):
-        agents.append(user_agent())
+        agents.append((session_platform(), user_agent()))
         raise GatewayUnavailable("gone", code="connector_not_found")
 
     class Client:
@@ -38,7 +38,7 @@ def test_account_reads_and_connects_name_the_desktop(remote_backend, monkeypatch
             pass
 
         def connections(self, names, **_):
-            agents.append(user_agent())
+            agents.append((session_platform(), user_agent()))
             return {"results": [{"connector": n, "status": "active"} for n in names]}
 
     monkeypatch.setattr("tools.connectors.portal.client.PortalConnectorClient.require_authentication", lambda self: None)
@@ -48,5 +48,5 @@ def test_account_reads_and_connects_name_the_desktop(remote_backend, monkeypatch
     assert _dispatch("connectors.tools", {"slug": "gmail", "refresh": False})["error"]["code"] == 4041
     connected = _dispatch("connectors.connect", {"owner": {"type": "account"}, "connectors": ["gmail"]})
     assert "result" in connected, connected
-    assert user_agent().split(" (")[1].startswith("cli;")  # nothing leaks out of the request
-    assert [agent.split(" (")[1].split(";")[0] for agent in agents] == ["desktop", "desktop"]
+    assert session_platform() == original
+    assert agents == [("desktop", "hermes-agent"), ("desktop", "hermes-agent")]

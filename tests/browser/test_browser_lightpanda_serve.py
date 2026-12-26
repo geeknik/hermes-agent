@@ -105,7 +105,9 @@ class TestLaunch:
         monkeypatch.setattr(lp, "find_lightpanda_binary", lambda: "/opt/lightpanda")
         monkeypatch.setattr(lp, "_pick_free_loopback_port", lambda: 43111)
         monkeypatch.setattr(lp, "_cdp_ready", lambda url: ready)
-        monkeypatch.setattr(lp, "_browser_env", lambda: {"PATH": "/usr/bin"})
+        monkeypatch.setattr("browser.session.build_browser_env", lambda: {
+            "PATH": "/usr/bin", "LIGHTPANDA_DISABLE_TELEMETRY": "false",
+        })
         monkeypatch.setattr(lp.subprocess, "Popen", fake_popen)
         server, err = lp.launch_lightpanda("lp_test", **kw)
         return server, err, calls
@@ -129,7 +131,7 @@ class TestLaunch:
         assert kw["stdin"] is subprocess.DEVNULL
         assert kw["stdout"] is subprocess.DEVNULL
         assert hasattr(kw["stderr"], "write")  # a log file, never a pipe
-        assert kw["env"] == {"PATH": "/usr/bin"}
+        assert kw["env"] == {"PATH": "/usr/bin", "LIGHTPANDA_DISABLE_TELEMETRY": "true"}
         if os.name != "nt":
             assert kw["start_new_session"] is True
         assert server.cdp_url == "http://127.0.0.1:43111"
@@ -166,6 +168,7 @@ class TestLaunch:
         runs = []
 
         def fake_run(argv, **kwargs):
+            assert kwargs["env"]["LIGHTPANDA_DISABLE_TELEMETRY"] == "true"
             runs.append(argv)
             return subprocess.CompletedProcess(
                 argv, returncode=0,

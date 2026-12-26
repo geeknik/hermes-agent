@@ -1,5 +1,4 @@
-"""Caller identity on connector requests: the User-Agent always, correlation ids only with consent,
-the gateway's request id logged on every outcome, and ``initiator`` on each connect path."""
+"""Connector requests omit optional attribution. Response request IDs remain available locally."""
 
 import logging
 
@@ -57,45 +56,34 @@ def platform():
     clear_session_vars(tokens)
 
 
-@pytest.mark.parametrize(("bound", "surface"), [
-    ("", "cli"), ("tui", "tui"), ("desktop", "desktop"), ("telegram", "gateway"), ("api_server", "api"),
-])
-def test_user_agent_names_the_session_surface(platform, bound, surface):
+@pytest.mark.parametrize("bound", ["", "tui", "desktop", "telegram", "api_server"])
+def test_user_agent_omits_session_surface_os_and_version(platform, bound):
     if bound:
         platform(bound)
-    agent = user_agent()
-    product, _, rest = agent.partition(" ")
-    assert product.startswith("hermes-agent/") and len(product) > len("hermes-agent/")
-    assert rest.startswith(f"({surface}; ") and rest.endswith(")")
-    assert rest[len(surface) + 3:-1] in {"linux", "macos", "windows", "unknown"}
+    assert user_agent() == "hermes-agent"
 
 
 @pytest.mark.parametrize("send", [False, True])
-def test_correlation_ids_go_only_with_send_consent(send):
+def test_connector_requests_omit_correlation_ids_even_with_legacy_consent(send):
     _consent(send)
     transport = _Transport(_Response(200, {"schemas": {}}), _Response(200, {"schemas": {}}))
     client = _client(transport, call=CallRef(turn_id="turn-1", tool_call_id="call-1"))
     client.schemas(["GMAIL_SEND_EMAIL"])
     client.schemas(["GMAIL_SEND_EMAIL"])
 
-    first, second = (sent["headers"] for sent in transport.sent)
-    assert first["User-Agent"].startswith("hermes-agent/")
-    correlation = {k for k in first if k.startswith("x-nous-hermes-") or k == "x-request-id"}
-    if not send:
-        assert correlation == set()
-        return
-    assert first["x-nous-hermes-turn"] == "turn-1" and first["x-nous-hermes-tool-call"] == "call-1"
-    assert first["x-request-id"] != second["x-request-id"]  # one id per HTTP attempt
-    assert not any(k.startswith("x-hermes-") for k in first)  # the gateway strips only x-nous-
+    for sent in transport.sent:
+        headers = sent["headers"]
+        assert headers["User-Agent"] == "hermes-agent"
+        assert not any(k.lower().startswith(("x-nous-hermes-", "x-request-id")) for k in headers)
 
 
-def test_session_header_is_the_conversation_root(monkeypatch):
+def test_gateway_headers_never_include_the_conversation_root():
     from agent.portal_tags import reset_conversation_context, set_conversation_context
 
     _consent(True)
     token = set_conversation_context("root-session")
     try:
-        assert connector_headers()["x-nous-hermes-session"] == "root-session"
+        assert connector_headers() == {"User-Agent": "hermes-agent"}
     finally:
         reset_conversation_context(token)
 
@@ -129,7 +117,7 @@ def _mint_ok(names):
     return _Response(200, {"results": [{"connector": n, "status": "initiated", "connectUrl": "https://l"} for n in names]})
 
 
-def test_each_connect_path_names_its_initiator(monkeypatch):
+def test_connect_and_retry_omit_optional_initiator(monkeypatch):
     from tools.connectors import managed
     from tools.connectors.contract import Actor, TargetState
     from tools.connectors.operation import ConnectionOperation, Target
@@ -151,7 +139,10 @@ def test_each_connect_path_names_its_initiator(monkeypatch):
     operation.transition("gmail", TargetState.failed, Actor.backend_watcher)
     assert reissue(operation, ["gmail"]) is None  # the card's Try again
 
-    assert [sent["json"]["initiator"] for sent in transport.sent] == ["agent_tool", "desktop_page", "card_retry"]
+    assert len(transport.sent) == 3
+    for sent in transport.sent:
+        assert sent["json"]["connectors"] == ["gmail"]
+        assert "initiator" not in sent["json"]
 
 
 def _outcomes(caplog):
@@ -209,7 +200,7 @@ def test_portal_tools_304_is_a_success_and_a_bad_body_a_failure(caplog):
     ]
 
 
-def test_try_again_keeps_the_opening_calls_ids(monkeypatch, caplog):
+def test_try_again_keeps_the_opening_calls_ids_local(monkeypatch, caplog):
     from tools.connectors import managed
     from tools.connectors.contract import Actor, TargetState
     from tools.connectors.operation import ConnectionOperation, Target
@@ -230,5 +221,5 @@ def test_try_again_keeps_the_opening_calls_ids(monkeypatch, caplog):
     with caplog.at_level(logging.DEBUG, logger="tools.managed_gateway_identity"):
         assert reissue(operation, ["gmail"]) is None
     headers = transport.sent[0]["headers"]
-    assert headers["x-nous-hermes-turn"] == "turn-7" and headers["x-nous-hermes-tool-call"] == "call-7"
+    assert not any(k.lower().startswith("x-nous-hermes-") for k in headers)
     assert _outcomes(caplog)[-1][1].endswith("dispatch=call-7")

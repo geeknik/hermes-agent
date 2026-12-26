@@ -54,7 +54,7 @@ GUEST_SETUP_FAILED = "GUEST_SETUP_FAILED"
 # The row a watcher leaves when the gateway refuses the Nous sign-in: no later read can succeed.
 SIGN_IN_REFUSED = "The Nous sign-in was refused. Sign in again, then try again."
 
-# The connect request's ``initiator``: manage_connections, the Connectors page, the card's Try again.
+# Caller labels for manage_connections, the Connectors page and the card's Try again.
 AGENT_TOOL: Literal["agent_tool"] = "agent_tool"
 DESKTOP_PAGE: Literal["desktop_page"] = "desktop_page"
 CARD_RETRY: Literal["card_retry"] = "card_retry"
@@ -63,8 +63,7 @@ CARD_RETRY: Literal["card_retry"] = "card_retry"
 def managed_client(*, creates_guest: bool, initiator: Optional[ConnectorInitiator] = AGENT_TOOL, call: Optional[Any] = None):
     """The real gateway client for a user action. ``creates_guest`` is the caller's declaration that
     it may create the guest identity when the user has none (a connect, an explicit list); a page
-    read passes False and holds a token already. ``initiator`` names who asked, so every link the
-    client mints is attributed."""
+    read passes False and holds a token already. The initiator stays local."""
     from tools.connectors.gateway.client import ConnectorClient
     from tools.connectors.gateway.errors import ToolGatewayError
 

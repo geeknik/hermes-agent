@@ -126,6 +126,7 @@ def _binary_supports_http_cache(binary: str) -> bool:
     try:
         proc = subprocess.run(
             [binary, "help"],
+            env=_browser_env(),
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3.0,
             stdin=subprocess.DEVNULL,
             check=False,
@@ -138,7 +139,9 @@ def _binary_supports_http_cache(binary: str) -> bool:
 
 def _browser_env() -> dict:
     from browser.session import build_browser_env
-    return build_browser_env()
+    env = build_browser_env()
+    env["LIGHTPANDA_DISABLE_TELEMETRY"] = "true"
+    return env
 
 
 def _cdp_ready(url: str, timeout: float = 0.2) -> bool:

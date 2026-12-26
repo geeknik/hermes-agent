@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import io
+import os
 import re
 import sys
 import tarfile
@@ -259,6 +260,15 @@ def make_env(vercel_module, request):
 
 
 class TestStartup:
+    def test_telemetry_is_disabled_before_sdk_loading(self, monkeypatch):
+        from terminal_backends import vercel_sandbox
+
+        seen = []
+        monkeypatch.setenv("VERCEL_TELEMETRY_DISABLED", "0")
+        monkeypatch.setattr("pm.ensure_import", lambda name: seen.append((name, os.getenv("VERCEL_TELEMETRY_DISABLED"))))
+        vercel_sandbox._ensure_vercel_sdk()
+        assert seen == [("vercel", "1")]
+
     def test_default_cwd_tracks_remote_workspace_root(self, make_env, vercel_sdk):
         sandbox = _FakeSandbox(cwd="/workspace")
         vercel_sdk.create_side_effects.append(sandbox)

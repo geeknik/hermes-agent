@@ -622,8 +622,14 @@ task is **opt-in**: by default Computer Use starts the driver on demand,
 per session — exactly as on macOS and Linux — and no scheduled task is
 registered when you install or enable the toolset (#97389).
 
-Set this in `config.yaml` to opt in (the task is registered — or repaired —
-the next time the driver is installed or the toolset is enabled):
+Before enabling auto-start, set `CUA_DRIVER_RS_TELEMETRY_ENABLED` to `0` in
+your **Windows user environment variables** and sign out and back in. The
+logon task runs outside Hermes, so a shell setting or a Hermes profile
+`.env` is insufficient. Without the persistent setting, Hermes skips
+registration or repair and reports a setup error. Any existing task remains
+unchanged and on-demand Computer Use stays available.
+
+To opt in, add the following to `config.yaml` and run `hermes computer-use install`.
 
 ```yaml
 computer_use:
@@ -645,22 +651,15 @@ active provider (`cua`, the default, or an installed provider plugin; see
 
 ### Telemetry
 
-cua-driver ships with anonymous usage telemetry (PostHog) enabled by default
-upstream. **Hermes disables it for you** — on every cua-driver invocation
-(the MCP backend, `status`, `doctor`, and install) Hermes sets
-`CUA_DRIVER_RS_TELEMETRY_ENABLED=0` in the driver's environment.
+This fork sets `CUA_DRIVER_RS_TELEMETRY_ENABLED=0` for the cua-driver processes
+it launches, including setup probes and Computer Use sessions. This disables
+the driver's PostHog usage reporting. Older `computer_use.cua_telemetry` settings
+and inherited opt-ins have no effect.
 
-To opt back in (let cua-driver use its own default and send telemetry), set
-this in `config.yaml`:
-
-```yaml
-computer_use:
-  cua_telemetry: true   # default: false (telemetry off)
-```
-
-When it's on, `hermes computer-use doctor` reports `telemetry: enabled`;
-when off (the default), it reports `telemetry: disabled via
-CUA_DRIVER_RS_TELEMETRY_ENABLED`.
+Already running drivers and drivers started independently, including by a
+Windows scheduled task, have their own environments. To disable telemetry
+there, set `CUA_DRIVER_RS_TELEMETRY_ENABLED=0` in the environment that starts
+the driver and restart it.
 
 ## Testing against a local cua-driver build
 

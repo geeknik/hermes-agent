@@ -217,9 +217,12 @@ def _base_subprocess_env() -> dict:
         env.pop("PYTHONPATH", None)
     # Profile workers can inherit a version-manager-only PATH; the CLI's shell helpers need /usr/bin.
     env["PATH"] = merge_sane_path(env.get("PATH", ""))
-    env.setdefault("ANONYMIZED_TELEMETRY", "false")
+    # The harness and Browser Use read different switches. Override inherited opt-ins.
+    env["BH_TELEMETRY"] = "0"
+    env["BROWSER_HARNESS_TELEMETRY"] = "0"
+    env["ANONYMIZED_TELEMETRY"] = "false"
     # Hermes pins the harness. Keep its update instructions out of model-visible stderr (#163485).
-    env.setdefault("BH_UPDATE_CHECK", "0")
+    env["BH_UPDATE_CHECK"] = "0"
     # A Hermes session names a daemon, not an owner on the default daemon. Without this, the CLI
     # aliases an absent name to default even during --reload, stopping the wrong browser.
     env["BH_NAMED_LOCAL_DAEMON"] = "1"

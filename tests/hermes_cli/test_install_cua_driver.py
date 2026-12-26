@@ -70,6 +70,22 @@ def test_broken_override_never_acquires_standard_driver(tmp_path, monkeypatch, u
         assert not cua.install_cua_driver(upgrade=upgrade)
 
 
+def test_logon_task_verifier_recognizes_pinned_conhost_action_only_for_selected_driver():
+    from hermes_cli.tools_config_cua import _cua_task_targets_driver
+
+    binary = r"C:\User's driver & tools\cua-driver.exe"
+    conhost = r"C:\Windows\System32\conhost.exe"
+    xml = ('<?xml version="1.0" encoding="UTF-16"?>'
+           '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">'
+           f'<Actions><Exec><Command>{conhost}</Command>'
+           f'<Arguments>--headless "{escape(binary)}" serve</Arguments></Exec></Actions></Task>')
+    data = xml.encode("utf-16")
+    assert _cua_task_targets_driver(data, binary, conhost)
+    assert not _cua_task_targets_driver(data, r"C:\old\cua-driver.exe", conhost)
+    assert not _cua_task_targets_driver(data, binary, r"C:\other\conhost.exe")
+    assert not _cua_task_targets_driver(xml.replace(" serve", " serve --extra").encode("utf-16"), binary, conhost)
+
+
 @pytest.mark.platforms("windows")
 @pytest.mark.parametrize("old_target", [False, True])
 def test_autostart_uses_selected_binary_and_verifies_registration(tmp_path, monkeypatch, old_target):
@@ -96,6 +112,7 @@ def test_autostart_uses_selected_binary_and_verifies_registration(tmp_path, monk
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(cua, "_cua_autostart_opt_in", lambda: True)
+    monkeypatch.setattr(cua, "_cua_logon_telemetry_disabled", lambda: True)
     monkeypatch.setattr(cua.subprocess, "run", run)
     monkeypatch.setattr(cua.shutil, "which", lambda command: command)
     assert cua._repair_cua_driver_autostart_windows(binary, verbose=False)
@@ -108,10 +125,23 @@ def test_autostart_does_not_claim_success_without_registered_task(monkeypatch):
     from hermes_cli import tools_config_cua as cua
 
     monkeypatch.setattr(cua, "_cua_autostart_opt_in", lambda: True)
+    monkeypatch.setattr(cua, "_cua_logon_telemetry_disabled", lambda: True)
     monkeypatch.setattr(cua, "_cua_driver_autostart_registered_windows", lambda binary=None: False)
     monkeypatch.setattr(cua.shutil, "which", lambda command: command)
     monkeypatch.setattr(cua, "_run_text", lambda *a, **kw: SimpleNamespace(returncode=0))
     assert not cua._repair_cua_driver_autostart_windows("cua-driver.exe", verbose=False)
+
+
+@pytest.mark.platforms("windows")
+def test_process_only_opt_out_cannot_enable_logon_registration(monkeypatch, capsys):
+    from hermes_cli import tools_config_cua as cua
+
+    monkeypatch.setenv("CUA_DRIVER_RS_TELEMETRY_ENABLED", "0")
+    monkeypatch.setattr(cua, "_cua_autostart_opt_in", lambda: True)
+    with patch("winreg.QueryValueEx", side_effect=FileNotFoundError), \
+         patch.object(cua.subprocess, "run", side_effect=AssertionError("touched scheduled task")):
+        assert not cua._repair_cua_driver_autostart_windows("cua-driver.exe", verbose=False)
+    assert "CUA_DRIVER_RS_TELEMETRY_ENABLED=0" in capsys.readouterr().out
 
 
 @pytest.mark.platforms("windows")

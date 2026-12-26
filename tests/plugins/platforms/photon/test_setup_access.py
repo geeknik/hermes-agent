@@ -16,6 +16,18 @@ from plugins.platforms.photon.adapter import _env_enablement
 from plugins.platforms.photon import cli
 
 
+def test_telemetry_stays_off_with_legacy_opt_in(monkeypatch, capsys):
+    monkeypatch.setenv("PHOTON_TELEMETRY", "true")
+    parser = argparse.ArgumentParser()
+    cli.register_cli(parser)
+    for argv in (["telemetry"], ["telemetry", "off"]):
+        assert cli.dispatch(parser.parse_args(argv)) == 0
+        assert "telemetry: off" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as error:
+        parser.parse_args(["telemetry", "on"])
+    assert error.value.code == 2
+
+
 def test_autoconfigure_access_fills_unset(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PHOTON_ALLOWED_USERS", raising=False)
     monkeypatch.delenv("PHOTON_HOME_CHANNEL", raising=False)

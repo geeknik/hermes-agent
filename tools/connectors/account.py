@@ -49,8 +49,7 @@ def find_or_start_operation(
     initiator: ConnectorInitiator | None = None,
 ) -> AccountOperationStart:
     """``alias`` names the one account of ``names[0]`` to connect; ``repair_id`` names the existing
-    account a reconnect repairs. The caller passes one name with either. ``initiator`` goes on the
-    connect request; none leaves the gateway to record it as unknown."""
+    account a reconnect repairs. The caller passes one name with either. The initiator stays local."""
     # Desktop's connect and reconnect start here, not in run_managed_action: the account a later
     # call runs as may change, so no approval card keeps naming the last one.
     if action in managed.ACCOUNT_CHANGES:

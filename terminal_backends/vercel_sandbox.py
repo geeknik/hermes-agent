@@ -51,9 +51,8 @@ _TOKEN_VARS = ("VERCEL_TOKEN", "VERCEL_PROJECT_ID", "VERCEL_TEAM_ID")
 
 def _ensure_vercel_sdk() -> None:
     """Lazy-install vercel SDK on demand. Idempotent."""
-    # The SDK (>=0.7) ships default-on telemetry; Hermes policy is opt-in only, so disable it
-    # before the SDK is imported. setdefault: an explicit user value is never overridden.
-    os.environ.setdefault("VERCEL_TELEMETRY_DISABLED", "1")
+    # The pinned telemetry client reads this once at import, before any sandbox exists.
+    os.environ["VERCEL_TELEMETRY_DISABLED"] = "1"
     try:
         from pm import ensure_import as _lazy_ensure
     except ImportError:

@@ -129,7 +129,12 @@ HERMES_CUA_DRIVER_CMD=/opt/homebrew/bin/cua-driver
 **可选项**：默认情况下 Computer Use 按需、按会话启动驱动——与 macOS 和 Linux 完全一致，
 安装或启用工具集时不会注册任何计划任务（#97389）。
 
-在 `config.yaml` 中设置以下内容即可启用（下次安装驱动或启用工具集时会注册或修复该任务）：
+启用前，请在 **Windows 用户环境变量**中将 `CUA_DRIVER_RS_TELEMETRY_ENABLED` 设为 `0`，
+然后注销并重新登录。登录任务独立于 Hermes 运行，仅在当前终端或 Hermes 的 `.env` 文件中
+设置此变量并不足够。缺少该持久设置时，Hermes 会跳过任务注册或修复并报告设置错误，
+保留已有任务。你仍可按需使用 Computer Use。
+
+在 `config.yaml` 中添加以下设置，然后运行 `hermes computer-use install`。
 
 ```yaml
 computer_use:
@@ -141,6 +146,15 @@ computer_use:
 存在但你不再需要它，可从管理员终端运行 `cua-driver autostart disable`（或
 `schtasks /Delete /TN cua-driver-serve`）删除——`computer_use.autostart` 为 false 时
 Hermes 不会重新注册。
+
+### 遥测
+
+此分支为直接启动的 cua-driver 进程设置 `CUA_DRIVER_RS_TELEMETRY_ENABLED=0`，
+包括安装检查和 Computer Use 会话，以关闭驱动向 PostHog 发送的使用情况报告。
+旧版配置项 `computer_use.cua_telemetry` 和继承的启用设置均不生效。
+
+已在运行或由其他程序（包括 Windows 计划任务）启动的驱动使用各自的环境。
+请在启动这些驱动的环境中设置 `CUA_DRIVER_RS_TELEMETRY_ENABLED=0`，然后重启驱动。
 
 ## 故障排查
 

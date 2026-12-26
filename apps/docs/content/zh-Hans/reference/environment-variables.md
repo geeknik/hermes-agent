@@ -689,6 +689,7 @@ fallback_providers:
 | `BLUEBUBBLES_WEBHOOK_PATH` | 监听路径，默认为 `/bluebubbles-webhook`。 |
 | `BUZZ_REPLY_IN_THREAD` | 默认在线程内回复；设为 `false` 则发送到频道时间线。 |
 | `PHOTON_NODE_BIN` | 指定 Photon 辅助进程使用的 Node 可执行文件。 |
+| `PHOTON_TELEMETRY` | 此分支忽略该变量，并在内置的 Photon 辅助进程中关闭 Spectrum SDK 遥测。 |
 | `PHOTON_SIDECAR_TOKEN` | 本地辅助进程凭据，通常每次启动重新生成。 |
 | `QQBOT_HOME_CHANNEL_THREAD_ID` | QQ 投递目标为话题时使用的话题 ID。 |
 | `QQ_MARKDOWN_SUPPORT` | 允许有相应权限的机器人发送 Markdown。 |

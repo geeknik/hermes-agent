@@ -151,7 +151,7 @@ def test_binary_probe_environment(kind, pm_env, tmp_path, monkeypatch):
     binary.chmod(0o755)
     assert package.verify(tmp_path, current_target()) == ""
     assert Path(f"{binary}.result").read_text().splitlines() == [
-        str(tmp_path), "1" if kind == "dependent" else "", "0" if kind in ("cua", "cua-fallback") else "", "",
+        str(tmp_path), "1" if kind == "dependent" else "", "0" if kind.startswith("cua") else "", "",
     ]
 
 

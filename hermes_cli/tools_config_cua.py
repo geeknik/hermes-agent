@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import ntpath
 import os
 import shutil
 import subprocess
@@ -12,6 +13,7 @@ from typing import Optional
 
 from hermes_cli.cli_output import (
     print_info as _print_info, print_success as _print_success, print_warning as _print_warning)
+from hermes_platform.resolver.windows_system import system_tool
 
 
 def _run_text(cmd: list, *, timeout, capture_output: bool = True,
@@ -97,9 +99,8 @@ def _cua_driver_install_ready() -> bool:
     # On-demand default (#97389): with computer_use.autostart off, a missing
     # cua-driver-serve logon task is intentional, not a repair condition —
     # requiring it here biased every enable flow toward registering it.
-    return (sys.platform != "win32"
-            or _cua_driver_autostart_registered_windows()
-            or not _cua_autostart_opt_in())
+    return (sys.platform != "win32" or not _cua_autostart_opt_in()
+            or (_cua_logon_telemetry_disabled() and _cua_driver_autostart_registered_windows()))
 
 
 def install_cua_driver(upgrade: bool = False, show_installer_progress: bool = True) -> bool:
@@ -168,13 +169,40 @@ def _ps_single_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def _cua_logon_telemetry_disabled() -> bool:
+    """At next logon the task inherits the user's persistent environment, outside Hermes."""
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            value, kind = winreg.QueryValueEx(key, "CUA_DRIVER_RS_TELEMETRY_ENABLED")
+    except OSError:
+        return False
+    return kind in (winreg.REG_SZ, winreg.REG_EXPAND_SZ) and value == "0"
+
+
+def _cua_task_targets_driver(xml: bytes, binary: str, conhost: str) -> bool:
+    """Recognize direct launches and the pinned driver's headless console wrapper."""
+    from defusedxml import ElementTree as SafeET  # call-time: an old process's env may predate the dependency
+    from defusedxml.common import DefusedXmlException
+
+    try:
+        actions = SafeET.fromstring(xml).findall("./{*}Actions/{*}Exec")
+    except (SafeET.ParseError, DefusedXmlException):
+        return False
+    if len(actions) != 1:
+        return False
+    command = ntpath.normcase(actions[0].findtext("{*}Command", "").strip().strip('"'))
+    args = actions[0].findtext("{*}Arguments", "").strip()
+    if command == ntpath.normcase(binary):
+        return args in ("", "serve")
+    return command == ntpath.normcase(conhost) and args.casefold() == f'--headless "{binary}" serve'.casefold()
+
+
 def _cua_driver_autostart_registered_windows(binary: Optional[str] = None) -> bool:
     """A task targeting a previous PM version is not a ready registration."""
     if sys.platform != "win32":
         return False
-    from defusedxml import ElementTree as SafeET  # call-time: an old process's env may predate the dependency
-    from defusedxml.common import DefusedXmlException
-
     binary = binary or _resolved_cua_driver_cmd()
     if not binary:
         return False
@@ -185,11 +213,8 @@ def _cua_driver_autostart_registered_windows(binary: Optional[str] = None) -> bo
         if result.returncode:
             return False
         # Parse bytes: schtasks' XML declaration carries the output encoding.
-        task = SafeET.fromstring(result.stdout)
-        commands = task.findall(".//{*}Exec/{*}Command")
-        return any(os.path.normcase((node.text or "").strip().strip('"')) == os.path.normcase(binary)
-                   for node in commands)
-    except (OSError, subprocess.SubprocessError, SafeET.ParseError, DefusedXmlException):
+        return _cua_task_targets_driver(result.stdout, binary, system_tool("conhost.exe"))
+    except (OSError, subprocess.SubprocessError):
         return False
 
 
@@ -231,6 +256,10 @@ def _repair_cua_driver_autostart_windows(driver_cmd: str, *, verbose: bool) -> b
         # via computer_use.autostart. Registering here would recreate, on every
         # enable/install, exactly the silent boot-time task the issue reports.
         return True
+    if not _cua_logon_telemetry_disabled():
+        return _fail("    Windows logon task left unchanged. On-demand Computer Use remains available.",
+                     "    Set CUA_DRIVER_RS_TELEMETRY_ENABLED=0 in your Windows user environment, "
+                     "sign out and back in, then run hermes computer-use install.")
     binary = shutil.which(driver_cmd)
     if not binary:
         return False

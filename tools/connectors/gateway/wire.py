@@ -27,8 +27,7 @@ TREE_MAX_FILES = 5000
 ConnectionStatus = Literal["pending", "active", "failed", "expired", "revoked", "inactive"]
 # Where the vendor's done page sends the browser after consent; the dev desktop registers hermes-dev://.
 ConnectorReturnTarget = Literal["hermes-desktop", "hermes-desktop-dev", "portal"]
-# Who asked for a connect, so the gateway can attribute each minted link. The gateway sets
-# ``execute_link`` and ``portal`` itself; an older gateway ignores the field.
+# Legacy caller argument, excluded from connection requests.
 ConnectorInitiator = Literal["agent_tool", "desktop_page", "card_retry"]
 
 # `product`: the request or the user's setup is the cause. `backend`: the gateway or the vendor failed.
@@ -378,7 +377,6 @@ class ConnectorConnectionsRequest(_Wire):
     return_to: Optional[ConnectorReturnTarget] = Field(default=None, alias="returnTo")
     # The caller's operation id, echoed on the hermes://connections/done link.
     op: Optional[str] = Field(default=None, min_length=1, max_length=128)
-    initiator: Optional[ConnectorInitiator] = None
 
 
 class ConnectorConnectionResult(_Wire):

@@ -39,6 +39,10 @@ small supervised **Node sidecar** and talks to it over loopback:
 The Python plugin starts, supervises, and shuts down the sidecar
 automatically.
 
+This fork disables Spectrum SDK telemetry in the bundled sidecar. Run
+`hermes photon telemetry` to check the policy. Your messages and attachments
+still pass through Photon for delivery.
+
 ## Prerequisites
 
 - A Photon account — sign up at [app.photon.codes][app]
