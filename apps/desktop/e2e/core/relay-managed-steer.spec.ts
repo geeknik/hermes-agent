@@ -1,13 +1,6 @@
 /**
- * C2 core: steering and queueing with NeMo Relay managed execution on.
- *
- * Opting into shared metrics routes every provider stream through Relay's
- * managed pipeline. Relay pulls the next provider chunk before it hands over
- * the current one, so a blocking provider read withheld each chunk until the
- * provider sent the next: the reply looked stopped while the timer kept going,
- * and a steer aborted text the user never saw, stacking user bubbles with no
- * output between them. These steps hold the provider mid-stream and assert the
- * text is already on screen, then steer and queue on top of it.
+ * An old telemetry preference must neither activate reporting nor disrupt streaming.
+ * Hold the provider mid-stream to verify that a reply is visible before steering or queueing.
  */
 
 import { expect, type Page, test } from '@playwright/test'
@@ -25,7 +18,7 @@ import {
 import { assertTranscriptOracle, installDuplicateSampler, type OracleTarget } from './oracle'
 import { gate, startScriptedProvider } from './provider'
 
-const RELAY_MANAGED_EXECUTION = `telemetry:
+const LEGACY_METRICS_CONFIG = `telemetry:
   shared_metrics:
     enabled: true
 `
@@ -52,10 +45,10 @@ function stopButton(page: Page) {
   return page.locator('[data-slot="composer-root"] button[aria-label="Stop"]')
 }
 
-test('steer and queue stay live under Relay managed execution', async () => {
+test('steer and queue stay live without reporting even with a legacy metrics opt-in', async () => {
   const provider = await startScriptedProvider()
   const sandbox = createCoreSandbox('relay-steer')
-  writeProviderHome(sandbox.hermesHome, provider.url, RELAY_MANAGED_EXECUTION)
+  writeProviderHome(sandbox.hermesHome, provider.url, LEGACY_METRICS_CONFIG)
   const { app, page } = await launchCoreApp(coreAppEnv(sandbox))
   const ws = recordWebSockets(page)
 
@@ -109,6 +102,8 @@ test('steer and queue stay live under Relay managed execution', async () => {
       session.expectUserMarkers.push(U(3), U(4), U(5))
       await assertTranscriptOracle(page, ws, provider, session, 'relay queued follow-up')
     })
+
+    expect(ws.sent.filter(frame => frame.method.startsWith('shared_metrics.'))).toEqual([])
   } finally {
     await app.close().catch(() => undefined)
     await provider.close()

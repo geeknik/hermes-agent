@@ -102,7 +102,7 @@ test('redesigned web app stays usable on touch screens and restores the classic 
       await expect(page.locator('html')).toHaveAttribute('data-shell', 'portal')
       await go('/')
       await expect(composer(page)).toBeVisible()
-      // The usage-stats offer is a card at the foot of the chat sidebar; it needs the sidebar open.
+      // Check the actual sidebar after switching shells at each width.
       if (!(await sidebar.isVisible())) {
         await page
           .locator(
@@ -112,25 +112,9 @@ test('redesigned web app stays usable on touch screens and restores the classic 
           .first()
           .tap()
       }
-      const consent = page.locator('[data-slot="usage-stats-offer"]')
-      await expect(consent).toBeVisible()
-
-      for (const name of ['Share with Nous', 'No thanks', 'Details']) {
-        const choice = consent.getByRole('button', { name, exact: true })
-        await expect(choice).toBeVisible()
-        // Measure both rects atomically while polling so the sheet's slide-in animation cannot
-        // skew two separate boundingBox() IPC reads.
-        await expect
-          .poll(async () =>
-            choice.evaluate(button => {
-              const card = button.closest('[data-slot="usage-stats-offer"]')?.getBoundingClientRect()
-              const rect = button.getBoundingClientRect()
-
-              return Boolean(card && rect.left >= card.left - 0.5 && rect.right <= card.right + 0.5)
-            })
-          )
-          .toBe(true)
-      }
+      await expect(sidebar).toBeVisible()
+      await expect(page.locator('[data-slot="usage-stats-offer"]')).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Share with Nous', exact: true })).toHaveCount(0)
 
       await page.screenshot({ path: test.info().outputPath(`redesign-${viewport.width}.png`) })
 
