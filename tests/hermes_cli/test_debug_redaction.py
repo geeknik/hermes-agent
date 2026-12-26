@@ -1,11 +1,10 @@
 """Support-upload redaction of bare ``key=value`` secrets (hermes_cli.debug_redaction).
 
-The System page's Debug share sends full logs to Nous, so a ``password=<v>`` mid-line in a log or in
+In a local diagnostic report a ``password=<v>`` mid-line in a log or in
 the dump must lose its whole value, while ordinary log text that merely contains a secret-ish word
 (``token_count``, ``max_tokens``, ``PWD=/path``) passes through untouched.
 """
 
-import gzip
 import json
 
 import pytest
@@ -110,16 +109,11 @@ def _planted_log(marker: str) -> str:
     ]) + "\n"
 
 
-def test_system_page_share_of_a_secondary_profile_leaks_no_planted_secret(
+def test_local_report_of_a_secondary_profile_leaks_no_planted_secret(
         _isolate_hermes_home, monkeypatch):
-    from starlette.testclient import TestClient
-
     import hermes_cli.debug as dbg
-    from hermes_cli.web_server import _SESSION_HEADER_NAME, _SESSION_TOKEN, app
-    from hermes_constants import get_hermes_home
+    from hermes_constants import get_hermes_home, reset_hermes_home_override, set_hermes_home_override
 
-    client = TestClient(app)
-    client.headers[_SESSION_HEADER_NAME] = _SESSION_TOKEN
     work = get_hermes_home() / "profiles" / "work"
     (work / "logs").mkdir(parents=True, exist_ok=True)
     for name in ("agent.log", "errors.log", "gateway.log"):
@@ -131,15 +125,11 @@ def test_system_page_share_of_a_secondary_profile_leaks_no_planted_secret(
         "model:\n  provider: custom\n  base_url: https://api.example/v1\n"
         f"  api_key: {PLANTED['openai_proj']}\nfallback_providers:\n"
         f"  - {{provider: custom, base_url: 'https://user:{V}@x.example/v1', api_key: {PLANTED['hf']}}}\n")
-    pastes, sent = [], []
-    monkeypatch.setattr(dbg, "upload_to_pastebin", lambda c, expiry_days=1: pastes.append(c) or "x")
-    monkeypatch.setattr(dbg, "_best_effort_sweep_expired_pastes", lambda: None)
-    monkeypatch.setattr("hermes_cli.diagnostics_upload.share_to_nous",
-                        lambda data: sent.append(data) or {"id": "diag-1"})
-
-    r = client.post("/api/ops/debug-share?profile=work", json={"nous_consent": True})
-    assert r.status_code == 200, r.text
-    blob = json.dumps(json.loads(gzip.decompress(sent[0])))
-    assert "WORKPROFILE" in blob and pastes == []
+    token = set_hermes_home_override(work)
+    try:
+        blob = json.dumps(dbg.collect_share_bundle(redact=True))
+    finally:
+        reset_hermes_home_override(token)
+    assert "WORKPROFILE" in blob
     leaked = {name: value for name, value in PLANTED.items() if value in blob or value[-16:] in blob}
     assert leaked == {}
