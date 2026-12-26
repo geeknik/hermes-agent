@@ -323,18 +323,15 @@ ATOF, ATIF, and OpenTelemetry can include prompts, responses, tool arguments and
 - Configure and test an observability sanitizer when needed. It changes the exported copy, not data sent to models or tools.
 - A normal shutdown lets Relay finish queued work. A crash or forced exit can lose buffered records. Each remote exporter has its own delivery behavior.
 
-### Shared metrics are separate
+### Local counters and Relay exporters
 
-Hermes's optional [shared metrics](../developer-guide/relay-shared-metrics.md) collect bounded usage counters rather than full conversations. Collection and remote sending have separate settings:
+This fork has removed the shared-metrics uploader. Use `hermes setup telemetry` to turn
+[local usage counters](../developer-guide/relay-shared-metrics.md) on or off.
+The legacy `send` and `endpoint` keys have no effect.
 
-```yaml
-telemetry:
-  shared_metrics:
-    enabled: true
-    send: false
-```
-
-This example enables local collection, not remote sending by the shared-metrics sender. `send: false` does not disable Relay exporters, including automatic export from inherited OTLP settings. Configuring a Relay exporter does not enable shared metrics. When both are enabled, shared-metrics records can also reach Relay's configured subscribers. Dedicated skill lifecycle and load counters belong to this optional mode; normal skill-tool arguments and results remain ordinary tool data.
+Relay subscribers are independent. A configured subscriber may receive counter events,
+tool inputs and results, or complete messages. Check the Relay plugin files and inherited
+OTLP settings described above. Disabling local counters does not disable those exporters.
 
 ## Migrate an older setup
 

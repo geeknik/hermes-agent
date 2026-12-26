@@ -151,7 +151,7 @@ The second command changes the number of saved output files per job. Use `hermes
 | `monitoring.gateway_health_export.logs_export_interval_seconds` | `5` | Seconds between log exports. |
 | `monitoring.gateway_health_export.resource_attributes.deployment.environment.name` | `"production"` | Deployment label. Under `resource_attributes`, use the literal key `deployment.environment.name`. |
 | `monitoring.gateway_health_export.resource_attributes.service.name` | `"hermes-gateway"` | Service label. Under `resource_attributes`, use the literal key `service.name`. |
-| `telemetry.shared_metrics.endpoint` | `"https://telemetry.nousresearch.com/v1/telemetry"` | Destination for shared metrics **if enabled**. Setting an endpoint is not consent to share metrics. |
+| `telemetry.shared_metrics.endpoint` | `""` | Legacy setting. This fork ignores upload destinations and never sends shared metrics. |
 
 ## Instruction files and vaults
 
