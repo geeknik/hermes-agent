@@ -1,9 +1,15 @@
 ---
-title: "Relay Shared Metrics"
-description: "NeMo Relay shared metrics: what is exported, consent and retention, staging validation"
+title: "Local Relay counters"
+description: "Local usage data, storage, retention and independent Relay exporters"
 ---
 
-# NeMo Relay Shared Metrics
+# Local Relay counters
+
+In the geeknik fork, **export** in the local store means writing a JSON file on disk.
+There is no shared-metrics HTTP sender, staging uploader or destination. Old
+`send` and `endpoint` settings cannot enable uploads. Use `hermes setup telemetry`
+to change local collection. It defaults to off. An existing local `enabled: true`
+setting still counts activity on the machine running Hermes.
 
 Hermes includes NeMo Relay as a normal runtime dependency on platforms for
 which Relay publishes a native wheel. The shared-metrics integration is built
@@ -61,10 +67,7 @@ through that native module in the Hermes process so configured interceptors can
 operate on the real call. This is separate from the shared-metrics data
 contract. Shared-metrics mode installs no rich-observability network exporter,
 and its subscriber
-accepts only the versioned, allowlisted projection described below. The
-opt-in package sender described in Appendix A is the only outbound path, it
-transmits nothing unless the user enables both `enabled` and `send`, and it
-sends whole packages rather than live spans. Enabling a
+accepts only the versioned, allowlisted projection described below. Enabling a
 separately configured rich-observability or dynamic plugin can create a
 different data path and requires its own policy review.
 
@@ -400,9 +403,8 @@ carry these runs as `interactive` and still validate. `hermes -z` leaves through
 `os._exit`, so it closes its metrics session before exiting rather than relying on the
 atexit hook. Graceful gateway, compute-host, SIGTERMed kanban-worker and orphaned
 slash-worker stops also leave through `os._exit` and run the same flush, bounded at 3 s.
-Every runtime's exit flush, export and send pass binds that runtime's own agent, so a
-process serving several agents applies each agent's own collection and send consent:
-an agent that turned collection off since its last turn drops its in-memory rows
+Every runtime's exit flush and local export use that profile's collection setting.
+If an agent turned collection off since its last turn, it drops its in-memory rows
 instead of writing them.
 
 Each tool invocation is represented by a Relay tool lifecycle named
@@ -523,30 +525,15 @@ offline (no network call, no subprocess):
 
 ### Feature tests [#feature-tests]
 
-Some new features are first given to a random half of new installs, so the two halves can be compared. The
-only test so far is `routine_offer`: offering to repeat a finished task on a schedule.
+The fork reads previously assigned groups for compatibility. It assigns no new groups,
+and the web endpoint returns the default variant without sending viewer or device
+information to Portal.
 
-- **Who is in a test:** machines that share metrics and whose first session, in any profile, was less than a day
-  before. Everyone else, including anyone who answered "No thanks", is outside the test. For `routine_offer`
-  they do not get the offer until the result is known.
-- **Before you answer the metrics question**, nothing is drawn or written, and a machine in its first day does
-  not get the feature.
-- **The draw** is a random 50/50 choice made on your machine with no network request. It is not derived from
-  `install_id` or anything else. The word `on` or `off` is kept in `experiments.json` in the root Hermes home,
-  shared by every agent on the machine, and stays the same across restarts and updates. Turning sharing off later
-  does not change it. It ends when the test is removed from Hermes. An unreadable file means "not in the test".
-- **What is sent:** `on`, `off` or `none` on the daily snapshot. No new identifier, and no time of the draw.
-  Like any row of a package, it can be read together with that package's `install_id` (Appendix A.2).
-- `hermes.routine_offer.count` (event `shown`/`accepted`/`declined`, surface) counts the offers themselves.
-  The task, the job and its schedule are never included.
+### Local counter schema
 
-### Decision-data metrics
-
-These answer product questions the activity counters cannot: what makes people
-stay, where new users drop off, which surfaces and models carry real usage, and
-which extensions are worth investing in. Every dimension is a closed enum, a
-bucket, a provider/model identifier (as on model routes) or a public name Nous
-itself ships.
+The following definitions also describe historical rows. An entry in the schema does
+not imply that every current client emits it. In particular, the fork's Desktop and
+TUI clients do not submit usage reports.
 
 | Metric | Dimensions | Question it answers |
 |---|---|---|
@@ -573,7 +560,7 @@ itself ships.
 | `hermes.update.stage` | stage, outcome, duration_bucket | Per-stage result and wall time of `hermes update` (plan, snapshot, apply, deps, build, restart, verify), from the receipt's stage timestamps. |
 | `hermes.process.exit` | process_kind, exit_kind, crash_class | How CLI / TUI / gateway / serve / cron-tick processes end (`clean`, `crash` with an exception family only, `killed`, `watchdog`), reported by the next start in the same agent from a local marker (a start with collection off deletes these markers, and pending `provider_setup` ones, unreported). Turns aborted by a turn watchdog also count as `exit_kind=watchdog`. |
 | `hermes.gateway.busy_arrival.count` | platform, disposition (`queued`/`steered`/`interrupted`/`merged`/`dropped`/`other`), wait bucket (`lt_5s`, `5s_to_30s`, `30s_to_2m`, `2m_to_10m`, `gte_10m`, `never`) | How often people message an agent that is still busy in their chat, and how long that message waits before the agent sees it. One row per human message that arrives while the chat's turn is running (including one that arrives while an earlier queued message's turn runs), counted under the agent that runs the chat (that agent's collection setting decides), recorded once its fate is known: `queued` (ran later as its own turn), `steered` (delivered into the running turn: `busy_input_mode: steer`, or an interrupt-mode correction that redirects the turn), `interrupted` (stopped the running turn, then ran as the next one), `merged` (folded into another busy message of the same burst; its wait is until that message reached the agent), `dropped` (never ran: cleared by `/stop` or `/new`, refused, deleted with its chat, or over the queue cap). The wait runs from arrival to its own turn starting or the steer landing, `never` when dropped. Commands, approval answers, internal events and background-process notifications are not counted. A message still queued when the gateway restarts is not counted: its saved row runs in the next process. The same holds for a message saved behind a paused queue (the user is told it is saved): it counts as `queued` only if this process later runs it, never as `dropped`. |
-| `hermes.telemetry.delivery` | event (`sent`/`rejected`/`deferred`/`retried`/`expired`/`overflow`) | Whether this install's counts actually reach the service, so a fleet number can be read against its own loss. `sent` = the service stored a package (202); `rejected` = a permanent 400/413; `deferred` = a transient failure (offline, 5xx, 429, 403/404) parked the package for a later pass; `retried` = an in-pass retry after a transient failure; `expired` = a package the user agreed to send was abandoned unsent (its sender crashed or lost its claim on every one of 25 tries, or local retention removed it); `overflow` = writes a store locked by another process could not keep (the value is how many were lost; counter increments are folded first, so only stateful updates are ever dropped). Recorded only in a profile whose send consent is on, in the same transaction as the outbox change it describes. Not activity: a day holding only delivery rows sends no package (see A.9). |
+| `hermes.telemetry.delivery` | event | Local overflow counts and historical delivery outcomes from older builds. This fork has no uploader. |
 | `hermes.task_reconciliation.count` | execution_surface, entrypoint, event (`interrupted`; `opened`/`closed`/`unresolved` reserved) | Task runs a process left open because it died without closing them (SIGKILL, OOM kill, a hard crash): the gap between `hermes.task_run.started` and `hermes.task_run.finished`. While it has open tasks, each process keeps a small ledger (surface, entrypoint and a count per pair, its pid and start time) in the agent that owns those tasks; a graceful exit closes the tasks and deletes it. The next start in that agent reports one `interrupted` row per open task only when the owner is provably gone (its pid no longer exists or now belongs to a different process); a live or unverifiable owner keeps its ledger. A ledger is deleted only after its rows are saved (claimed by one reporter at a time, bounded to 32 ledgers and 64 rows each per start), and a start or opt-out with collection off deletes ledgers unreported. A client disconnect on the API server is not an interruption: the process lives and finishes the task itself. |
 
 Replies the relay connector carries report the platform the conversation lives
@@ -583,307 +570,6 @@ A turn whose inbound the connector did not stamp is still a gateway message
 (`execution_surface=gateway`, task/session `platform=relay`). `hermes.platform.health`
 for the relay connector stays `relay`: its one socket fronts several platforms,
 so a connect or drop belongs to none of them alone.
-
-<!-- ---- v5 desktop ---- -->
-#### Desktop app: what gets used, what gets in the way, what gets turned off
-
-Recorded by the Desktop app into the focused agent's store, only while that
-agent's collection switch is on. With it off the app keeps no local record
-(switching it off deletes what was kept) and sends nothing. The app keeps one
-local record per machine connection and agent, shared by that agent's
-windows; after an agent switch nothing is kept or sent until the new agent's
-switch has been read, and the switch is re-read whenever a window regains focus
-(so an opt-out from the CLI or another window takes effect there). After turning
-**Redesigned interface** off in Settings, users can optionally choose a fixed
-reason; there is no required rating or free-text feedback.
-Every value is a closed id defined in the app's code (including the appearance
-and layout choices below), a published config key, or a bucket. Message text,
-toast text, session/agent names, paths and other setting values never leave.
-
-| Metric | Dimensions | Question it answers |
-|---|---|---|
-| `hermes.desktop.feature_use` | area (panes, command palette, model/session pickers, voice, the Agents view, skins, projects, appearance mode `appearance_mode_auto`/`appearance_mode_light`/`appearance_mode_dark`, background art `appearance_art_default`/`appearance_art_custom`/`appearance_art_none`, interface mode `interface_mode_simple`/`interface_mode_advanced`, Chats sidebar messaging adoption `sidebar_messaging_eligible`/`sidebar_messaging_hidden`/`sidebar_messaging_tooltip_shown`, each settings page, full pages, `other`) | Which Desktop areas and appearance states are used at all, counted at most once per area per UTC day per agent (latched in the agent's local database, so a second window or a backend restart never re-counts). State areas are sampled while the app is in use: the color mode in either shell; interface mode in either shell; background art only in the Portal shell with its own skin (a custom skin replaces the artwork, so it reports no art state). Messaging sidebar states are recorded only when messaging is enabled or messaging history exists. |
-| `hermes.desktop.action_use` | action (the app's built-in command/keybinding ids plus a few named buttons; plugin commands and numbered slot shortcuts are `other`, collapsed in the app before anything is kept), via (`click`/`shortcut`/`palette`/`menu`/`state`), count bucket | Which buttons and commands people press, and how: aggregated in the app per agent and reported once per finished day (no per-press rows). The row lands in the period of the day it describes, not the day it was sent; each day is recorded once per agent however many windows or backend restarts report it, and a day older than 8 days is dropped. |
-| `hermes.desktop.mode_use` | mode (`sessions`/`bots`), active-minutes bucket, messages-sent bucket, agent-count bucket | How Desktop time splits between the Agents view and regular Sessions. One row per mode used that day, in that day's period (same once-per-agent-per-day latch as `action_use`); active time sums gaps between interactions of up to 5 minutes. |
-| `hermes.desktop.friction` | kind (`notice_dismissed`, `error_toast`, `renderer_crash`, `backend_disconnect`, `slow_frame`), detail (notice id, error category, crash reason, drop reason, frame-duration bucket) | What gets in the way. Error toasts carry only their code-defined category; renderer crashes are recorded by the app shell only when the crashed window's own agent collects, and reported by a window of that agent after it comes back; slow frames are long frames while the window is visible, capped per day. |
-| `hermes.desktop.long_frames.sum` | frame bucket (`50ms_to_100ms`, `100ms_to_250ms`, `250ms_to_1s`, `1s_to_5s`, `gte_5s`, or `none`), visible-minutes bucket, desktop OS (`windows`, `macos`, `linux`; left off when the app cannot tell) | How often the Desktop window stutters. Every long animation frame (50 ms or more, as the browser reports them) while the window is visible is counted in the app per agent and reported once per finished day on its own call, so a backend that predates it still takes the day's other reports (same once-per-agent-per-day latch as `action_use`, kept separately). The value is the day's frame count in that bucket, never capped; each row carries the day's visible time so a rate is computable, and a visible day with no long frames reports one `none` row. The desktop OS is the one the window ran on, read in the app: the package's OS family is the backend's, which differs when the app drives a remote, SSH or cloud backend. It is the same three values the OS family already takes, so it adds no new kind of data. |
-| `hermes.desktop.connections` | saved-connection count buckets (total including the local one, SSH, remote URL, Hermes Cloud), distinct-backends bucket (saved connections that report the same backend install count once), connections-used bucket, used yes/no per type (`local`, `ssh`, `remote`, `cloud`), primary connection type, launch mode (`primary`/`last_used`), remote sign-in (`token`/`oauth`/`mixed`/`none`), Cloud source (`synced`/`manual`/`mixed`/`none`), access headers yes/no | How many machines a Desktop connects to and of which type, and which types it actually used that day (a connection counts as used when the user interacted with the app while bound to it with collection on; a window left open but untouched does not). Kept in the app as ONE record per Desktop (not per agent), so a Desktop on three machines is counted once. Each finished day is pinned to the first opted-in agent it is sent through and retried only there (a pin outlives that agent turning off; the day then expires), so a lost reply never reaches a second backend (that agent's per-day latch, kept separately from `action_use`, absorbs the retry). The saved counts describe the whole Desktop's saved connections and are read when the day is reported. A day keeps only the use and outcomes agents contributed while their collection was on; an agent reading or turning collection off, being renamed then turned off, or being deleted removes its part, and outcomes noted while the bound agent is off, undecided or unreadable are dropped. Never a connection label, host, URL, user, key path or id. |
-| `hermes.desktop.layout` | `sidebar_style` (`cards`/`slim`/`rows`), `portal_density` (`comfortable`/`compact`), `session_list_density` (`compact`/`comfortable`/`detailed`), `shell` (`redesign`/`classic`) | Which layouts people keep. One count per Desktop per finished active UTC day, with the active interface and the three saved preferences at the last interaction with collection on, including defaults. The preferences are reported even when the active interface does not display them. For adoption, split by `shell` first: use `redesign` for sidebar style and interface density, `classic` for session list density. |
-| `hermes.desktop.connection_switch` | connection type, trigger (`launch` = the saved connection restored at app start, `switch` = the user picked another), outcome (`ok`, `failed_dial`, `failed_sign_in`, `failed_activate`, `timed_out`), count bucket | Whether connecting to each type of machine works. The outcome names the stage that failed: `failed_dial` = opening the connection (an SSH or token sign-in rejection lands here, as does a launch restore the app gave up on because the machine was reported down), `failed_sign_in` = the sign-in check only OAuth remote and Cloud connections run, `failed_activate` = connected but never became the active machine, `timed_out` = any stage ran out of time. Counted in the app per finished day with `hermes.desktop.connections` and sent with it; a pick the user abandons or a newer pick supersedes is not counted. |
-| `hermes.desktop.dislike` | signal (`quick_close`, `cancelled`, `setting_off_default`, `rage_click`, `undo`, `feature_disabled`), target, setting, direction | Signals that a feature is unwanted: a pane closed within 5s of opening, a dialog/flow backed out of, a setting moved to or away from its default (the key only; the backend compares the saved value to the default itself), three clicks on one control within a second, an undo, a shipped feature switched off. Capped per signal per day. |
-| `hermes.desktop.onboarding` | step (first-run steps: provider picker, sign-in, API key, local endpoint, model pick, choose later, free-tier screen, guided setup cards, consent, first message, first message with no earlier first-run step), event (`reached`/`completed`/`abandoned`) | Where first run stops. Each step event once per agent: the agent's metrics store records the row and its once-only claim in one write, and the app keeps resending a step until that write is confirmed, so a backend restart or timeout no longer loses it (a resend is counted once). `abandoned` is a step still open when the app next starts. First run happens before the consent question, so until it is answered the app holds the step events in memory only (never on disk, never sent) and records them if the user opts in during that app session; a "no" or quitting first discards them. `consent` only ever reports a yes, so it is not a rate. A first message counts as `first_message` only when an earlier first-run step is on record; otherwise (a later opt-in, or an agent set up elsewhere) it is `first_message_unattributed`, kept apart so it never inflates the funnel. Steps are separate counters, not a per-install join: compare them only within one cohort. Switching collection off in the Desktop deletes the claims with the app's own copy. Older clients latched in a per-agent file and marked a step sent before delivery; those files are still honoured (never re-counted) and deleted with the claims. |
-
-The signed-in free-plan limit card records `kind=limit_card_shown`, `detail=free_plan_limit`
-under `hermes.desktop.friction`. Its **View plans** button and the matching composer link both
-count as `action=view_plans`, `via=click`. These opt-in aggregates contain neither the blocked
-prompt nor an account or organization ID; they cannot identify who subsequently subscribed.
-
-Desktop visible-time spans are split at UTC midnight before a day is rolled or sent.
-The clock restarts on opt-in and agent changes; hidden and suspended time is excluded.
-Each renderer keeps its own journal. A finished day's report combines all windows'
-frame counts and visible time; overlapping visible windows contribute separately.
-Reporting waits for every pre-midnight cursor to close or **exceed** the 11-minute
-suspend limit (equality is still eligible). Persisted frames and checkpointed time
-survive a renderer crash; an unobserved crash/suspend tail is never invented.
-The UTC wall clock determines the usage day. A high-water mark prevents counting
-time twice after a backwards clock correction; observations of an already closed
-day are omitted rather than reassigned to another day.
-
-Publication, report freezing, acknowledgement, consent withdrawal and agent
-migration share one short ownership phase: Web Locks where available, otherwise
-an IndexedDB readwrite transaction. Network requests run outside that phase.
-The ordinary daily aggregate's complete read/modify/write shares that phase too,
-so a descheduled writer cannot restore old data beneath a recreated agent name.
-Daily RPC acknowledgements remain bound to their original cohort. Ordinary
-counters roll their UTC day at publication; frame timestamps retain their observed day.
-The first frame report is a verified, durable snapshot; concurrent sends and lost
-acknowledgements replay the same totals against the backend's first-day latch,
-not a correction that an older backend would ignore. A backend without the frame
-RPC still receives the day's other reports.
-A failed daily activity report does not block a completed frame journal, and its
-later retry does not resend acknowledged frames. Pending legacy frame contributions
-must be durably adopted before freezing that journal.
-
-Journals and pending reports expire after seven days. A renderer whose journal
-was pruned cannot resume its old ownership: the existing focus-time backend
-consent refresh must positively authorize a replacement collector. Coordination
-or persistence failures likewise stop that collector rather than retaining a
-frame-only reporter without visible time.
-
-Consent ownership is captured before an asynchronous status read or save. A fresh
-immutable local cohort permit is allocated before the RPC; it is not consent to
-collect. Only an accepted positive backend result can start a collector. Stale
-saved/read callbacks retain their original cohort across focus changes and
-renames. An off result revokes that cohort's transferred measurements, but cannot
-answer a newly recreated agent's offer or overwrite a newer owner's UI state.
-If a focus refresh retires a first-run or Settings save's cohort, that surface
-captures again and re-reads backend consent before applying it. It never
-replays an old saved opt-in over a newer withdrawal.
-These local keys are never telemetry dimensions or RPC fields.
-
-Rename waits for telemetry coordination before changing local tab/session
-ownership. A complete, verified quarantine copy is stored before retiring the
-source name. Interrupted destination writes retry only that immutable copy, never
-data collected by a newly recreated source agent. If storage cannot preserve
-an isolated copy, only those optional measurements are discarded; sessions and
-other user content are untouched. An unavailable coordinator or storage never
-turns a successful backend rename or consent save into a UI failure.
-
-When coordination fails, withdrawal may only remove its already-captured
-immutable permit, never resolve or replace the current owner's token. A fresh
-authorization uses a different permit. If the browser also denies that removal,
-durable deletion cannot be guaranteed; the affected renderer remains disabled.
-With neither Web Locks nor usable IndexedDB, optional collection stays paused.
-
-##### Redesigned interface rollout
-
-The redesigned interface is on by default; **Settings → Appearance → Advanced →
-Redesigned interface** turns it off (**Appearance → Window layout → Redesigned
-interface** in classic). Its metric ids keep the `simplified_sidebar` name. These metrics use the
-existing consenting agent `install_id`, not an account or person identifier. A person using several agents can count several times;
-the sidebar preference itself is shared across agents in the renderer.
-Restrict reports to releases where both the client and gateway support these
-ids: older backends normalize unknown ids to `other` or discard unknown signals.
-
-- **Active adoption:** distinct agents with `feature_use.area=simplified_sidebar`
-  divided by agents with either `classic_sidebar` or `simplified_sidebar`
-  in the same window. These require a real app interaction and are recorded
-  once per UTC day. This includes agents inheriting an enabled preference.
-- **Re-enables:** action `sidebar.simplified.enable_settings` records turning
-  the redesigned interface back on in Settings. There is no in-app offer or
-  prompt, so there is no offer acceptance or decline metric.
-- **D7/D30 retention:** among agents first observed with
-  `feature_use.area=simplified_sidebar` in a cohort, the fraction with that
-  use again on UTC day 7/30 after it. Include only cohorts old enough to
-  observe the entire day. This means used again, not continuously enabled.
-  Not returning is not a confirmed switch-off.
-- **Switch-offs:** `sidebar.simplified.disable` and
-  `dislike(signal=feature_disabled, target=simplified_sidebar)` record an
-  enabled-to-disabled transition. Optional inline feedback emits
-  `dislike(signal=sidebar_disabled_reason)` with only `missing_chats`,
-  `hard_to_navigate`, `missing_features`, `prefer_classic`, `performance`, or
-  `other`. Report response rate alongside reasons; silence is not a reason.
-  Feedback is hidden when collection is off.
-
-Use distinct agent presence, not action count buckets, for percentages.
-Actions arrive with the next finished-day report and can be delayed until the
-app runs again; use event period rather than upload date and allow for lag.
-Consent withdrawal stops observation and must not count as sidebar rejection.
-No agent names, machine addresses, session content, or new identity fields are added.
-
-##### Chats sidebar messaging source & filter adoption (HADESK-611)
-
-Measures adoption of the Chats sidebar messaging platform icons, tooltips, and
-**Source → Hide messaging chats** filter across consenting Desktop and Webapp
-installs.
-
-- **Identity unit (label explicitly — anonymous installations, not people):**
-  Every metric here keys on the existing consenting agent `install_id`, NOT an
-  account or person identifier. One person running multiple agents can count
-  multiple times, and Desktop + Webapp sharing the same backend agent share that
-  agent's `install_id`. Report these counts explicitly as **anonymous consenting
-  installations (agents)** and report them separately from any account-backed
-  person count on other surfaces rather than calling them people.
-- **Eligible denominator (`sidebar_messaging_eligible`):** distinct consenting
-  `install_id`s that viewed the Chats sidebar while messaging was enabled or
-  messaging chat history existed (including after disconnecting a platform).
-  Ineligible installations (no messaging enabled and no messaging history) emit
-  nothing and are excluded from the denominator.
-- **Hidden-filter active adoption (`sidebar_messaging_hidden`):** distinct
-  eligible `install_id`s that viewed the Chats sidebar with **Hide messaging
-  chats** effectively active, including a previously saved choice loaded from
-  preferences. Repeated views in a UTC day count once per `install_id`.
-- **Platform tooltip reach (`sidebar_messaging_tooltip_shown`):** distinct
-  eligible `install_id`s where a messaging platform tooltip actually opened on
-  hover or keyboard focus (latched once per UTC day per `install_id`; pointer
-  motion never emits duplicate events).
-- **Explicit filter changes (`ia.messaging_filter.hidden`,
-  `ia.messaging_filter.shown`, `ia.messaging_filter.tooltip_shown`):**
-  recorded in `hermes.desktop.action_use` only on actual user transitions
-  (checkbox toggle, or **Reset to defaults** when it changes `true → false`;
-  never on hydration or rerender). Zero PII: no message content, chat titles,
-  chat/channel IDs, or messaging-account identifiers ever leave the client.
-- **Report rules:** restrict to releases supporting these ids; group by event
-  period UTC week (not upload date) and allow for finished-day action report
-  lag. Consent withdrawal stops observation and is never counted as toggling
-  the filter off.
-
-Weekly report query over exported `hermes.shared_metrics.v4` rows (table
-`shared_metrics_rows` with columns `install_id`, `period_start`, `name`,
-`dimensions`, `hermes_version`):
-
-```sql
-WITH weekly_feature AS (
-  SELECT
-    DATE_TRUNC('week', CAST(period_start AS TIMESTAMP)) AS utc_week,
-    install_id,
-    dimensions ->> 'area' AS area
-  FROM shared_metrics_rows
-  WHERE name = 'hermes.desktop.feature_use'
-    AND (dimensions ->> 'area') IN (
-      'sidebar_messaging_eligible',
-      'sidebar_messaging_hidden',
-      'sidebar_messaging_tooltip_shown'
-    )
-),
-weekly_actions AS (
-  SELECT
-    DATE_TRUNC('week', CAST(period_start AS TIMESTAMP)) AS utc_week,
-    install_id,
-    dimensions ->> 'action' AS action
-  FROM shared_metrics_rows
-  WHERE name = 'hermes.desktop.action_use'
-    AND (dimensions ->> 'action') IN (
-      'ia.messaging_filter.hidden',
-      'ia.messaging_filter.shown'
-    )
-),
-eligible AS (
-  SELECT DISTINCT utc_week, install_id
-  FROM weekly_feature
-  WHERE area = 'sidebar_messaging_eligible'
-)
-SELECT
-  e.utc_week,
-  -- Anonymous consenting agent install_ids (NOT deduplicated people).
-  COUNT(DISTINCT e.install_id) AS eligible_installs,
-  COUNT(DISTINCT CASE WHEN f.area = 'sidebar_messaging_hidden' THEN e.install_id END)
-    AS hidden_state_installs,
-  ROUND(
-    100.0 * COUNT(DISTINCT CASE WHEN f.area = 'sidebar_messaging_hidden' THEN e.install_id END)
-      / NULLIF(COUNT(DISTINCT e.install_id), 0),
-    2
-  ) AS hidden_state_pct_of_eligible_installs,
-  COUNT(DISTINCT CASE WHEN f.area = 'sidebar_messaging_tooltip_shown' THEN e.install_id END)
-    AS tooltip_reach_installs,
-  ROUND(
-    100.0 * COUNT(DISTINCT CASE WHEN f.area = 'sidebar_messaging_tooltip_shown' THEN e.install_id END)
-      / NULLIF(COUNT(DISTINCT e.install_id), 0),
-    2
-  ) AS tooltip_reach_pct_of_eligible_installs,
-  COUNT(DISTINCT CASE WHEN a.action = 'ia.messaging_filter.hidden' THEN e.install_id END)
-    AS explicit_hide_installs,
-  COUNT(DISTINCT CASE WHEN a.action = 'ia.messaging_filter.shown' THEN e.install_id END)
-    AS explicit_show_installs
-FROM eligible e
-LEFT JOIN weekly_feature f
-  ON f.utc_week = e.utc_week AND f.install_id = e.install_id
-LEFT JOIN weekly_actions a
-  ON a.utc_week = e.utc_week AND a.install_id = e.install_id
-GROUP BY e.utc_week
-ORDER BY e.utc_week DESC;
-```
-
-##### IA redesign interaction counters
-
-With **Redesigned interface** enabled, `hermes.desktop.action_use` also accepts
-closed `ia.*` action codes. These reuse the same per-agent collection gate,
-finished-day aggregation, count buckets, retention and opt-in package sender.
-There is no new endpoint, account identifier, or analytics SDK. Collection
-requires `enabled`; outbound packages still require `send` as well. Switching
-the redesigned interface on does not grant either permission. Unknown codes collapse to
-`other` on both sides. No messages, search strings, chat titles, session IDs,
-agent names, machine addresses, plugin names or free-text reasons are added.
-Async pin outcomes are discarded after consent, scope or interface changes.
-
-| Action family | What it measures |
-| --- | --- |
-| `ia.rail.*`, `ia.drawer.settings` | Rail destination clicks and the rail's Settings gear. Plugin destinations share the single `plugin` code. Existing keybinding action counters retain shortcut/palette attribution. |
-| `ia.view.*`, `ia.transition.*` | Visible visits and previous-to-current area transitions, including focused chat tiles. Settings and plugin pages are coarse categories, not individual routes. |
-| `ia.backtrack.*` | A→B→A with less than 5 seconds spent in B. This is a navigation pattern, not a dissatisfaction verdict. |
-| `ia.dwell.*` | Visible visit duration buckets: below 5s, 5–30s, 30s–5m, at least 5m. Recorded on area exit or document hide; hidden time is excluded. This is not active reading time or an exact sum of seconds. A crash can lose an unfinished visit. |
-| `ia.session.*` | Session-open requests from Pinned, agent lists, or search, including modifier-click opens. Not a guarantee that loading completed. |
-| `ia.section.*` | User-initiated Pinned and agent expand and collapse; automatic pinned-chat reveals do not count. |
-| `ia.search.*` | Focus, settled nonempty searches, results/empty/partial failure, result selection and clearing. Queries must settle for 500ms after requests complete. Local matches are included. `early` means a settled search within 10 seconds of sidebar mount, a discovery proxy rather than proof of confusion. |
-| `ia.pin.*` | Request source and confirmed pin/unpin or write failure. Repeated clicks while a write is in flight do not produce additional outcomes. Refresh failure after an acknowledged write is not a pin failure. |
-| `ia.pin_count.*`, `ia.profile_pin_count.*` | Successful sidebar-load snapshots in buckets `zero`, `one`, `two`, `three`, `overflow` (4+). The first counts the complete loaded sidebar response; the second counts only the consenting active agent on its machine. Pinned rows are backfilled beyond recency limits and deduplicated across slices by machine/agent/lineage. Hidden/archived chats are excluded. Partial failures suppress the total; failed agents never become zero samples. No agent names are transmitted. |
-| `ia.new_session.*` | Sidebar/command/agent-row entry points; picker opened, opened while no stored chat is focused, agent/default selected, or explicitly dismissed. Command entry includes shortcut and command dispatch; existing `session.new` counters distinguish shortcut/palette. |
-| `ia.gateway.*` | Popover opening state, system/logs clicks, reconnect requests, and agent-settings clicks against a known-offline machine. |
-| `ia.splash.*` | The rename splash ("Hermes got a new look", prefix `rename_`): shown on its own to someone who used Hermes before the redesign, reopened from the notifications tray, and how it was dismissed: `nav` (any click in the rail or chat sidebar), `button`, or `escape`. The first-time splash ("Welcome to Hermes Agent", prefix `first_time_`): shown on its own to a new install, reopened from the tray, and how it closed: `closed_nav`, `closed_close` (its × or its own close button), `closed_escape`, or `closed_signup` (its sign-up button). |
-| `ia.splash_row.*` | The first hover, focus or tap of each of a splash's rows in one showing: the rename splash's `rename_chats`, `rename_agents`, `rename_library`, `rename_routines`, `rename_machines`, `rename_notifications`; the first-time splash's `first_time_chats`, `first_time_routines`, `first_time_agents`, `first_time_connections`, `first_time_library`, `first_time_theme` ("Make it yours"). The card opens with no row lit; a row counts on its first hover, focus or tap. |
-| `ia.starter_chip.*` | A first-timer sent one of the four starter ideas under the composer, by its code (`morning_briefing`, `research_options`, `summarize_document`, `clean_inbox`); never the text. |
-| `ia.starter_chips.*` | The starter ideas left on their own after two chats in which a task finished (`hidden_auto`), were hidden by the person (`hidden_user`), or brought back with "Show ideas" (`shown_again`). |
-| `ia.sign_up.*` | Sign up started from the first-time splash (`splash`), the notifications tray (`tray`), a message held until sign up or the composer's link (`chat`), the chat sidebar's Create an Account card (`sidebar`), or the screen a sign up that failed to sign the visitor in comes back to (`recovery`). Recorded only where sign up is required and only behind the consent gate. |
-| `ia.theme_pick.*` | A color-mode or background pick in "Make it yours" and Settings › Appearance, or a color-mode row in the command palette: `mode_auto` / `mode_light` / `mode_dark`; a background choice `art_default` (turn the rotating default back on), `art_custom` (pick a built-in artwork), or `art_none` (No background); or one of the eight colours `color_blue`, `color_violet`, `color_pink`, `color_red`, `color_orange`, `color_yellow`, `color_green`, `color_cyan`. Re-picking the mode already on screen emits nothing. |
-| `ia.interface_mode.*` | An explicit Simple (`simple`) or Advanced (`advanced`) switch from Settings, the layout picker, the command palette or the shortcut/keybinding. Only an actual mode change is counted; boot hydration and an agent-applied layout are not user picks. |
-| `ia.messaging_filter.*` | Chats sidebar messaging-source filter and platform-icon tooltip (HADESK-611): explicit `hidden` / `shown` transitions from the **Source → Hide messaging chats** checkbox or **Reset to defaults** (only when the value actually changes; never on hydration or rerender), and `tooltip_shown` when a platform-icon tooltip actually opens on hover or keyboard focus (never on pointer move). |
-| `ia.check_in.*` | The check-in on a newcomer's new chat after two chats in which a task finished ("How's Hermes going so far?"): the answer `going_well` or `could_be_better`, `dismissed`, `reopened` from the notifications tray, or the suggestion taken (`try_video`, `try_weekly`, `open_tour`). Closed codes only; no free text is asked for or sent. |
-| `ia.developer_view.*` | The developer-view offer in a chat whose answer held a long code block: `offered`, `previewed` (its preview row hovered or focused), `accepted` (turned on), or `declined` (Not now). |
-| `ia.chat_plugin_card.*` | The host's in-chat catalog card for plugins (HADESK-1188): `offered` for a plugin in a session, `install_clicked` (Install, Advanced › Install, or Try again), or `declined` (Not now / Skip remaining). Each counter is taken at most once per session, so a remount, a second plugin row or a retry does not inflate it; cards that only hold skills do not count. Never the plugin's name or the session ID. |
-| `ia.alias_search.*` | A command-palette query that is exactly one of the classic words (`sessions`, `profiles`, `artifacts`, `cron` including "cron jobs", `gateways`), once per palette opening. The code names the word's family; the query itself is never recorded. |
-| `ia.sign_in.*` | The free tier's sign-in dialog: `shown` (opened by the backend's timed offer or a Sign in button), how the attempt started (`from_offer`, `from_button`; a try again after a failure is not a new start), `completed`, or the closed reason it failed (`failed_busy`, `failed_error`, `failed_timed_out`, `failed_unavailable`, `failed_unreachable`). Never the account, its address, the device code or the error text. The account's own sign-in method is chosen on the account page and never reaches the app. |
-| `ia.first_result.*` | A newcomer's first result: `instance_ready` (connected with setup off screen, before any task of theirs finished; once per page load), `message` (their first message before any task finished; once per page load), `task_finished` (the first chat a task of theirs finished in), `proactive` (the first finished routine run to land in an Inbox that had none, counted by the window that raises Inbox alerts). "First" is read from state the app already keeps; a first that passed while collection was explicitly off is spent, never counted by a later opt-in. |
-| `ia.sticking.*` | `first_routine`: a routine created in the Routines sheet while the list had none, counted under the consent and agent the save started with. `first_skill`: a `skill_manage` call that created a skill when the agent-made skills (provenance `agent`) now number no more than the ones it created (counted, as the list shows a skill's declared name); only the focused agent's live stream counts, the skill list is read only while collection is on, and an older backend without provenance counts nothing. Never a routine's or skill's name or content. |
-| `ia.update.*` | The desktop update: its toast `offered` (a new showing, not a re-check of a shown one) and `opened` ("See what's new"; the toast's ✕ is already `notice_dismissed` friction), then each machine's apply `started` and how it ended (`finished`, including a restart hand-off once the updater closes the window, a refused one being `failed`; `manual`, a command or reinstall left to the person; `failed`). A Webapp tab's newer build: `web_offered`, `web_refresh` (Refresh now), `web_later`. |
-
-`via=state` distinguishes observations and async outcomes from user clicks;
-these observations do not feed rage-click detection. Reports remain daily
-bucketed counts, not event timelines or exact click totals. Pairing a particular
-navigation with a particular shortcut is not supported. Use matching client
-and gateway releases. If an older gateway rejects `via=state`, the client retries
-the daily report once without IA counters, preserving the existing metrics;
-network errors are not retried by this compatibility path. A consent or scope
-change cancels that retry. Other unknown codes still normalize to `other`.
-
-Pin buckets are observations of acknowledged list responses, independent of
-search, collapse state, and optimistic pin writes. They are not a fleet-wide
-census of offline machines. An agent can occupy multiple buckets during a day;
-use distinct agent presence (or the highest observed bucket), not refresh
-counts, for daily distributions. Older rows without a pin flag are not counted
-as confirmed zeros. Agents contribute their own count when active and consented;
-collection does not opt in inactive agents on their behalf.
-
-Deferred: reconnect success/duration (the current handler
-can resolve without an established connection), first-message latency, blank
-session abandonment and subsequent agent switches (require draft/tile lifecycle
-correlation), and “dead end” classification (reading a page without clicking is
-not necessarily a failure). No cross-agent tracking is added to approximate
-these. There is no claim of per-section action coverage inside existing pages;
-rail and Settings-gear counts measure navigation, not every control on the destination.
-
-Sessions are summarized when they close (finalize, reset or process exit);
-delegated child sessions are not counted separately. Milestones latch in the
-local database, so each fires once per install however many processes reach it.
 
 #### Per-model quality, friction and context pressure
 
@@ -1016,7 +702,7 @@ gateway served reads `0`; rows recorded before the field existed omit it.
 | `hermes.provider_setup.count` | provider (catalog name; custom endpoints read `custom`), surface (`cli_setup`, `cli_model`, `tui`, `desktop`, `dashboard`), event (`started`, `completed`, `failed`, `abandoned`), failure class (`auth`, `network`, `no_models`, `other`; `none` unless failed; `cancelled` is no longer recorded, a cancel is `abandoned`) | Where connecting a provider breaks down. `started` counts once a provider is picked; the flow's end is recorded by the surface that ran it. A flow the user walked away from is `abandoned`, never `failed`: Esc or Ctrl-C in the CLI pickers, Cancel/Back on a Desktop or dashboard sign-in, consent declined on the provider's page, and a sign-in code left to expire (any provider). Back (Left arrow) in the CLI keeps the flow open, so picking the same provider again continues it (one `started`), while picking another provider or leaving the command ends it `abandoned`. A flow nobody finished leaves a local marker that the next setup start or Hermes start in the agent reports as `abandoned` (its process is gone, or it has been pending over an hour). A Desktop/dashboard sign-in that dies mid-poll keeps the class of the error that ended it (`network` for a dropped connection, `auth` for a refusal), not a bare `other`. A new or changed provider API key saved from a form (TUI/Desktop/dashboard) and a newly added custom endpoint start and complete in one action; clearing a key, re-saving the same key, editing an existing endpoint, ecosystem tokens (`GITHUB_TOKEN`, `GH_TOKEN`, `HF_TOKEN`) and keys a tool's settings panel also asks for (e.g. `GEMINI_API_KEY`, `XAI_API_KEY`, `DEEPINFRA_API_KEY`) are not counted from the generic key form (the Desktop's onboarding and model settings mark their saves as a provider connection, so those count). Never a key, token, base URL or error text. Leaving the provider picker before choosing one is not counted. |
 | `hermes.feature_adoption.count` | feature (`memory`, `skills_created`, `delegation`, `cron`, `gateway_platform`, `desktop`, `tui`, `mcp`, `plugins`, `browser`, `voice`, `kanban`, `projects`, `bot_mode`, `curator`), days since install (`same_day`, `1d_to_7d`, `7d_to_30d`, `30d_to_90d`, `gte_90d`, `unknown`) | How long after install each major feature is first really used. Once per feature per install, latched in the local database, derived from the counters above (a foreground memory write, a skill created at the user's request (not by Hermes' background review), a successful MCP/plugin/browser/TTS/kanban tool call, a Desktop/TUI/gateway task, a cron run, a manual curator run; the scheduled curator pass does not count) plus direct first-use reports for Agents view messages and project creation. The age is the owning agent's (its first session). |
 | `hermes.feature_disabled.count` | kind (`toolset`, `skill`, `plugin`, `platform`, `setting`, `memory`, `curator`, `compression`), name, surface (`cli_tools`, `cli_config`, `cli_slash`, `tui`, `desktop`, `dashboard`), event (`disabled`, `re_enabled`) | What users turn off. Diffed at the config write itself: a default-on toolset removed, a skill or plugin added to its disabled list, a default-`true` setting set false (and each moved back). Names are public only when shipped — toolset key, bundled/catalog skill, bundled/catalog plugin (messaging-platform plugins report as `platform`), `DEFAULT_CONFIG` key path (never a value) — else `custom`. Uninstalling a catalog skill counts as `disabled`. Only user entry points record (`hermes tools` / `config` / `skills` / `plugins`, chat slash commands, TUI/Desktop, dashboard); setup and migrations do not, even when a migration runs inside one of them (`hermes config migrate`, an agent created from the dashboard). A setting whose value is a `${VAR}` template is not compared. The diff and the record run on a background thread after the write, outside every config lock. At most once per (kind, name, event) per day. |
-| `hermes.config.off_default` | setting (a shipped `DEFAULT_CONFIG` key path), origin (`custom`, `former_default`) | Which settings to keep, hide or remove: with the daily install snapshot, one row per shipped setting the agent's own `config.yaml` holds at a non-default value, wherever it was changed (CLI, `hermes config set`, a hand edit, Desktop, setup). Only the key path leaves, never the value; the contract refuses any `setting` that is not a shipped path. Two things do imply a value: for an on/off setting the path does (it is the non-default one), and `origin=former_default` says the value is one an older Hermes shipped or seeded there (for a path with a single former value, that value). Both are named in the consent copy. A user-named entry under a shipped empty section (a custom provider, a personality) reports as that section's path (`providers`, `personalities`); keys Hermes does not ship (MCP servers included) are skipped. Not reported: a value equal to the default as the runtime reads it (`"yes"`/`1` for `true`, `""` for `null`), a `${VAR}` template, bookkeeping Hermes writes itself (`onboarding`, `monitoring.install_id`) and the `telemetry` section. `origin` is `former_default` when the value is one Hermes itself once wrote there (`hermes_cli/data/former_config_defaults.json`, from `scripts/gen_former_config_defaults.py`: the defaults `save_config` dumped into the file before it stopped materialising them, and the values `cli-config.yaml.example` seeds), since such a row may be an untouched old file; anything else is `custom`. Its installs per day divided by `hermes.install.snapshot` installs is the share of active agents that changed the setting. At most once per (setting, origin) per day, at most 200 rows. |
+| `hermes.config.off_default` | setting (a shipped `DEFAULT_CONFIG` key path), origin (`custom`, `former_default`) | Which settings to keep, hide or remove: with the daily install snapshot, one row per shipped setting the agent's own `config.yaml` holds at a non-default value, wherever it was changed (CLI, `hermes config set`, a hand edit, Desktop, setup). The local row records the key path and omits the value. The contract refuses any `setting` that is not a shipped path. Two things do imply a value: for an on/off setting the path does (it is the non-default one), and `origin=former_default` says the value is one an older Hermes shipped or seeded there (for a path with a single former value, that value). A user-named entry under a shipped empty section (a custom provider, a personality) reports as that section's path (`providers`, `personalities`); keys Hermes does not ship (MCP servers included) are skipped. Not reported: a value equal to the default as the runtime reads it (`"yes"`/`1` for `true`, `""` for `null`), a `${VAR}` template, bookkeeping Hermes writes itself (`onboarding`, `monitoring.install_id`) and the `telemetry` section. `origin` is `former_default` when the value is one Hermes itself once wrote there (`hermes_cli/data/former_config_defaults.json`, from `scripts/gen_former_config_defaults.py`: the defaults `save_config` dumped into the file before it stopped materialising them, and the values `cli-config.yaml.example` seeds), since such a row may be an untouched old file; anything else is `custom`. Its installs per day divided by `hermes.install.snapshot` installs is the share of active agents that changed the setting. At most once per (setting, origin) per day, at most 200 rows. |
 <!-- ---- end v5 signals ---- -->
 
 <!-- ---- iuf c1 ---- -->
@@ -1035,102 +721,19 @@ two existing metrics say why they failed. Rows recorded before the change keep t
 
 | Metric | Dimensions | Question it answers |
 |---|---|---|
-| `hermes.install.run` | installer (`install_sh`, `install_ps1`, `other`), outcome (`success`, `failed`), failed_stage (`prerequisites`, `repository`, `venv`, `python_deps`, `config`, `products`, `setup`, `gateway`, `complete`, `other`; `none` on success), failure_class (`unsupported_platform`, `download_failed`, `download_digest_mismatch`, `uv_unusable`, `git_missing`, `curl_missing`, `libstdcxx_missing`, `git_extract_failed`, `dir_not_checkout`, `git_clone_failed`, `git_fetch_failed`, `local_changes_blocked`, `git_checkout_failed`, `git_reset_failed`, `commit_not_on_branch`, `filesystem_error`, `python_install_failed`, `deps_install_failed`, `products_build_failed`, `setup_failed`, `gateway_failed`, `interrupted`, `other`; `none` on success), duration bucket (`lt_30s` … `gte_15m`) | How often a fresh `install.sh` / `install.ps1` run succeeds, and at which stage and for which closed reason it fails. The installer runs before the consent question and never sends anything: a full run (not a single `--stage` / `-Stage` call, so the Desktop bootstrap installer's per-stage calls are not counted) leaves one small local file under `$HERMES_HOME/telemetry/shared_metrics/pending_installs/` holding only these tokens, a random id and the start/finish times (never the error text, paths, URLs or host names). A later Hermes start in that agent counts it once, and only when collection is on at that moment; a start with collection off, or any opt-out answer, deletes the files unreported. With sending on, the row is recorded only on a UTC day whose package the send consent gate can pass, that is when a send consent window opened at or before 00:00 UTC that day: an opt-in given during the install itself (the setup stage) opens the window mid-day, so the receipt waits for the first start on a later day instead of landing in the opt-in day's package, which is never sent. With collection on and sending off the row is recorded at the first start and stays on this machine. A receipt that no start counted within 7 days is deleted unreported, so an old install is never counted under a later Hermes version; an unreadable receipt is deleted too. A Ctrl-C, SIGTERM or closed terminal (SIGHUP) that stops the install reads `interrupted`, even when the stage's child caught it and exited with its own error; a Ctrl-C a stage handles and recovers from (setup's provider picker) does not stop the install. So a failed install is counted only once a later install or Hermes start in the same agent succeeds with collection on; a failed install that is never followed by one is never counted. |
-<!-- ---- end iuf c2 ---- -->
+| `hermes.install.run` | installer, outcome, failure stage and class, duration bucket | When local counters are enabled, the next start can count a local install receipt once. |
 
-Local state is written under:
+## Stored records and removal
 
-```text
-$HERMES_HOME/telemetry/shared_metrics/metrics.sqlite3
-$HERMES_HOME/telemetry/shared_metrics/outbox/*.json
-```
+The local SQLite store is `$HERMES_HOME/telemetry/shared_metrics/metrics.sqlite3`.
+The `outbox/` directory next to it contains local JSON history. A random profile
+identifier can link records across days. The local store prunes exported history
+after 30 days during maintenance. Unexported counters can remain longer.
 
-The database keeps transactional aggregate and package-outbox state. Package
-files are immutable delta documents that conform to a closed JSON schema and
-are written with atomic replacement as compact JSON (`jq .` pretty-prints one).
-Once the ingest has accepted or refused a package, the database keeps only its
-send state and drops its copy of the body; the file is the local history copy.
-Each package records the Hermes version,
-OS family, architecture, and install method as bounded client resources.
-Termux reports its OS family as `android` (its Python reports Linux).
-Unrecognized platform or installation values are exported as `unknown`; raw
-platform strings, hostnames, and paths are never included. Fully packaged
-aggregate rows and successfully exported package rows and files are retained
-locally for 30 days. Pending package rows and counters with unexported deltas
-are never pruned.
-Package schemas v1, v2 and v3 remain unchanged for existing outbox files. New
-packages use v4, which adds `failure_class` to `hermes.compression.count` and
-`hermes.memory.op.count` and still accepts their v3 field sets (and, extended in place with additive values only, also after v4 shipped in a stable release,
-`failure_class` on `hermes.extension.install.count` / `hermes.update.run` plus `registry` on the
-former, still accepting their earlier v4 field sets; `hermes.prepared_compaction.count` and the
-snapshot's optional `compression_prepare_ahead`, `group_chat_*` counts, `hosting` and
-`experiment_routine_offer`, and `hermes.routine_offer.count`, arrived the same way), as v3 accepted the v2
-field sets of `hermes.model_route.count`, `hermes.tool_call.count` and the task
-counters, so counters recorded before an upgrade drain safely.
-Vocabularies derived from in-repo registries (tool names, platforms, memory
-providers, error classes) are bounded by pattern in the JSON schema; the
-authoritative allowlist is `shared_metrics_contract.py`. Values Hermes no longer
-emits stay accepted as legacy values so counters recorded by an older version
-still drain: the removed built-in browser tools (`browser_navigate`,
-`browser_snapshot`, `browser_click`, `browser_type`, `browser_scroll`,
-`browser_back`, `browser_press`, `browser_console`, `browser_get_images`,
-`browser_vision`) remain valid tool names, and `camofox` remains a valid browser
-backend label. Camofox now ships as the `camofox` catalog plugin, so its tools
-report `plugin`. The same holds for the five `browser_vault_*` tools that became
-one `browser_vault` tool, and for the `spotify` toolset and its `spotify_*` tools,
-which now ship as the `spotify` catalog plugin and report `plugin` / `custom`.
-A value a stable release shipped never leaves the contract.
-
-Each package contains an `install_id` generated as a random UUID. Despite the
-schema field name, its current scope is one `HERMES_HOME`, so it is more
-precisely a persistent pseudonymous agent identifier. It is not derived from
-hardware, account, host, path, or credential data. It remains stable across
-packages from that agent and can therefore link those local packages.
-Deleting `$HERMES_HOME/telemetry/shared_metrics` resets the identifier together
-with all aggregates and package files.
-
-Remote delivery is opt-in and off by default. Reusing the persistent local
-identifier remotely required a separate product and privacy decision covering
-consent, identity scope, reset behavior, retention, and deletion — that
-decision has been made.
-
-> Those decisions are recorded in
-> [Appendix A](#appendix-a-remote-exporter-decisions-phase-2), and the exporter
-> implementing them has shipped. Collection alone still transmits nothing: the
-> sender runs only when `telemetry.shared_metrics.send` is also true. Each
-> transmitted package carries the stable `install_id` as-is (product decision,
-> 2026-08-27 — see A.2 for the record, including the superseded
-> HMAC-pseudonym design).
-
-The install identity is scoped to one `HERMES_HOME`. To reset it, stop Hermes
-processes and remove `$HERMES_HOME/telemetry/shared_metrics`. This deliberately
-removes the old identity, aggregate database, and queued local packages
-together; the next consented session creates a new identity. Disabling shared
-metrics stops new collection but does not silently delete previously collected
-local state.
-
-### Install origin and Desktop pre-apply stage [#install-origin-and-prepare-stage]
-
-Added inside package schema v4, additive only.
-
-- `hermes.extension.install.count` gains `origin`: who asked for the install. `user` (a CLI
-  command, a slash command, a dashboard / Desktop / TUI click, the MCP add forms), `agent` (the
-  agent's `manage_catalog` / `manage_connections` tools), `default` (the default-plugins pass that
-  installs `default: true` catalog plugins into every home), `migration` (the left-core and
-  memory-provider migrations), `dependency`, `repair`, else `unknown`. The outermost caller names
-  it, so an agent tool driving the user-facing install path stays `agent`. Reliability is still
-  measured over every origin; deliberate adoption is the `user` + `agent` rows. MCP servers that
-  the connectors tool installs (plain and OAuth) and servers an OAuth sign-in adds from the
-  dashboard or Desktop are now counted once at their terminal outcome (`success` at the config
-  commit, `failed` with the probe's class); a sign-in for a server already configured is not an
-  install, and a cancel before the commit is neither. Server names still read `custom`.
-  Legacy shape: rows without `origin` (and the older rows without `failure_class` / `registry`)
-  still validate and drain.
-- `hermes.update.run` `failed_stage` gains `prepare` for Desktop packaged self-updates: the run
-  died in the checks the updater runs on the download BEFORE the installer starts. Earlier
-  Desktop builds reported that step as `verify`, so `verify` rows from older clients are
-  ambiguous between pre- and post-apply and are not relabelled. A Desktop failure still reads
-  `failure_class` `unknown`; `hermes update` keeps `interrupted` as its own failure class.
+Turning off collection preserves existing history. To remove the local history and
+reset the identifier, stop the processes using the profile and remove only its
+`telemetry/shared_metrics/` directory. This does not delete session history, backups
+or records previously sent to other systems.
 
 ## Smoke Test
 
@@ -1151,299 +754,3 @@ verifies model, provider, task, tool, and skill counters in SQLite, validates
 all exported delta packages against the closed schema, verifies the
 pseudonymous client-active counter, and checks that prompt, response, tool-call
 ID, tool-result, and skill-name canaries are absent from the packages.
-
-## Appendix A: Remote Exporter Decisions (Phase 2)
-
-Status: **implemented.** This appendix answers the product and
-privacy questions that "Current Slices" defers to a future remote exporter. It
-records what was decided and why, so the reasoning survives the implementation.
-
-Sending is off by default and requires both `telemetry.shared_metrics.enabled`
-and `telemetry.shared_metrics.send`.
-
-The exporter sends the package files already written under
-`$HERMES_HOME/telemetry/shared_metrics/outbox/` to the Hermes telemetry ingest
-service. That service validates only the envelope (`schema_version` plus a UUID
-`package_id`) and stores the body verbatim in S3.
-
-### A.1 Consent
-
-Transmission is a **separate opt-in** from collection, under a new config key:
-
-```yaml
-telemetry:
-  shared_metrics:
-    enabled: false   # collect locally
-    send: false      # NEW: transmit to the Nous telemetry service
-```
-
-- `send` defaults to **false**. Collection alone never transmits.
-- `send` requires `enabled`. It does **not** imply it: a transmission flag must
-  not silently switch on collection. `send: true` with `enabled: false` warns
-  and does nothing.
-- Like `enabled`, `send` is agent-owned and is not overridden by
-  managed-scope configuration.
-
-Both keys are asked once per agent, with the same two answers everywhere
-(Share with Nous / No thanks). Each answer sets both keys: "Share with Nous"
-writes `enabled: true, send: true`, "No thanks" writes both false. The keys stay
-separate so the sender keeps its own gate. Collecting without sending is no
-longer offered; a hand-edited config can still set it.
-
-| Surface | Where the offer appears |
-| --- | --- |
-| `hermes setup` | At the end of every flow (Quick, Full, Blank Slate, Portal, `--quick`). |
-| `hermes` / `hermes --tui` | Once before an interactive chat starts. Skipped for `-q`, piped or JSON output, spawned actions and Desktop-hosted panes. |
-| Hermes Desktop | A strip above the composer, after first-run onboarding. It never blocks the composer or takes focus. |
-| Web dashboard | A banner above every page, for the agent being managed. |
-
-"No thanks" is the default in the terminal, so pressing Enter never opts
-anyone in. Esc in the terminal and the dashboard banner's ✕ leave the question
-open, so it is asked again next time. The Desktop strip appears only after
-first-run onboarding is finished or skipped. Answering on any surface writes both keys
-to the agent's `config.yaml`, plus `offer_version`, and an agent that already
-carries either key is never asked again. A managed install is never offered.
-
-One exception: before the type-ahead fix, an Enter pressed while `hermes chat`
-was starting could save "No thanks" before the question appeared. A "No thanks"
-recorded without `offer_version` is therefore offered once more on every surface,
-with a note saying why. Any response settles it for good, including Esc or the
-banner's ✕, which keep "No thanks". Answers that opted in are never re-asked.
-
-The offer used to have a third answer that collected without sending ("Local
-only" / "Keep on this computer"). Agents that chose it keep it and are not
-asked again; nothing is sent. Desktop's switch reads off for them and the
-`hermes tools` row reads "collecting locally". To change the answer
-later, use `hermes setup telemetry`, `hermes tools`, or Desktop's Settings ›
-Safety › Privacy & network; each offers the same single on/off choice.
-
-**A package is only sent when its whole period falls inside a recorded
-consent window.** Consent is stored as explicit intervals in the shared-
-metrics SQLite store (`send_consent_windows`): a window opens when `send:
-true` is first observed, is confirmed forward by every later observation,
-and closes — at the last *confirmed* moment, never at the wall clock — when
-`send: false` is observed. A single reconciler derives this table from the
-config on every process start, so wizard changes, hand-edits to
-`config.yaml`, and mid-pass revocations all take the same path, and no
-transition can be missed by any of them.
-
-Any package whose period predates the first window, falls between windows,
-or runs past the newest confirmed moment is excluded — the gate fails
-closed. A fresh package therefore waits at most one process start after its
-period completes before becoming eligible.
-
-The gate is on the **period**, not on the package's creation time. One period
-is split across several packages created on different days: a day's first
-package is written that day, and a tail package for the same period typically
-follows the next day. Gating on creation time would send a period's tail while
-dropping its head, reporting a **silently undercounted** day. Gating on the
-period keeps consent forward-only and every transmitted period complete.
-
-Local history can be up to 30 days old, and that data was collected under a
-promise that nothing is uploaded. Honouring consent forward-only costs at most
-30 days of backlog we never had permission to send.
-
-### A.2 Identity scope — the stable install_id is transmitted as-is
-
-**Decision record.** The original design of this exporter (and revisions 1–8
-of this appendix) transmitted a keyed pseudonym instead of the identifier:
-`HMAC-SHA256(key = locally-held rotating salt, message = install_id)`, with
-the salt rotating every 30 days. On **2026-08-27**, before the feature
-shipped (zero consented users, zero production transmissions), the product
-owner decided the analytical need is a **stable cross-window identity** —
-retention curves, longitudinal install behaviour — which rotation by design
-destroys. The pseudonymization layer was removed in full rather than
-weakened in place.
-
-What is transmitted now:
-
-- Each package carries `install_id` verbatim: the persistent, agent-scoped
-  random UUID described above.
-- It is generated locally (`uuid4`), contains no hardware, account, user, or
-  machine-derived information, and identifies an *agent*, not a person.
-- It is stable until the user deletes the shared-metrics directory, which
-  regenerates it (see A.4).
-
-Consequences stated plainly rather than papered over:
-
-- Packages from one agent correlate **indefinitely**, not per-window.
-  Long-term linkability of one install's daily envelope sequence is now the
-  designed behaviour, not a residue.
-- The A.3 residue analysis of the old design (stable `resource` tuple +
-  contiguous periods bridging rotation windows) is moot — there is no window
-  boundary left to bridge.
-- The setup wizard's consent language states this identity model explicitly;
-  it was updated in the same change that removed the derivation, so no
-  consent was ever collected under the old wording in any shipped build.
-
-**Byte-identical resends still hold.** The transmitted id is recorded on the
-row (`sent_install_id`) when the package is first prepared, and the wire body
-is always rebuilt from that recorded value, so a retry rebuilds identical
-bytes. The contract requires this: resending a `package_id` with different
-content is undefined behaviour. (With a stable id the recorded copy is no
-longer load-bearing against rotation — it remains as the audit column and as
-cheap insurance against any future change to identity semantics.)
-
-### A.3 Rotation — removed (decision record)
-
-Salt rotation was deleted together with the derivation (product decision,
-2026-08-27). This section is retained as a record of what the earlier design
-did and why the removal was accepted:
-
-- Rotation existed to bound long-term linkability: one identity per 30-day
-  window, unrelated identities across windows.
-- The documented residue (see git history for the full analysis): the
-  envelope's stable, low-entropy `resource` tuple plus contiguous daily
-  periods could plausibly bridge windows for rare configurations anyway, so
-  the boundary was a cost-raiser, not a wall.
-- The product need that killed it: cross-window continuity is precisely what
-  retention analysis requires. A boundary that mostly inconveniences honest
-  analysis while only raising costs for a determined correlator was judged
-  the wrong trade once stable identity became a requirement.
-
-There is no salt in the store, no rotation schedule, and no derived
-identifier anywhere in the pipeline.
-
-### A.4 Reset behavior
-
-Removing `$HERMES_HOME/telemetry/shared_metrics` still resets local identity,
-aggregates, and package files, exactly as documented above. Two honest
-qualifications now apply:
-
-- Reset regenerates `install_id`, so subsequent packages transmit a **new**
-  identity. Local reset does give a new remote identity.
-- Reset **cannot unsend**. Packages already transmitted remain in the ingest
-  service's storage under the identifier they were sent with. There is no
-  read-back or delete API in the v1 contract.
-
-Setting `send: false` stops transmission immediately: consent is re-read
-before every package, so a pass already in flight stops after the package it
-is currently sending rather than draining its whole batch. It does not delete
-previously transmitted packages, and it does not stop local collection.
-
-Turning sending off also **closes the consent window** — at the last moment
-consent was actually observed, not at the wall clock. Packages whose periods
-fall between one window and the next are never transmitted, even if sending
-is later re-enabled, and this holds for any number of on/off cycles, across
-hand-edits with no process running, and under a clock that jumps in either
-direction (window opens are clamped above every timestamp already in the
-store; observation marks advance by a bounded step per call, so one glitched
-forward sample cannot drag the confirmation horizon years ahead; a close
-never lands after the closing observation's own clock).
-Unlike the earlier single moving opt-in date, closing and reopening does NOT
-discard the still-undelivered backlog from a previous consented window —
-those packages stay inside their own interval and remain eligible.
-
-One deliberate upgrade-path consequence: packages exported under the
-pre-interval consent model (before `send_consent_windows` existed) predate
-the first recorded window and are therefore never transmitted after an
-upgrade. This is the fail-closed direction — re-importing the old moving
-day-stamp to release them would re-import the semantics five review rounds
-showed to be unsound — and it costs at most the undelivered backlog, never
-collected data.
-
-### A.5 Retention
-
-- **Local:** unchanged — 30 days for successfully exported history, and pending
-  deltas are kept until exported. Send state does **not** extend local
-  retention: a package that could never be sent is still pruned at 30 days.
-  Unbounded local growth against a permanently unreachable endpoint is a worse
-  failure than losing metrics from an install that has been broken for a month.
-- **Remote:** raw packages are retained in S3 without expiry in production and
-  for 30 days in staging.
-
-### A.6 Deletion
-
-There is no remote deletion path in the v1 contract, and this appendix does not
-invent one. What a user can do:
-
-| Action | Effect |
-|---|---|
-| `send: false` | No further packages leave the machine |
-| `enabled: false` | Collection stops; existing local state remains |
-| Remove `.../shared_metrics` | Local identity, aggregates, and files reset; future sends use a new install_id |
-| Delete already-sent data | Not self-service — requires an operator acting on the S3 bucket |
-
-If a deletion-on-request obligation is ever taken on, the lookup path is now
-direct: the user's `install_id` (readable from their local store) is the key
-their data is stored under. Building the service-side delete API remains a
-new product decision, not an implementation detail.
-
-### A.7 What the outbox directory is
-
-Recorded because it was misread once during Phase 2 planning, in a way that
-would have deleted user data.
-
-The directory is **local history, not a send-queue**. `package_outbox` is the
-SQLite table; its `exported_at` column means "written to disk", not "sent".
-Files are immutable and pruned **by age alone**.
-
-The ingest contract says senders should delete a package from their outbox on
-`202`. **The exporter does not do this.** Deleting on acknowledgement would
-repurpose the user's 30-day local history as a transmission queue and destroy
-state they were promised. Send state lives in new columns on the
-`package_outbox` table instead; the files are untouched by transmission.
-
-### A.8 Scope note
-
-The `install_id` field inside the package body is transmitted as the
-generator wrote it (rewritten from the row's frozen `sent_install_id`, which
-records the same value). No other payload field changes, nothing is added,
-and the service treats the whole body as opaque. Payload schema evolution
-therefore stays a sender-side concern, as before.
-
-### A.9 Delivery health and the retry budget [#delivery-health]
-
-- **Transient failures never strand a package.** Transport errors, 5xx, 429 and 403/404 give their send claim back; `send_attempts` now counts only claims that never settled (the sender crashed or its lease lapsed mid-send). After 25 such claims the row becomes `send_state = 'expired'` with a warning, instead of staying `pending` and invisible until retention deletes it. Before this, about 6 hours of active use while offline (25 passes at the 15-minute floor) silently stranded every queued package.
-- **Backoff grows, so an outage stays cheap.** A new additive `transient_failures` column doubles the per-package wait after each consecutive transient failure (15 minutes, 30 minutes, then hourly), and a package that already failed gets one request per pass instead of three, so a long outage costs at most one request an hour per queued package and a package goes out within an hour of the network coming back. A 429's `Retry-After` still applies to the first failure. Send consent is re-read before every POST, including in-pass retries.
-- **A wedged store folds, then counts.** The in-memory queue of writes a busy store could not take stays bounded at 1,024 entries. Plain counter increments are folded by key first (they are additive and commute), so they are never lost; stateful updates (rollup closures, daily latches) keep their order and are never merged. Only what still does not fit is dropped, logged, and counted as `overflow` inside the next write that commits, never through the busy queue itself.
-- **Health rows are not activity.** A period whose only unsent rows are `hermes.telemetry.delivery` opens no package; those rows ride the next package of the same day and resource, or are pruned with local history. Without this, each send would create the next day's package and an idle install would keep reporting itself active.
-- **Legacy shapes.** Earlier clients send no `hermes.telemetry.delivery` rows and hold transient-failed packages as `pending` with `send_attempts` up to 25. Earlier readers of the same database ignore the new column and select only `send_state` NULL or `pending`, so they never resend an `expired` row.
-
-### A.10 Desktop onboarding delivery (legacy shapes) [#a9-desktop-onboarding-delivery]
-
-Decision record for `hermes.desktop.onboarding`. The row shape is unchanged
-(`step` x `event`, closed sets); one step value was added.
-
-| | Older clients | Current clients |
-|---|---|---|
-| Backend claim | O_EXCL file `telemetry/shared_metrics/desktop_onboarding/<step>.<event>`, created before the row was emitted | `telemetry_state` key `desktop_onboarding:<step>.<event>`, written in the same transaction as the row |
-| RPC reply | `{ok: true}` always | `{ok: true, recorded: <bool>}`; `false` = collection off here or the store did not commit |
-| Renderer | marked `sent` before the request; rejections swallowed; in-memory queue dropped on scope switch | `sent` dedupes; a `:frames:onboarding:unacked` list keeps the step until a reply settles it, resent on flush/tick |
-| First message | `first_message` once any other step (including `consent`) was on record | `first_message` needs a first-run step other than `consent`; otherwise `first_message_unattributed` |
-
-An older latch file still settles its step without a second row, and is
-deleted with the store claims when collection is turned off. Rows sent
-by older clients may lack steps lost to a failed emit and may count
-late opt-ins as `first_message`; they are not re-labelled. Nothing new
-is persisted before the consent answer, and the unacknowledged list is
-purged with the rest of the scope's local record on withdrawal.
-
-### A.11 Desktop layout preferences
-
-`hermes.desktop.layout` reports the last layout of an active day, not a history
-of changes. Counting only changes would miss people who keep the defaults.
-An open but untouched window contributes nothing. The existing
-`shared_metrics.desktop_connections` report carries the finished UTC day’s snapshot,
-so switching agents or machines does not add another count. It shares that
-report's consent checks, withdrawal handling and retry rules. Older clients
-may report connections without a layout; absence does not mean defaults.
-
-Only the four fields listed for `hermes.desktop.layout` and their fixed sets
-of values are allowed on this counter. It adds
-no raw settings, interaction timestamps, identifiers or other setting values.
-For each layout share, divide by layout reports for the same day and shell,
-not by all connection reports or all active agents. Two apps reporting through
-the same agent on the same day can count only once, so these are reporting
-app-days, not distinct people.
-
-### A.12 Feature test groups
-
-The group is one of three words on a row that was already sent, so it adds no package, request or identifier.
-It does change one thing: sharing can now affect which features a new install gets in its first weeks. The
-consent copy says so on the terminal and in Desktop. Installs that agreed under the earlier copy are normally
-over a day old when they receive this version, so they are never drawn and report `none`. The exception is an
-install that agreed and updated within its first day.
-
-The names of tests are a closed list in `shared_metrics_experiments.py`, matched by the package schema, so a
-new test cannot send anything without a schema change and its privacy review.

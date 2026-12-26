@@ -1,8 +1,10 @@
 # Hermes Agent · geeknik fork
 
-[中文](README.zh-CN.md) · [Español](README.es.md) · [اردو](README.ur-pk.md) · [Documentation](apps/docs/content/en/index.mdx) · [Issues](https://github.com/geeknik/hermes-agent/issues)
+[中文](README.zh-CN.md) · [Español](README.es.md) · [اردو](README.ur-pk.md) · [Documentation](apps/docs/content/en/index.mdx) · [Privacy](PRIVACY.md) · [Issues](https://github.com/geeknik/hermes-agent/issues)
 
 Hermes runs a coding assistant in your terminal and connects it to editors and messaging platforms through a gateway. This fork focuses on long-running projects. You can resume work by directory, review what Hermes wants to remember, and measure whether changes to its instructions actually help.
+
+**Privacy.** This fork removes the shared-metrics uploader and Nous diagnostics uploads. Local usage counters default to off. [See what can still leave your machine](PRIVACY.md), including model requests, update checks and operator-configured tracing.
 
 **Already installed?** Run `hermes attention` for pending decisions, or jump to [updates](#updates).
 
