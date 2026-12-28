@@ -175,6 +175,9 @@ class CLITuiRuntimeMixin:
         from cli import _DIM, _PASTE_REF_RE, _RST, _cprint, _detect_file_drop, _looks_like_slash_command, _strip_leaked_bracketed_paste_wrappers, _strip_leaked_terminal_responses_with_meta
         from agent.completion_notices.rendering import TimelineNotification
         from hermes_cli.cli_loops_mixin import AutomaticPrompt, SubmittedPrompt
+        feedback = getattr(self, "_turn_feedback", None)
+        if feedback:
+            feedback.dismiss()
         original = user_input[0] if isinstance(user_input, tuple) else user_input
         original = getattr(original, "text", original)
         automatic = original if isinstance(original, AutomaticPrompt) else None
@@ -257,6 +260,7 @@ class CLITuiRuntimeMixin:
         self._pet_turn_error = self._pet_reasoning = False
         self._turn_summary_begin()
         self._app.invalidate()
+        session_id, started_at = getattr(self, "session_id", None), time.time()
         try:
             self.chat(notification_preview or user_input, images=submit_images or None, voice_input=is_voice_input)
         finally:
@@ -264,6 +268,10 @@ class CLITuiRuntimeMixin:
             if isinstance(original, SubmittedPrompt):
                 reply = SubmittedPrompt(reply, submitted_at=original.submitted_at)
             self._tui_after_turn(user_message=reply, verify_at=automatic.verify_at if automatic else 0.0)
+        if (feedback and session_id and isinstance(original, SubmittedPrompt)
+                and automatic is None and not (is_voice_input or is_seeded_query or notification_preview)
+                and self._program_turn_outcome == ("done", "") and not self._last_turn_interrupted):
+            feedback.request(session_id, started_at)
 
     def _tui_run_slash_input(self, user_input: str):
         """Dispatch a slash command. Returns the pending agent seed to run as a chat turn, else None."""

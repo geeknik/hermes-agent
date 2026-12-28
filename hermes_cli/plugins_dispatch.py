@@ -51,6 +51,7 @@ _HOOK_TIMEOUT_BOUNDED_HOOKS: set[str] = {
     "post_gateway_admission",
     # Operator advice is optional, including when collected during interactive startup.
     "on_attention",
+    "on_cli_feedback",
     # Observer on every local session's commands, fired by the gateway (gateway/session_commands.py).
     "pre_command",
     # Fires inside the compression commit window (lease held): a hung plugin must not wedge the session.
