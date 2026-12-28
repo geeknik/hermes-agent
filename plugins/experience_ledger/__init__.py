@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from hermes_constants import get_hermes_home
 
-from . import evidence, hypotheses, rollout, runner_output
+from . import evidence, feedback, hypotheses, rollout, runner_output
 from .attention import attention
 from .inference import Metrics
 from .lean import LeanCounts
@@ -80,6 +80,7 @@ class Turn:
     lean: LeanCounts = field(default_factory=LeanCounts)
     failures: Counter = field(default_factory=Counter)
     loaded_skills: set[str] = field(default_factory=set)
+    feedback_link: feedback.Link | None = field(default=None, repr=False)
 
     def tool(self, name: str, args: dict, status: str, result: object, duration_ms: int) -> None:
         self.coding |= name in _CODING
@@ -237,6 +238,12 @@ class Observer:
         self.active: OrderedDict[tuple, Turn] = OrderedDict()
         self.lock = threading.Lock()
         self.salt = secrets.token_bytes(32)
+        self.feedback_enabled = False
+
+    def cli_feedback(self, *, session_id="", started_at=0.0, choice="", token=""):
+        if not self.feedback_enabled:
+            return None
+        return feedback.respond(get_hermes_home(), session_id, started_at, choice, token)
 
     def _session_tag(self, value: str) -> str:
         # Correlate turns only within this observer's lifetime.
@@ -260,6 +267,8 @@ class Observer:
             if key in self.active:
                 return
             turn = Turn(session)
+            if self.feedback_enabled and kwargs.get("platform") in ("cli", "local"):
+                turn.feedback_link = feedback.link(session_id)
             self.active[key] = turn
             if len(self.active) > _MAX_ACTIVE:
                 self.active.popitem(last=False)
@@ -437,6 +446,12 @@ def register(ctx):
     ctx.register_hook("post_api_request", observer.api)
     ctx.register_hook("post_tool_call", observer.tool)
     ctx.register_hook("on_session_end", observer.end)
+    try:
+        ctx.register_hook("on_cli_feedback", observer.cli_feedback)
+        config = getattr(ctx, "get_config", None)
+        observer.feedback_enabled = config is None or config("post_turn_feedback", True) is True
+    except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        _LOG.debug("Local feedback unavailable (%s)", type(exc).__name__)
     if hasattr(ctx, "register_command"):
         ctx.register_command("turn-review", handler=observer.turn_review,
                              description="Find the latest coding turn in this chat for terminal review")

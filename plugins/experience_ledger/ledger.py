@@ -26,6 +26,7 @@ _VERDICTS = ("verified", "rejected", "needs_correction", "unrated")
 _MIN_TURNS = 3
 _MIN_GROUPS = 2
 _WEEK = 7 * 86400
+FEEDBACK_TTL = 300
 _LOG = logging.getLogger(__name__)
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS turns (
@@ -90,6 +91,7 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
             conn.execute("CREATE TABLE IF NOT EXISTS skill_turns ("
                          "turn_id INTEGER REFERENCES turns(id) ON DELETE CASCADE, tag BLOB NOT NULL,"
                          "PRIMARY KEY(tag, turn_id))")
+            _feedback_tables(conn)
             now = int(time.time())
             conn.execute("DELETE FROM turns WHERE recorded < ?", (now - 30 * 86400,))
             conn.execute("CREATE TABLE IF NOT EXISTS skill_events (id INTEGER PRIMARY KEY,"
@@ -101,6 +103,38 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
             yield conn
     finally:
         conn.close()
+
+
+def _feedback_tables(conn: sqlite3.Connection) -> None:
+    conn.execute("CREATE TABLE IF NOT EXISTS feedback_links ("
+                 "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
+                 "began REAL NOT NULL, nonce BLOB NOT NULL, proof BLOB NOT NULL,"
+                 "finished REAL NOT NULL, challenge BLOB)")
+    # Keep only the observer's existing group tag for rate limiting. An offer
+    # counts even when ignored or its underlying measurement ages out early.
+    conn.execute("CREATE TABLE IF NOT EXISTS feedback_offers ("
+                 "session_tag TEXT PRIMARY KEY, offered REAL NOT NULL)")
+    now = time.time()
+    conn.execute("DELETE FROM feedback_links WHERE finished <= ? OR finished > ?", (now - FEEDBACK_TTL, now))
+    conn.execute("DELETE FROM feedback_offers WHERE offered <= ?", (now - 30 * 86400,))
+
+
+def _link_feedback(conn: sqlite3.Connection, turn, number: int) -> None:
+    # Even an ineligible newer turn invalidates an outstanding prompt.
+    conn.execute("DELETE FROM feedback_links WHERE EXISTS ("
+                 "SELECT 1 FROM turns WHERE id = feedback_links.turn_id AND session_tag = ?)", (turn.session,))
+    if turn.feedback_link is None:
+        return
+    eligible = conn.execute(
+        "SELECT 1" + inference._MEASURED + " AND id = ? AND state = 'completed'"
+        " AND (edits > 0 OR EXISTS (SELECT 1 FROM check_grades WHERE turn_id = turns.id))",
+        (number,),
+    ).fetchone()
+    if eligible:
+        conn.execute("INSERT INTO feedback_links (turn_id, began, nonce, proof, finished) VALUES (?,?,?,?,?)",
+                     (number, *turn.feedback_link, time.time()))
+        conn.execute("DELETE FROM feedback_links WHERE turn_id <= ("
+                     "SELECT turn_id FROM feedback_links ORDER BY turn_id DESC LIMIT 1 OFFSET 128)")
 
 
 def record(home, turn, state, elapsed_ms):
@@ -135,6 +169,7 @@ def record(home, turn, state, elapsed_ms):
             turn.shadow.save(conn, number)
         turn.lean.save(conn, number)
         turn.inference.save(conn, number)
+        _link_feedback(conn, turn, number)
         conn.execute("DELETE FROM turns WHERE id <= (SELECT id FROM turns ORDER BY id DESC LIMIT 1 OFFSET 5000)")
 
 
@@ -235,16 +270,22 @@ def rate(home: Path, number: int, verdict: str, *, unrated_only: bool = False) -
     if verdict not in _VERDICTS or not 0 < number < 2**63:
         raise ValueError("Invalid review")
     with database(home) as conn:
-        updated = conn.execute(
-            "UPDATE turns SET verdict = ? WHERE id = ? AND (? = 0 OR verdict = 'unrated')",
-            (verdict, number, unrated_only),
-        )
-        if not updated.rowcount:
-            if unrated_only:
-                raise TrialError("Observation changed or expired. Review the current list again.")
-            raise ValueError("Unknown or expired observation")
-        rollout.review(conn, number, verdict)
+        apply_rating(conn, number, verdict, unrated_only=unrated_only)
     return {"id": number, "verdict": verdict}
+
+
+def apply_rating(conn: sqlite3.Connection, number: int, verdict: str, *, unrated_only: bool) -> None:
+    """Consume any pending prompt and enforce rollback in the same transaction as the review."""
+    updated = conn.execute(
+        "UPDATE turns SET verdict = ? WHERE id = ? AND (? = 0 OR verdict = 'unrated')",
+        (verdict, number, unrated_only),
+    )
+    if not updated.rowcount:
+        if unrated_only:
+            raise TrialError("Observation changed or expired. Review the current list again.")
+        raise ValueError("Unknown or expired observation")
+    conn.execute("DELETE FROM feedback_links WHERE turn_id = ?", (number,))
+    rollout.review(conn, number, verdict)
 
 
 def _skill_tag(conn: sqlite3.Connection, name: str) -> bytes:
