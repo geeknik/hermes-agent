@@ -33,12 +33,18 @@ def terminal(monkeypatch):
         monkeypatch.setattr(stream, "isatty", lambda: True)
     layout, _ = cli._tui_build_layout(kb)
     app = Application(layout=layout, key_bindings=kb, input=DummyInput(), output=DummyOutput())
-    # We feed complete keys. Keep escape-sequence timers out of the task queue.
-    app.timeoutlen = None
     app.reset()
     tasks = asyncio.Queue()
     cli._app = app
-    monkeypatch.setattr(app, "create_background_task", tasks.put_nowait)
+    # Only synchronize feedback. The real key processor also schedules unrelated
+    # completions, history suggestions and escape-sequence timers.
+    update = cli._turn_feedback._update
+
+    async def track(*args):
+        tasks.put_nowait(asyncio.current_task())
+        await update(*args)
+
+    monkeypatch.setattr(cli._turn_feedback, "_update", track)
     assert cli._turn_feedback.widget in layout.container.children
 
     def finish(**kw):
@@ -89,7 +95,7 @@ async def test_keyboard_records_one_rating_on_the_displayed_turn(terminal, monke
     cli._approval_state = None
     _press(cli._app, key)
     assert not _active(kb, key)
-    await tasks.get_nowait()
+    await (await asyncio.wait_for(tasks.get(), 2))
     assert "saved locally" in widget.content.content.text()
     with ledger.database(get_hermes_home()) as conn:
         assert [row[0] for row in conn.execute("SELECT verdict FROM turns")] == [expected]
@@ -98,7 +104,7 @@ async def test_keyboard_records_one_rating_on_the_displayed_turn(terminal, monke
 
 
 @pytest.mark.asyncio
-async def test_typeahead_enter_and_session_changes_cannot_rate(terminal, monkeypatch):
+async def test_typeahead_preserves_numeric_chat_input(terminal, monkeypatch):
     cli, kb, tasks = terminal
     hook = Mock(return_value=[{"token": "a" * 32, "number": 1}])
     monkeypatch.setattr(plugins, "invoke_hook", hook)
@@ -110,22 +116,31 @@ async def test_typeahead_enter_and_session_changes_cannot_rate(terminal, monkeyp
     assert buf.text == "1"
     buf.text = ""
     assert not _active(kb, Keys.F2)
-    for action in ("enter", "session", "typing"):
-        _dispatch(cli)
-        await (await asyncio.wait_for(tasks.get(), 2))
-        assert _active(kb, Keys.F3)
-        if action == "enter":
-            _press(cli._app, Keys.ControlM)
-        elif action == "session":
-            cli.session_id = "other"
-        else:
-            buf.text = "2"
-            buf.text = ""
-        assert not _active(kb, Keys.F3)
-    assert tasks.empty() and all(call.kwargs["choice"] == "" for call in hook.call_args_list)
     _dispatch(cli, SubmittedPrompt("1"))
     cli.chat.assert_called_once_with("1", images=None, voice_input=False)
     cli._turn_feedback.dismiss()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["enter", "session", "typing"])
+async def test_skip_does_not_submit_a_vote(terminal, monkeypatch, action):
+    cli, kb, tasks = terminal
+    hook = Mock(return_value=[{"token": "a" * 32, "number": 1}])
+    monkeypatch.setattr(plugins, "invoke_hook", hook)
+    _dispatch(cli)
+    await (await asyncio.wait_for(tasks.get(), 2))
+    assert _active(kb, Keys.F3)
+    if action == "enter":
+        _press(cli._app, Keys.ControlM)
+    elif action == "session":
+        cli.session_id = "other"
+    else:
+        cli._app.current_buffer.text = "2"
+        cli._app.current_buffer.text = ""
+    assert not _active(kb, Keys.F3)
+    assert not cli._app.current_buffer.text and cli._pending_input.empty()
+    await asyncio.sleep(0)
+    assert tasks.empty() and all(call.kwargs["choice"] == "" for call in hook.call_args_list)
 
 
 @pytest.mark.asyncio
@@ -150,6 +165,7 @@ async def test_no_poll_on_automatic_failed_or_busy_turns(terminal):
     _dispatch(cli, outcome="error")
     cli._pending_input.put(SubmittedPrompt("next"))
     _dispatch(cli)
+    await asyncio.sleep(0)
     await asyncio.sleep(0)
     assert tasks.empty() and not _active(kb, Keys.F4)
 
