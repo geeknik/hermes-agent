@@ -69,6 +69,8 @@ Run `hermes attention all` to include hidden reminders. In an interactive client
 
 Enable the optional [experience ledger](plugins/experience_ledger/README.md) in your coding profile with `hermes plugins enable experience_ledger`. Start a new session and work as usual.
 
+After selected coding turns, the classic terminal offers **F2 Verified**, **F3 Needed correction** or **F4 Rejected**. Rate only work you checked. Press Enter or keep typing to skip. [Sampling and opt-out](plugins/experience_ledger/README.md#reviewing-the-turn-you-just-finished) explains the three-per-day limit.
+
 - `hermes improve patterns` groups repeated tool errors. An approval reminder counts turns with multiple blocks. Different operations can trigger the same reminder. [Unattended approval guidance](apps/docs/content/en/user-guide/security.md#unattended-recovery) explains how to resume.
 - `hermes improve weekly` compares two seven-day windows. [Check agreement](plugins/experience_ledger/README.md#weekly-comparisons) shows how often the final check exit matched your review of the same completed turn. Look at `compared` and `session_groups` before interpreting the rate. A missing comparison gives `null`.
 - `hermes improve observations` shows the last attributable check for each turn. For a command like `pytest -q | tail`, Hermes can now distinguish a failed test run from a successful filter when the terminal reports both exit codes. A clean exit never awards a verified review.

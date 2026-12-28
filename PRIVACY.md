@@ -16,6 +16,12 @@ work has finished.
   can include sensitive text, file paths and tool results. Keep the profile directory
   and its backups private. In a remote session the gateway host can be a different
   machine from your terminal.
+- The optional [experience ledger](plugins/experience_ledger/README.md#reviewing-the-turn-you-just-finished)
+  stores ratings locally. To match a terminal to a turn it keeps a random
+  per-turn key and a digest of the session ID for up to five minutes of use.
+  It retains a session group tag and offer time for 30 days to limit reminders.
+  Expired records are removed on the next ledger access. The rating keys
+  add no chat messages and trigger no model calls.
 - Optional usage counters default to off. Check or change them with
   `hermes setup telemetry`. An existing `telemetry.shared_metrics.enabled: true`
   still enables local counters. The old `send` and `endpoint` settings are ignored.

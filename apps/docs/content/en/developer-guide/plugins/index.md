@@ -2077,6 +2077,7 @@ Every name in `hermes_cli.plugins.VALID_HOOKS` has at least one core fire site. 
 | `on_session_delete` | `session_retention.py` `emit_session_deleted` |
 | `on_session_open` | `gateway/session_open.py` `_Open._deliver` |
 | `on_skill_lifecycle` | `tools/skill_usage.py` `_emit_skill_lifecycle` |
+| `on_cli_feedback` | Classic interactive CLI only, Python plugins. Receives `session_id`, `started_at` (Unix seconds), `choice` and `token`. Both strings are empty when requesting an offer. Return `None` to abstain or a mapping with a positive turn `number` and a single-use `token` (32 lowercase hex digits). Exactly one response is required. On a keypress validate the token and turn, record `choice` (`1` verified, `2` needs correction, `3` rejected) and return a boolean `accepted` field. Ignore tokens you did not issue. Keep data local, expire unused offers and never log identifiers or tokens. |
 | `on_attention` | `hermes_cli/attention/sources.py` `_extensions` requests local operator advice. Return a list of up to 12 objects with exactly `id` (lowercase slug), `message` (up to 220 printable characters), `command` (display-only Hermes subcommand without flags), and `weekly` (boolean). Use stable, unique IDs. Read local state only, omit private content, and never start jobs or call a model. Python plugins only. |
 | `subagent_start` | `agent/subagents/spawn.py` `_build_child_agent` |
 | `subagent_stop` | `agent/subagents/results.py` `_fire_subagent_stop_hooks` |

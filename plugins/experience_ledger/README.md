@@ -200,6 +200,42 @@ differ, so these observations alone cannot establish an improvement.
 
 ### Reviewing the turn you just finished
 
+With this plugin enabled, the classic interactive CLI can show an optional
+rating above the empty composer. Rate only the work you checked.
+
+| Key | Result |
+| --- | --- |
+| F2 | Verified |
+| F3 | Needed correction |
+| F4 | Rejected |
+| Enter or typing | Skip and leave the turn unrated |
+
+An eligible turn must come from a human submission, finish successfully,
+have complete timing and usage data, and include a successful patch or file
+write or a graded check. An offer counts even if skipped. The limits are
+one per session group within 30 days, one per hour and three per rolling
+24 hours per profile. A gateway restart can start a new group.
+An offer expires five minutes after completion. A newer turn or a manual
+review can invalidate it sooner. Keys already assigned to other actions
+take priority. Piped input, voice mode and automated prompts get no offer.
+
+Ratings use the same local review path as manual reviews. A correction or
+rejection stops an active rollout that affected that turn. A rating neither
+changes the automatic check grade nor authorizes another experiment.
+To keep measuring turns without these prompts, merge this setting into
+the profile's `config.yaml` and restart the CLI and its gateway.
+
+```yaml
+plugins:
+  entries:
+    experience_ledger:
+      settings:
+        post_turn_feedback: false
+```
+
+For manual review, including terminals that intercept function keys,
+use the following workflow.
+
 Type `/turn-review` in a local chat. It shows the most recent recorded
 coding turn in that chat, its UTC timestamp, state, check grade and current
 verdict. A later conversation-only turn won't replace it. This lookup uses
