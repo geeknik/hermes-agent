@@ -8,7 +8,7 @@ headers while dropping headers from the previous endpoint.
 from unittest.mock import MagicMock, patch
 
 from run_agent import AIAgent
-from agent.context_compressor import ContextCompressor
+from agent.compaction.context_compressor import ContextCompressor
 
 
 def _make_agent(provider="copilot", base_url="https://api.githubcopilot.com") -> AIAgent:

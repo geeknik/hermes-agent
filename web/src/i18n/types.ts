@@ -281,7 +281,6 @@ export interface Translations {
   // ── Models page ──
   models: {
     modelsUsed: string;
-    estimatedCost: string;
     tokens: string;
     sessions: string;
     avgPerSession: string;
@@ -948,6 +947,12 @@ export interface Translations {
   };
 
   // ── Channels page: catalog platforms not installed yet ──
+  mcpSignIn: {
+    kept: (name: string) => string;
+    keep: string;
+    signOut: string;
+    signedOut: (name: string) => string;
+  };
   channelsCatalog: {
     title: string;
     hint: string;
