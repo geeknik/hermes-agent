@@ -83,6 +83,18 @@ After selected coding turns, the classic terminal offers **F2 Verified**, **F3 N
 
 Enabling the plugin does not install a scheduler or authorize model calls for replays. See [scheduled experiments](plugins/experience_ledger/README.md#scheduled-experiments) for limits and revocation.
 
+### Measuring tool recovery
+
+In `hermes improve weekly`, compare `recovery.by_cause` across weeks. Hermes follows the first eligible failure in each non-interrupted coding turn. It matches a foreground terminal command and requested directory after an execution error, missing prerequisite or timeout. After a stale write, it matches the same requested file path. A different command or path may solve the problem but cannot establish a match.
+
+The first match from a later model response determines the group. A changed timeout argument or file content takes precedence over intervening calls. Otherwise, `after_other_calls` means Hermes used tools in a separate response before retrying, and `unchanged` means it repeated the request directly.
+
+- Compare `first_successes` with `turns` to see how often that first retry worked. `eventual_successes` includes later matches, even if the approach changed again.
+- `mean_calls_to_success` counts all observed tool completions after the failure through the first confirmed success, including parallel calls. It excludes unresolved turns and is `null` without a success.
+- `unmatched_turns` is the subset of `tracked_turns` without a comparable retry. `unsupported_turns` and `unmeasured_turns` separate other error turns from older records without this measurement.
+
+Success requires a clean foreground exit (including reported pipeline stages) or a verified file write. These outcomes never rate a task or change permissions. Matching happens in memory. The ledger saves only categories and counts.
+
 ## Fork priorities
 
 We review upstream changes weekly. We weigh fixes for daily use, measured performance gains and conflicts with fork behavior before deciding whether to merge or backport. A review never deploys changes.

@@ -21,6 +21,7 @@ from .attention import attention
 from .inference import Metrics
 from .lean import LeanCounts
 from .ledger import database, observe_skill, record, run_command, session_review, setup_parser
+from .recovery import Recovery
 from .shadow import ReadShadow
 
 _LOG = logging.getLogger(__name__)
@@ -81,16 +82,20 @@ class Turn:
     failures: Counter = field(default_factory=Counter)
     loaded_skills: set[str] = field(default_factory=set)
     feedback_link: feedback.Link | None = field(default=None, repr=False)
+    recovery: Recovery = field(default_factory=Recovery, repr=False)
 
-    def tool(self, name: str, args: dict, status: str, result: object, duration_ms: int) -> None:
+    def tool(self, name: str, args: dict, status: str, result: object, duration_ms: int,
+             api_request_id: str = "") -> None:
         self.coding |= name in _CODING
         self.calls += 1
         if name == "skill_view" and status == "ok" and not args.get("file_path") and len(self.loaded_skills) < 32:
             if skill := evidence.loaded_name(result):
                 self.loaded_skills.add(skill)
-        if status == "error":
+        cause = evidence.classify(name, result) if status == "error" else None
+        if cause:
             self.errors += 1
-            self.failures[evidence.classify(name, result)] += 1
+            self.failures[cause] += 1
+        self.recovery.observe(self.calls, api_request_id, name, args, cause, status == "ok", result)
         if type(duration_ms) is int and 0 <= duration_ms <= 86_400_000:
             self.tool_ms += duration_ms
         if name == "read_file":
@@ -302,7 +307,7 @@ class Observer:
         with self.lock:
             turn = self.active.get((get_hermes_home(), turn_id))
             if turn is not None:
-                turn.tool(tool_name, args or {}, status, result, duration_ms)
+                turn.tool(tool_name, args or {}, status, result, duration_ms, kwargs.get("api_request_id", ""))
 
     def end(self, turn_id="", completed=None, interrupted=False, failed=False, **kwargs):
         if not turn_id or type(completed) is not bool:

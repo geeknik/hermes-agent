@@ -17,7 +17,7 @@ from typing import TypedDict
 
 from hermes_constants import get_hermes_home
 
-from . import automation, evidence, inference, lean, priorities, rollout, shadow, suggestions
+from . import automation, evidence, inference, lean, priorities, recovery, rollout, shadow, suggestions
 from .hypotheses import (
     Trial, TrialError, evaluate, history, plan_identity, propose, record_replay, replays, run_suite,
 )
@@ -65,6 +65,7 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
             lean.ensure_table(conn)
             inference.ensure_table(conn)
             evidence.ensure_table(conn)
+            recovery.ensure_table(conn)
             conn.execute("CREATE TABLE IF NOT EXISTS check_grades ("
                          "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
                          "grade TEXT NOT NULL CHECK (grade IN ('zero_exit', 'nonzero_exit')))")
@@ -161,6 +162,8 @@ def record(home, turn, state, elapsed_ms):
             conn.execute("INSERT INTO test_output(turn_id, signal) VALUES (?, ?)", (number, turn.test_output))
             conn.execute("INSERT INTO wrapper_status(turn_id, hint) VALUES (?, ?)", (number, turn.wrapper_status))
         evidence.save(conn, number, turn.failures)
+        if turn.errors and state != "interrupted":
+            turn.recovery.save(conn, number)
         for name in turn.loaded_skills:
             conn.execute("INSERT INTO skill_turns VALUES (?, ?)", (number, _skill_tag(conn, name)))
         if turn.rollout_id:
@@ -515,6 +518,7 @@ def _weekly_report(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dic
     ))
     return {**report, "check_kinds": kinds, "check_grades": grades, "check_coverage": _check_coverage(conn, end),
             "failure_recurrence": evidence.failure_recurrence(conn, end - _WEEK, end),
+            "recovery": recovery.weekly(conn, end - _WEEK, end),
             "check_agreement": _check_agreement(conn, end), "check_outcomes": _check_outcomes(conn, end),
             "test_output": _output_summary(conn, end), "wrapper_status": _wrapper_summary(conn, end)}
 

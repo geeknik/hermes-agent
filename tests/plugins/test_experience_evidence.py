@@ -5,8 +5,97 @@ import time
 from types import SimpleNamespace
 
 from hermes_constants import get_hermes_home
-from plugins.experience_ledger import Turn, ledger
+from plugins.experience_ledger import Observer, Turn, ledger
 from plugins.experience_ledger.ledger import database, patterns, record
+
+
+def test_recovery_distinguishes_first_retry_from_later_success_and_counts_calls():
+    home = get_hermes_home()
+    observer = Observer()
+    observer.begin(turn_id="private-turn")
+
+    def terminal(request, command, timeout, code):
+        observer.tool(turn_id="private-turn", tool_name="terminal", api_request_id=request,
+                      args={"command": command, "timeout": timeout, "workdir": "/private-dir"},
+                      status="error" if code else "ok",
+                      result=json.dumps({"exit_code": code, "output": "Timed out" if code else "private-data"}))
+
+    terminal("private-first", "private-command", 5, 124)
+    terminal("private-first", "private-command", 5, 0)  # sibling, before the model saw the error
+    terminal("private-next", "other", 5, 0)
+    terminal("private-retry", "private-command", 10, 124)
+    terminal("private-final", "private-command", 15, 0)
+    observer.end(turn_id="private-turn", completed=True)
+    weekly = ledger._weekly(home, SimpleNamespace(skill=None))
+    current = weekly["current"]
+    assert current["reviewed"] == current["verified"] == 0
+    report = current["recovery"]
+    assert report["tracked_turns"] == 1 and report["unmatched_turns"] == 0
+    assert report["by_cause"]["timeout"]["changed_timeout"] == {
+        "turns": 1, "first_successes": 0, "eventual_successes": 1, "mean_calls_to_success": 4,
+    }
+    with database(home) as conn:
+        assert "private-" not in "\n".join(conn.iterdump())
+        conn.execute("DELETE FROM turns")
+        assert not conn.execute("SELECT 1 FROM tool_recovery").fetchone()
+
+
+def test_recovery_requires_an_attributable_result_and_excludes_legacy_and_interrupted_turns():
+    home = get_hermes_home()
+    observer = Observer()
+    for index, result in enumerate((
+        {"exit_code": 0, "session_id": "job"}, {"exit_code": 0, "pipeline_status": [1, 0]},
+        {"exit_code": False}, {"exit_code": 0, "cwd_fallback": "elsewhere"},
+        {"exit_code": 0, "executed": False}, {"exit_code": 0}, {"exit_code": 0},
+    )):
+        observer.begin(turn_id="turn")
+        for request, payload in (("first", {"exit_code": 1}), ("second", result)):
+            observer.tool(turn_id="turn", tool_name="terminal", args={"command": "example"},
+                          api_request_id=request, result=payload, status="error" if request == "first" else "ok")
+        observer.end(turn_id="turn", completed=True, interrupted=index == 5)
+    with database(home) as conn:
+        conn.execute("DELETE FROM tool_recovery WHERE turn_id = 7")
+    report = ledger._weekly(home, SimpleNamespace(skill=None))["current"]["recovery"]
+    assert report["unmeasured_turns"] == 1 and report["tracked_turns"] == 5
+    assert report["unmatched_turns"] == 0
+    assert report["by_cause"]["execution"]["unchanged"] == {
+        "turns": 5, "first_successes": 0, "eventual_successes": 0, "mean_calls_to_success": None,
+    }
+
+
+def test_recovery_requires_request_identity_and_distinguishes_intervening_work():
+    observer = Observer()
+    for request in ("", "first"):
+        observer.begin(turn_id="turn")
+        for batch, cwd, code in ((request, "/a", 1), ("second", "/b", 0), ("third", "/a", 0)):
+            observer.tool(turn_id="turn", tool_name="terminal", api_request_id=batch,
+                          args={"command": "example", "workdir": cwd}, status="error" if code else "ok",
+                          result={"exit_code": code})
+        observer.end(turn_id="turn", completed=True)
+    report = ledger._weekly(get_hermes_home(), SimpleNamespace(skill=None))["current"]["recovery"]
+    assert report["unsupported_turns"] == 1 and report["tracked_turns"] == 1
+    assert report["by_cause"]["execution"]["after_other_calls"] == {
+        "turns": 1, "first_successes": 1, "eventual_successes": 1, "mean_calls_to_success": 2,
+    }
+
+
+def test_stale_write_recovery_matches_the_path_and_requires_verified_bytes():
+    home = get_hermes_home()
+    observer = Observer()
+    for path, verified in (("same", True), ("other", True), ("same", False)):
+        observer.begin(turn_id="turn")
+        observer.tool(turn_id="turn", tool_name="write_file", api_request_id="first", status="error",
+                      args={"path": "same", "content": "old"}, result={"stale_write_blocked": True})
+        observer.tool(turn_id="turn", tool_name="read_file", api_request_id="read", status="ok",
+                      args={"path": "same"})
+        observer.tool(turn_id="turn", tool_name="write_file", api_request_id="second", status="ok",
+                      args={"path": path, "content": "new"}, result={"verified": verified, "bytes_written": 3})
+        observer.end(turn_id="turn", completed=True)
+    report = ledger._weekly(home, SimpleNamespace(skill=None))["current"]["recovery"]
+    assert report["tracked_turns"] == 3 and report["unmatched_turns"] == 1
+    assert report["by_cause"]["stale_write"]["changed_content"] == {
+        "turns": 2, "first_successes": 1, "eventual_successes": 1, "mean_calls_to_success": 2,
+    }
 
 
 def test_distinct_causes_survive_without_tool_payloads():
