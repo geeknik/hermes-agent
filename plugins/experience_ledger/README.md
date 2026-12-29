@@ -35,6 +35,26 @@ all tool calls, repeated read rates use successful reads, and verified rates
 use only operator-reviewed turns. Test exits are separate from human verdicts.
 Rates are fractions. A missing denominator gives `null`.
 
+### Repeated tool errors
+
+Use `failure_recurrence` to see which tool errors tend to happen again in
+the same turn. Each window counts non-interrupted turns with tool errors
+in `error_turns`. The `incomplete_turns` subset lacks valid cause counts
+that add up to the recorded errors. Those turns are excluded from every
+cause, so check coverage before comparing weeks.
+
+For each cause, `repeat_rate` divides `repeated_turns` (two or more errors
+of that kind) by `affected_turns` (at least one). If three turns have one,
+two and four timeouts, the repeat rate is 2/3 and `additional_errors` is
+four. Check `repeated_session_groups` to see whether the repeats cluster
+in one session group. One turn can contribute to several causes.
+
+Different operations can fail for the same reason. A lower repeat rate
+alone cannot establish that a retry worked or that task quality improved.
+This report uses existing counters and never assigns a verdict.
+
+### Check grades
+
 `hermes improve observations` shows an automatic `check_grade` for each turn.
 Each graded turn has a `check_kind` for the final check. The weekly report
 counts grades under `check_grades` and graded turns by kind under `check_kinds`.

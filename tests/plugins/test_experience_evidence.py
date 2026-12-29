@@ -43,6 +43,53 @@ def test_only_specific_repeated_causes_can_seed_recovery_plans():
     assert {item["signal"] for item in patterns(home)["findings"]} == {"approval_required", "stale_write"}
 
 
+def test_weekly_recurrence_counts_turns_once_per_cause_and_separates_weeks(monkeypatch):
+    home = get_hermes_home()
+    stamp = int(time.time()) - 7 * 86400
+    monkeypatch.setattr(ledger, "time", SimpleNamespace(time=lambda: stamp))
+
+    def observe(group, timeouts, state):
+        turn = Turn(group)
+        for _ in range(timeouts):
+            turn.tool("terminal", {}, "error", {"timed_out": True}, 1)
+        turn.tool("write_file", {}, "error", {"stale_write_blocked": True}, 1)
+        record(home, turn, state, 1)
+
+    observe("previous", 1, "completed")
+    stamp += 7 * 86400
+    observe("same", 3, "completed")
+    observe("same", 2, "failed")
+    observe("other", 1, "completed")
+    observe("ignored", 2, "interrupted")
+    report = ledger._weekly(home, SimpleNamespace(skill=None))
+    current = report["current"]["failure_recurrence"]
+    assert current["error_turns"] == 3 and current["incomplete_turns"] == 0
+    assert current["by_cause"]["timeout"] == {
+        "affected_turns": 3, "repeated_turns": 2, "repeated_session_groups": 1,
+        "additional_errors": 3, "repeat_rate": 0.6667,
+    }
+    assert current["by_cause"]["stale_write"]["repeat_rate"] == 0
+    assert current["by_cause"]["approval"]["repeat_rate"] is None
+    assert report["previous"]["failure_recurrence"]["by_cause"]["timeout"]["repeat_rate"] == 0
+
+
+def test_weekly_recurrence_excludes_partial_or_unrecognized_classifications():
+    home = get_hermes_home()
+    for group in ("partial", "unexpected", "missing"):
+        turn = Turn(group)
+        for _ in range(2):
+            turn.tool("terminal", {}, "error", {"timed_out": True}, 1)
+        turn.tool("write_file", {}, "error", {"stale_write_blocked": True}, 1)
+        record(home, turn, "completed", 1)
+    with database(home) as conn:
+        conn.execute("DELETE FROM tool_failures WHERE turn_id = 3 OR (turn_id = 1 AND cause = 'stale_write')")
+        conn.execute("UPDATE tool_failures SET cause = 'private-value' WHERE turn_id = 2 AND cause = 'stale_write'")
+    result = ledger._weekly(home, SimpleNamespace(skill=None))["current"]["failure_recurrence"]
+    assert result["error_turns"] == result["incomplete_turns"] == 3
+    assert result["by_cause"]["timeout"]["repeat_rate"] is None
+    assert "private-value" not in json.dumps(result)
+
+
 def test_revision_comparison_excludes_other_skills_and_straddling_turns(monkeypatch):
     home = get_hermes_home()
     stamp = int(time.time()) - 100

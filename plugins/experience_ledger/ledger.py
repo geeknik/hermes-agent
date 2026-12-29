@@ -514,6 +514,7 @@ def _weekly_report(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dic
         " WHERE recorded > ? AND recorded <= ? GROUP BY kind", (end - _WEEK, end),
     ))
     return {**report, "check_kinds": kinds, "check_grades": grades, "check_coverage": _check_coverage(conn, end),
+            "failure_recurrence": evidence.failure_recurrence(conn, end - _WEEK, end),
             "check_agreement": _check_agreement(conn, end), "check_outcomes": _check_outcomes(conn, end),
             "test_output": _output_summary(conn, end), "wrapper_status": _wrapper_summary(conn, end)}
 

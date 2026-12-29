@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from collections import Counter
+from itertools import groupby
 
 CAUSES = ("approval", "stale_write", "arguments", "timeout", "prerequisite", "execution", "unknown")
 
@@ -71,6 +72,43 @@ def recurring(conn: sqlite3.Connection) -> dict[str, set[int]]:
         if cause in signals:
             affected[signals[cause]].add(number)
     return affected
+
+
+def failure_recurrence(conn: sqlite3.Connection, start: int, end: int) -> dict:
+    """Measure repeats conditional on seeing a cause, never inferring a retry or a verdict."""
+    rows = conn.execute(
+        "SELECT id, session_tag, errors, cause, hits FROM turns LEFT JOIN tool_failures ON turn_id = id"
+        " WHERE state != 'interrupted' AND errors > 0 AND recorded > ? AND recorded <= ? ORDER BY id",
+        (start, end),
+    )
+    affected, repeated, additional = Counter(), Counter(), Counter()
+    groups: dict[str, set[str]] = {cause: set() for cause in CAUSES}
+    error_turns = incomplete = 0
+    for (_, session, errors), items in groupby(rows, key=lambda row: row[:3]):
+        error_turns += 1
+        # Older collectors recorded the total without attributing every error.
+        counts = {cause: hits for *_, cause, hits in items}
+        if (any(cause not in groups or type(hits) is not int or hits <= 0 for cause, hits in counts.items())
+                or sum(counts.values()) != errors):
+            incomplete += 1
+            continue
+        for cause, hits in counts.items():
+            affected[cause] += 1
+            additional[cause] += hits - 1
+            if hits >= MIN_CAUSE_HITS:
+                repeated[cause] += 1
+                groups[cause].add(session)
+    return {
+        "error_turns": error_turns, "incomplete_turns": incomplete,
+        "by_cause": {
+            cause: {
+                "affected_turns": affected[cause], "repeated_turns": repeated[cause],
+                "repeated_session_groups": len(groups[cause]), "additional_errors": additional[cause],
+                "repeat_rate": round(repeated[cause] / affected[cause], 4) if affected[cause] else None,
+            }
+            for cause in CAUSES
+        },
+    }
 
 
 def loaded_name(result: object) -> str | None:
