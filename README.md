@@ -95,6 +95,10 @@ The first match from a later model response determines the group. A changed time
 
 Success requires a clean foreground exit (including reported pipeline stages) or a verified file write. These outcomes never rate a task or change permissions. Matching happens in memory. The ledger saves only categories and counts.
 
+### Measuring skill selection
+
+Before changing `skills.index_desc_limit`, use the [offline skill selection benchmark](evals/skill_selection.md) to compare 60, 96 and 120 characters. It scores correct choices and unnecessary skill loads separately and reports how much the prompt grows.
+
 ## Fork priorities
 
 We review upstream changes weekly. We weigh fixes for daily use, measured performance gains and conflicts with fork behavior before deciding whether to merge or backport. A review never deploys changes.
