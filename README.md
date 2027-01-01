@@ -98,6 +98,8 @@ Success requires a clean foreground exit (including reported pipeline stages) or
 
 ### Measuring skill selection
 
+`hermes improve weekly` separates first turns from continuations and compares reviewed outcomes with and without a skill load. Use `--skill NAME` to focus on one skill. An unreviewed group has no verification rate. See [how Hermes counts loads](plugins/experience_ledger/README.md#skill-selection-in-coding-turns).
+
 Before changing `skills.index_desc_limit`, use the [offline skill selection benchmark](evals/skill_selection.md) to compare 60, 96 and 120 characters. It scores correct choices and unnecessary skill loads separately and reports how much the prompt grows.
 
 ## Fork priorities

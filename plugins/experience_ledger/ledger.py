@@ -96,6 +96,8 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
             conn.execute("CREATE TABLE IF NOT EXISTS skill_turns ("
                          "turn_id INTEGER REFERENCES turns(id) ON DELETE CASCADE, tag BLOB NOT NULL,"
                          "PRIMARY KEY(tag, turn_id))")
+            # The tag-first primary key cannot locate a turn's links during cascading eviction.
+            conn.execute("CREATE INDEX IF NOT EXISTS skill_turns_by_turn ON skill_turns(turn_id)")
             conn.execute("CREATE TABLE IF NOT EXISTS skill_selection ("
                          "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
                          "first_turn INTEGER NOT NULL CHECK (first_turn IN (0, 1)))")
