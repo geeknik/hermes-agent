@@ -186,6 +186,28 @@ Each turn counts once per skill, up to 32 distinct names, stored as profile-loca
 hashes. Interrupted turns and turns crossing the edit are excluded. No history
 is inferred for older clients. A missing edit gives `null`.
 
+### Skill selection in coding turns
+
+In both windows of `hermes improve weekly`, `skill_selection` separates
+`first_turn` (Hermes received no prior conversation history) from
+`continuation`. A first turn can include a fresh start after a reset.
+The report skips interrupted turns. Older clients and hooks without a boolean
+first-turn flag contribute only to `unmeasured_turns`.
+
+Each group reports coding turns, anonymous session groups and the fraction
+of turns with a successful skill body load (`load_rate`). Multiple loads
+count once per turn. Failed views, supporting files and “unchanged” replies
+do not count. The observer tracks up to 32 distinct skills per turn.
+With `--skill example`, a turn that loads only other skills falls under
+`without_load`. The denominator still includes all measured coding turns
+in that group, including unrelated tasks.
+
+Compare `with_load` and `without_load` using their review counts.
+`verified_rate` divides verified turns by operator-reviewed turns. Rates
+with no denominator are `null`. A skill may already be in context, and
+loading it does not establish that the agent applied it or improved the
+outcome. The only new observation is a boolean that expires with its turn.
+
 ### Inference measurements
 
 `hermes improve status` and both windows of `hermes improve weekly` include

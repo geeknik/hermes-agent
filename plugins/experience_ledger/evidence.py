@@ -1,4 +1,4 @@
-"""Classify one tool failure once. Retain fixed counters only."""
+"""Measure tool failures and skill loads without retaining tool payloads."""
 
 import json
 import sqlite3
@@ -119,8 +119,50 @@ def loaded_name(result: object) -> str | None:
             return None
     if not isinstance(result, dict) or result.get("success") is not True or "file" in result:
         return None
+    if result.get("status") == "unchanged":
+        return None
     name = result.get("name")
     return name if isinstance(name, str) and 1 <= len(name) <= 512 else None
+
+
+def _reviews(verdicts: Counter) -> dict:
+    turns = verdicts.total()
+    reviewed = turns - verdicts["unrated"]
+    verified = verdicts["verified"]
+    return {"turns": turns, "reviewed": reviewed, "verified": verified,
+            "verified_rate": round(verified / reviewed, 4) if reviewed else None}
+
+
+def skill_selection(conn: sqlite3.Connection, tag: bytes | None, start: int, end: int) -> dict:
+    # Collapse loads before joining so multiple skills never multiply a turn's verdict.
+    rows = conn.execute(
+        "WITH loads AS (SELECT DISTINCT turn_id FROM skill_turns WHERE ? IS NULL OR tag = ?)"
+        " SELECT first_turn, session_tag, verdict, loads.turn_id IS NOT NULL"
+        " FROM turns LEFT JOIN skill_selection ON skill_selection.turn_id = turns.id"
+        " LEFT JOIN loads ON loads.turn_id = turns.id"
+        " WHERE recorded > ? AND recorded <= ? AND state != 'interrupted'",
+        (tag, tag, start, end),
+    )
+    groups: dict[int, set[str]] = {0: set(), 1: set()}
+    counts = {(first, loaded): Counter() for first in (0, 1) for loaded in (0, 1)}
+    unknown = 0
+    for first, group, verdict, loaded in rows:
+        if first is None:
+            unknown += 1
+            continue
+        groups[first].add(group)
+        counts[first, loaded][verdict] += 1
+    report: dict = {"unmeasured_turns": unknown}
+    for first, key in ((1, "first_turn"), (0, "continuation")):
+        with_load = _reviews(counts[first, 1])
+        without_load = _reviews(counts[first, 0])
+        turns = with_load["turns"] + without_load["turns"]
+        report[key] = {
+            "turns": turns, "session_groups": len(groups[first]),
+            "load_rate": round(with_load["turns"] / turns, 4) if turns else None,
+            "with_load": with_load, "without_load": without_load,
+        }
+    return report
 
 
 def _outcomes(conn: sqlite3.Connection, tag: bytes, start: int, end: int) -> dict:

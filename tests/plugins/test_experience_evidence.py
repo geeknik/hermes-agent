@@ -206,3 +206,56 @@ def test_revision_comparison_excludes_other_skills_and_straddling_turns(monkeypa
     assert after["turns"] == 1 and after["tool_error_rate"] == 0.3333
     with database(home) as conn:
         assert "private-skill" not in "\n".join(conn.iterdump())
+
+
+def test_weekly_selection_counts_each_turn_once_and_scopes_only_the_load():
+    home = get_hermes_home()
+    observer = Observer()
+    for first, skills in ((True, ("private-alpha", "private-alpha", "private-beta")),
+                          (True, ("private-beta",)), (False, ()), (False, ("private-alpha",))):
+        observer.begin(turn_id="private-turn", session_id="private-chat", is_first_turn=first)
+        for name in skills:
+            observer.tool(turn_id="private-turn", tool_name="skill_view", status="ok",
+                          result=json.dumps({"success": True, "name": name, "content": "private-body"}))
+        observer.tool(turn_id="private-turn", tool_name="read_file", status="ok")
+        observer.end(turn_id="private-turn", completed=True)
+    ledger.rate(home, 1, "verified")
+    ledger.rate(home, 2, "needs_correction")
+    ledger.rate(home, 3, "rejected")
+    result = ledger._weekly(home, SimpleNamespace(skill=None))["current"]["skill_selection"]
+    first = result["first_turn"]
+    assert first["turns"] == 2 and first["session_groups"] == 1
+    assert first["load_rate"] == 1
+    assert first["with_load"] == {"turns": 2, "reviewed": 2, "verified": 1, "verified_rate": 0.5}
+    later = result["continuation"]
+    assert later["load_rate"] == 0.5
+    assert later["with_load"]["verified_rate"] is None
+    assert later["without_load"]["verified_rate"] == 0
+    filtered = ledger._weekly(home, SimpleNamespace(skill="private-alpha"))["current"]["skill_selection"]
+    assert filtered["first_turn"]["load_rate"] == 0.5
+    assert filtered["first_turn"]["with_load"]["verified_rate"] == 1
+    assert filtered["first_turn"]["without_load"]["verified_rate"] == 0
+    with database(home) as conn:
+        assert "private-" not in "\n".join(conn.iterdump()) + json.dumps(filtered)
+
+
+def test_weekly_selection_separates_legacy_turns_and_ignores_stubs_and_references(monkeypatch):
+    home = get_hermes_home()
+    observer = Observer()
+    stamp = int(time.time()) - 7 * 86400
+    monkeypatch.setattr(ledger, "time", SimpleNamespace(time=lambda: stamp))
+    record(home, Turn("legacy"), "completed", 0)
+    stamp += 7 * 86400
+    for first, interrupted in ((True, False), (False, True), ("false", False)):
+        observer.begin(turn_id="turn", is_first_turn=first)
+        for extra in ({"status": "unchanged"}, {"file": "example.md"}, {"success": False}):
+            observer.tool(turn_id="turn", tool_name="skill_view", status="ok",
+                          result={"success": True, "name": "example", **extra})
+        observer.tool(turn_id="turn", tool_name="terminal", status="error", result={"exit_code": 1})
+        observer.end(turn_id="turn", completed=False, interrupted=interrupted, failed=True)
+    report = ledger._weekly(home, SimpleNamespace(skill=None))
+    previous = report["previous"]["skill_selection"]
+    assert previous["unmeasured_turns"] == 1 and previous["first_turn"]["load_rate"] is None
+    current = report["current"]["skill_selection"]
+    assert current["unmeasured_turns"] == 1 and current["continuation"]["turns"] == 0
+    assert current["first_turn"]["turns"] == 1 and current["first_turn"]["load_rate"] == 0

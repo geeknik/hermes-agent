@@ -92,6 +92,9 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
             conn.execute("CREATE TABLE IF NOT EXISTS skill_turns ("
                          "turn_id INTEGER REFERENCES turns(id) ON DELETE CASCADE, tag BLOB NOT NULL,"
                          "PRIMARY KEY(tag, turn_id))")
+            conn.execute("CREATE TABLE IF NOT EXISTS skill_selection ("
+                         "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
+                         "first_turn INTEGER NOT NULL CHECK (first_turn IN (0, 1)))")
             _feedback_tables(conn)
             now = int(time.time())
             conn.execute("DELETE FROM turns WHERE recorded < ?", (now - 30 * 86400,))
@@ -166,6 +169,8 @@ def record(home, turn, state, elapsed_ms):
             turn.recovery.save(conn, number)
         for name in turn.loaded_skills:
             conn.execute("INSERT INTO skill_turns VALUES (?, ?)", (number, _skill_tag(conn, name)))
+        if turn.is_first_turn is not None and state != "interrupted":
+            conn.execute("INSERT INTO skill_selection VALUES (?, ?)", (number, turn.is_first_turn))
         if turn.rollout_id:
             rollout.observe(conn, turn.rollout_id, number, state)
         if turn.reads and state != "interrupted":
@@ -519,6 +524,7 @@ def _weekly_report(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dic
     return {**report, "check_kinds": kinds, "check_grades": grades, "check_coverage": _check_coverage(conn, end),
             "failure_recurrence": evidence.failure_recurrence(conn, end - _WEEK, end),
             "recovery": recovery.weekly(conn, end - _WEEK, end),
+            "skill_selection": evidence.skill_selection(conn, tag, end - _WEEK, end),
             "check_agreement": _check_agreement(conn, end), "check_outcomes": _check_outcomes(conn, end),
             "test_output": _output_summary(conn, end), "wrapper_status": _wrapper_summary(conn, end)}
 

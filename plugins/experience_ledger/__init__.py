@@ -83,6 +83,7 @@ class Turn:
     loaded_skills: set[str] = field(default_factory=set)
     feedback_link: feedback.Link | None = field(default=None, repr=False)
     recovery: Recovery = field(default_factory=Recovery, repr=False)
+    is_first_turn: bool | None = None
 
     def tool(self, name: str, args: dict, status: str, result: object, duration_ms: int,
              api_request_id: str = "") -> None:
@@ -271,7 +272,8 @@ class Observer:
         with self.lock:
             if key in self.active:
                 return
-            turn = Turn(session)
+            first = kwargs.get("is_first_turn")
+            turn = Turn(session, is_first_turn=first if type(first) is bool else None)
             if self.feedback_enabled and kwargs.get("platform") in ("cli", "local"):
                 turn.feedback_link = feedback.link(session_id)
             self.active[key] = turn
