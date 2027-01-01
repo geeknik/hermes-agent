@@ -149,17 +149,36 @@ check exits (`mixed_exits`), or an error preventing a clean grade
 (`prior_error`). Mixed exits take precedence. These counts do not affect
 benchmarks, promotions or replay authorization.
 
+The weekly `runner_mentions` counts break down `runner_mention_only` by the last
+runner mention in each such turn. A mention can be incidental. The categories
+describe the evidence Hermes received and do not prove that a test ran.
+
+- `background` means the request explicitly selected background execution.
+- `no_exit` covers missing or malformed results and launch receipts.
+- `invalid_result` covers terminal errors, timeouts, fallback directories and
+  commands reported as unexecuted.
+- `compound` covers shell command lists. `pipeline` covers pipes that lack
+  attributable stage exits or use unsupported filters.
+- `other` includes unrecognized command forms. `unmeasured` covers older
+  observations without this detail. Only the category is retained.
+
 Grading requires a completed turn whose last observed tool other than a file
 read was a foreground check with an attributable exit code. Supported checks include
 
 - Tests with simple positional arguments or `-q` / `-v`. Pytest also accepts
   `-x` and `--no-header`. Go accepts `-count=1` and `-run NAME` for simple names.
+- `python -m unittest`, including `discover -s tests`, and
+  `scripts/run_tests.sh` with a positive worker count via `-j` or `--jobs`
+- `vitest run` with positional paths only, optionally via `npx`, `pnpm`, `yarn` or `bunx`
 - Builds via `cargo build` or `lake build`
 - Type checks via `cargo check`, `tsc --noEmit`, `mypy` with paths, or Lean file checks
 - Lint via `ruff check` with optional `--select F401,F821`, paths and trailing `--statistics`
 - Compilation via `python -m py_compile` or `python3 -m py_compile` with Python files
 
-Only tests contribute to test run counts. Pytest can run directly or via
+Only supported direct test exits contribute to new test run counts.
+Help, collection-only modes and filtered checks do not feed those counts.
+Tests can end in `2>&1`. Python module invocations accept versioned
+interpreters such as `python3.14`. Pytest can run directly or via
 `python -m pytest` or `python3 -m pytest`, including from `venv/bin/` or
 `.venv/bin/` or `/usr/bin/` and with an empty `PYTHONPATH=` prefix. For example,
 `cd project && PYTHONPATH= .venv/bin/python -m pytest -q tests` counts

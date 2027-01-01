@@ -297,6 +297,94 @@ def test_wrapper_status_requires_an_unambiguous_marker_and_finished_foreground_s
 
 
 @pytest.mark.platforms("linux")
+def test_unittest_grades_follow_real_direct_and_filtered_exits(tmp_path):
+    (tmp_path / "test_demo.py").write_text(
+        "import unittest\nclass Demo(unittest.TestCase):\n"
+        "    def test_good(self): self.assertTrue(True)\n"
+        "    def test_bad(self): self.fail('example')\n"
+    )
+    env = LocalEnvironment(cwd=str(tmp_path), timeout=30)
+    try:
+        for suffix, expected in (("test_demo.Demo.test_good 2>&1", "zero_exit"),
+                                 ("discover -s . 2>&1|tail -n 1", "nonzero_exit")):
+            command = f"python3 -m unittest {suffix}"
+            result = finalize_foreground_result(
+                command=command, result=env.execute(command), env=env, env_type="local",
+                effective_task_id="test", task_id="test", session_id=None, session_key="test",
+                workdir=str(tmp_path), command_cwd=str(tmp_path), approval_note=None,
+            )
+            assert json.loads(result)["exit_code"] == 0
+            turn = Turn("group")
+            turn.tool("terminal", {"command": command}, "ok", result, 1)
+            assert turn.check_result() == (expected, None)
+            assert turn.test_passes == int(expected == "zero_exit") and not turn.test_failures
+            record(get_hermes_home(), turn, "completed", 1)
+    finally:
+        env.cleanup()
+    assert all(row["verdict"] == "unrated" for row in observations(get_hermes_home()))
+
+
+@pytest.mark.parametrize("command", [
+    "scripts/run_tests.sh -j 3 tests/plugins", "./scripts/run_tests.sh --jobs 2 tests",
+    "cd repo && PYTHONPATH= .venv/bin/python3.14 -m pytest tests -q 2>&1",
+    "python -m unittest discover -s tests -v", "npx vitest run src/example.test.ts", "vitest run",
+])
+def test_supported_runner_forms_preserve_exit_and_later_edit_rules(command):
+    for code, grade in ((0, "zero_exit"), (1, None if command.startswith("cd ") else "nonzero_exit")):
+        turn = Turn("group")
+        turn.tool("terminal", {"command": command}, "error" if code else "ok", {"exit_code": code}, 1)
+        assert turn.check_result()[0] == grade
+        if grade:
+            assert turn.check_kind == "test"
+            turn.tool("patch", {}, "ok", {}, 1)
+            assert turn.check_result()[0] is None
+
+
+@pytest.mark.parametrize("command", [
+    "pytest --collect-only", "pytest --help", "pytest -j 2", "pytest -q; true",
+    "python -m unittest -s tests", "python -m unittest discover -s --help",
+    "scripts/run_tests.sh -j 0", "scripts/run_tests.sh -j", "scripts/run_tests.sh -j 2 --help",
+    "vitest run --version", "npx vitest run -v", "vitest run | tail", "unittest discover",
+])
+def test_ambiguous_tests_do_not_feed_direct_exit_counts(command):
+    turn = Turn("group")
+    turn.tool("terminal", {"command": command}, "ok", {"exit_code": 0}, 1)
+    assert turn.check_result()[0] is None
+    assert turn.test_passes == turn.test_failures == 0
+
+
+def test_weekly_runner_mentions_are_content_free_and_exclude_completed_checks():
+    home = get_hermes_home()
+    for command, options, extra in (
+        ("pytest", {"background": True}, {}),
+        ("pytest", {}, {"session_id": "private-job"}),
+        ("pytest", {}, {"exit_code": None}),
+        ("pytest", {}, {"cwd_fallback": "private-directory"}),
+        ("pytest", {}, {"error": "private-error"}),
+        ("pytest", {}, {"executed": False}),
+        ("pytest -q | tail", {}, {}),
+        ("pytest; echo done", {}, {}),
+        ("echo pytest", {}, {}),
+    ):
+        turn = Turn("group")
+        turn.tool("terminal", {"command": command, **options}, "ok", {"exit_code": 0, **extra}, 1)
+        assert turn.check_result() == (None, "runner_mention_only")
+        assert turn.test_passes == turn.test_failures == 0
+        record(home, turn, "completed", 1)
+    turn.tool("terminal", {"command": "pytest"}, "ok", {"exit_code": 0}, 1)
+    record(home, turn, "completed", 1)
+    with database(home) as conn:
+        conn.execute("DELETE FROM runner_mentions WHERE turn_id = 9")
+        assert "private-" not in "\n".join(conn.iterdump())
+    current = ledger._weekly(home, SimpleNamespace(skill=None))["current"]
+    assert current["runner_mentions"] == {
+        "background": 1, "no_exit": 2, "invalid_result": 3, "pipeline": 1, "compound": 1, "unmeasured": 1,
+    }
+    assert current["check_coverage"]["graded"] == 1
+    assert sum(current["runner_mentions"].values()) == 9
+
+
+@pytest.mark.platforms("linux")
 def test_foreground_pipeline_preserves_the_compiler_exit_through_the_terminal(tmp_path):
     (tmp_path / "good.py").write_text("value = 1\n")
     (tmp_path / "bad.py").write_text("value =\n")

@@ -32,13 +32,16 @@ _RUNNER_MENTION = re.compile(
     r"lake build|lean|cargo build|cargo check|ruff check|mypy|tsc|py_compile)\b"
 )
 _FILTERED_COMMAND = re.compile(
-    r"(?:cd +[\w./~-]+ +&& +)?(?P<check>[\w./:=@+, -]+?)(?: 2>&1)?"
-    r" \| (?:head|tail)(?: (?:-n )?-?[0-9]{1,5})?", re.ASCII,
+    r"(?:cd +[\w./~-]+ +&& +)?(?P<check>[\w./:=@+, -]+?)(?: 2>&1 *)?"
+    r"\| *(?:head|tail)(?: (?:-n )?-?[0-9]{1,5})?", re.ASCII,
 )
 _TEST_COMMAND = re.compile(
     r"(?P<cd>cd +[\w./~-]+ +&& +)?"
-    r"(?:(?P<pytest>(?:PYTHONPATH= +)?(?:(?:\./)?\.?venv/bin/|/usr/bin/)?(?:python3? -m )?pytest)"
-    r"|(?:[.]/)?scripts/run_tests[.]sh|just test|cargo test|(?P<go>go test)|npm test)"
+    r"(?:(?:PYTHONPATH= +)?(?:(?:\./)?\.?venv/bin/|/usr/bin/)?"
+    r"(?P<python>python(?:3(?:\.[0-9]{1,2})?)? -m )?"
+    r"(?:(?P<pytest>pytest)|(?P<unittest>unittest)(?P<discover> discover)?)"
+    r"|(?P<vitest>(?:(?:npx|pnpm|yarn|bunx) )?vitest run)"
+    r"|(?P<scripts>(?:[.]/)?scripts/run_tests[.]sh)|just test|cargo test|(?P<go>go test)|npm test)"
     r"(?P<options>(?: +[\w./:=@+-]+)* *)", re.ASCII,
 )
 _VERIFICATION = re.compile(
@@ -69,6 +72,7 @@ class Turn:
     check_source: str | None = None
     check_exits: set[bool] = field(default_factory=set)
     check_skip: str | None = "no_runner_observed"
+    runner_mention: str | None = None
     test_output: str = "none"
     wrapper_status: str = "none"
     requests: int = 0
@@ -107,12 +111,7 @@ class Turn:
         if self.check_skip is None:
             self.check_skip = "later_tool"
         if name == "terminal":
-            command = args.get("command")
-            if (self.check_skip == "no_runner_observed" and isinstance(command, str)
-                    and len(command) <= 4096 and _RUNNER_MENTION.search(command)):
-                self.check_skip = "runner_mention_only"
-            if args.get("background", False) is False:
-                self.command(command, result, status)
+            self.command(args.get("command"), result, status, background=args.get("background", False) is not False)
         if status == "ok" and name in ("patch", "write_file"):
             self.edits += 1
 
@@ -137,14 +136,18 @@ class Turn:
             supported = len(args) <= 3 and args.keys() <= {"path", "offset", "limit"}
             self.shadow.observe(window, self.requests, result if supported else None)
 
-    def command(self, command: object, result: object, status: str) -> None:
-        foreground = _foreground_result(result)
-        if foreground is None:
-            return
-        code, output, stages = foreground
-        self.command_failures += int(code != 0)
+    def command(self, command: object, result: object, status: str, *, background: bool = False) -> None:
+        foreground = None if background else _foreground_result(result)
+        if foreground is not None:
+            self.command_failures += int(foreground["exit_code"] != 0)
         if not isinstance(command, str) or len(command) > 4096:
             return
+        if self.check_skip in ("no_runner_observed", "runner_mention_only") and _RUNNER_MENTION.search(command):
+            self.check_skip = "runner_mention_only"
+            self.runner_mention = _mention_reason(command, foreground, background)
+        if foreground is None or _invalid_result(foreground):
+            return
+        code, output, stages = foreground["exit_code"], foreground.get("output"), foreground.get("pipeline_status")
         if code == 0 and status == "ok" and "PIPESTATUS" in command:
             self.wrapper_status = runner_output.wrapper_status(self.wrapper_status, command, output)
         self.test_output = runner_output.observe(self.test_output, command, output)
@@ -153,17 +156,16 @@ class Turn:
             command, code = filtered
             # A filter can hide diagnostics or replay a partial proof report.
             output = None
+        elif stages is not None and "|" not in command:
+            return
         kind = self.lean.observe(command, code, output)
+        if filtered is None:
+            command = command.removesuffix(" 2>&1")
         runner = _TEST_COMMAND.fullmatch(command)
         # A failing cd can short-circuit the runner, so only a clean exit is attributable.
         if runner and runner["cd"] and code:
             return
         if runner:
-            # Recurring failure plans and the review UI use direct test exits.
-            # Filtered checks supply a grade without changing that population.
-            if filtered is None:
-                self.test_passes += int(code == 0)
-                self.test_failures += int(code != 0)
             kind = "test"
             ordinary = _ordinary_test(runner)
         else:
@@ -176,6 +178,10 @@ class Turn:
             supported = ordinary and 0 <= code < 124 and status in (("ok", "error") if code else ("ok",))
             self.check_skip = None if supported else "unsupported_check"
             if supported:
+                # Only direct, attributable test exits can seed recurring failure plans.
+                if runner and filtered is None:
+                    self.test_passes += int(code == 0)
+                    self.test_failures += int(code != 0)
                 self.pipeline_seen |= filtered is not None
                 self.check_source = "pipeline" if filtered is not None else "direct"
 
@@ -194,10 +200,18 @@ class Turn:
 
 def _ordinary_test(runner: re.Match) -> bool:
     options = iter(runner["options"].split())
+    if runner["unittest"] and not runner["python"]:
+        return False
+    if runner["vitest"]:
+        return all(not arg.startswith(("-", "@")) for arg in options)
     for arg in options:
         if arg in {"-q", "-v"} or not arg.startswith(("-", "@")):
             continue
         if runner["pytest"] and arg in {"-x", "--no-header"}:
+            continue
+        if runner["scripts"] and arg in {"-j", "--jobs"} and re.fullmatch(r"[1-9][0-9]{0,3}", next(options, "")):
+            continue
+        if runner["discover"] and arg == "-s" and re.fullmatch(r"[\w./][\w./-]*", next(options, ""), re.ASCII):
             continue
         if runner["go"] and arg == "-count=1":
             continue
@@ -219,10 +233,29 @@ def _filtered_check(command: str, shell_exit: int, stages: object) -> tuple[str,
     if shell_exit not in (last, first):
         return None
     match = _FILTERED_COMMAND.fullmatch(command)
-    return (match["check"], first) if match else None
+    return (match["check"].rstrip(" "), first) if match else None
 
 
-def _foreground_result(result: object) -> tuple[int, object, object] | None:
+def _invalid_result(result: dict) -> bool:
+    return bool(result.get("error") or result.get("cwd_fallback") or result.get("timed_out")
+                or result.get("executed", True) is not True)
+
+
+def _mention_reason(command: str, result: dict | None, background: bool) -> str:
+    if background:
+        return "background"
+    if result is None:
+        return "no_exit"
+    if _invalid_result(result):
+        return "invalid_result"
+    if any(part in command for part in (";", "\n", "||")):
+        return "compound"
+    if "|" in command:
+        return "pipeline"
+    return "compound" if "&&" in command else "other"
+
+
+def _foreground_result(result: object) -> dict | None:
     if isinstance(result, str) and len(result) <= 131072:
         try:
             result = json.loads(result)
@@ -232,9 +265,7 @@ def _foreground_result(result: object) -> tuple[int, object, object] | None:
     # Its session handle acknowledges launch, before the runner exits.
     if not isinstance(result, dict) or "session_id" in result:
         return None
-    code = result.get("exit_code")
-    stages = None if result.get("error") or result.get("cwd_fallback") else result.get("pipeline_status")
-    return (code, result.get("output"), stages) if type(code) is int else None
+    return result if type(result.get("exit_code")) is int else None
 
 
 class Observer:

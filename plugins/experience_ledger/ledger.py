@@ -77,6 +77,10 @@ def database(home: Path) -> Generator[sqlite3.Connection]:
                          "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
                          "reason TEXT CHECK (reason IN ('mixed_exits', 'later_tool', 'unsupported_check',"
                          " 'prior_error', 'no_runner_observed', 'runner_mention_only')))")
+            conn.execute("CREATE TABLE IF NOT EXISTS runner_mentions ("
+                         "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
+                         "detail TEXT NOT NULL CHECK (detail IN ('background', 'no_exit',"
+                         " 'invalid_result', 'compound', 'pipeline', 'other')))")
             # Missing rows mean the collector did not track pipeline evidence.
             conn.execute("CREATE TABLE IF NOT EXISTS check_sources ("
                          "turn_id INTEGER PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,"
@@ -160,6 +164,8 @@ def record(home, turn, state, elapsed_ms):
                 if turn.check_kind != "test":
                     conn.execute("INSERT INTO check_kinds VALUES (?, ?)", (number, turn.check_kind))
             conn.execute("INSERT INTO check_coverage(turn_id, reason) VALUES (?, ?)", (number, reason))
+            if reason == "runner_mention_only" and turn.runner_mention is not None:
+                conn.execute("INSERT INTO runner_mentions VALUES (?, ?)", (number, turn.runner_mention))
             conn.execute("INSERT INTO check_sources(turn_id, pipeline_seen, final_source) VALUES (?, ?, ?)",
                          (number, turn.pipeline_seen, turn.check_source if grade else None))
             conn.execute("INSERT INTO test_output(turn_id, signal) VALUES (?, ?)", (number, turn.test_output))
@@ -428,6 +434,16 @@ def _check_outcomes(conn: sqlite3.Connection, end: int) -> dict:
     return {**groups, "unknown": unknown}
 
 
+def _runner_mentions(conn: sqlite3.Connection, end: int) -> dict[str, int]:
+    return dict(conn.execute(
+        "SELECT coalesce(detail, 'unmeasured'), count(*) FROM turns"
+        " JOIN check_coverage ON turns.id = check_coverage.turn_id"
+        " LEFT JOIN runner_mentions ON turns.id = runner_mentions.turn_id"
+        " WHERE reason = 'runner_mention_only' AND recorded > ? AND recorded <= ? GROUP BY detail",
+        (end - _WEEK, end),
+    ))
+
+
 def _check_coverage(conn: sqlite3.Connection, end: int) -> dict:
     # Presence of a coverage row distinguishes abstention from an older collector.
     rows = conn.execute(
@@ -522,6 +538,7 @@ def _weekly_report(conn: sqlite3.Connection, end: int, tag: bytes | None) -> dic
         " WHERE recorded > ? AND recorded <= ? GROUP BY kind", (end - _WEEK, end),
     ))
     return {**report, "check_kinds": kinds, "check_grades": grades, "check_coverage": _check_coverage(conn, end),
+            "runner_mentions": _runner_mentions(conn, end),
             "failure_recurrence": evidence.failure_recurrence(conn, end - _WEEK, end),
             "recovery": recovery.weekly(conn, end - _WEEK, end),
             "skill_selection": evidence.skill_selection(conn, tag, end - _WEEK, end),
