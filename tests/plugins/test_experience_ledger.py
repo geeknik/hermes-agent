@@ -58,6 +58,51 @@ def test_weekly_windows_and_skill_scope(monkeypatch, capsys, tmp_path):
     assert empty["tool_error_rate"] is None and empty["repeated_read_rate"] is None
 
 
+def test_turn_eviction_cost_is_independent_of_unrelated_skill_loads():
+    home = get_hermes_home()
+    for _ in range(34):
+        record(home, Turn("group", loaded_skills={"example"}), "completed", 1)
+
+    with database(home) as conn:
+        def evict(number):
+            steps = 0
+
+            def count_steps():
+                nonlocal steps
+                steps += 100
+                return 0
+
+            conn.set_progress_handler(count_steps, 100)
+            try:
+                conn.execute("DELETE FROM turns WHERE id = ?", (number,))
+            finally:
+                conn.set_progress_handler(None, 0)
+            return steps
+
+        sparse = evict(1)
+        conn.executemany("INSERT INTO skill_turns SELECT id, ? FROM turns WHERE id > 2",
+                         [(bytes([n]) * 16,) for n in range(31)])
+        dense = evict(2)
+        assert conn.execute("SELECT count(*) FROM skill_turns").fetchone()[0] == 32 * 32
+        # Allow planner and VM variation, but not a scan of all 992 extra links.
+        assert dense <= sparse + 1000
+
+
+def test_skill_links_age_out_before_turns_and_keep_recent_selections(monkeypatch):
+    home = get_hermes_home()
+    now = int(time.time())
+    monkeypatch.setattr(ledger, "time", SimpleNamespace(time=lambda: now))
+    for _ in range(3):
+        record(home, Turn("group", is_first_turn=True, loaded_skills={"example"}), "completed", 1)
+    with database(home) as conn:
+        conn.execute("UPDATE turns SET recorded = ? WHERE id = 1", (now - 31 * 86400,))
+        conn.execute("UPDATE turns SET recorded = ? WHERE id = 2", (now - 14 * 86400,))
+    with database(home) as conn:
+        assert [r[0] for r in conn.execute("SELECT turn_id FROM skill_selection ORDER BY turn_id")] == [2, 3]
+        assert [r[0] for r in conn.execute("SELECT turn_id FROM skill_turns")] == [3]
+        assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+
+
 def test_patch_without_load_has_no_rate_and_expires(monkeypatch):
     home = get_hermes_home()
     now = int(time.time())

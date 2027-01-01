@@ -447,12 +447,19 @@ Other choices are `needs_correction`, `rejected` and `unrated`. These are local 
 They confer no authority to change agent behavior.
 
 Each profile stores up to 5,000 turns in `experience-ledger/turns.sqlite3` under its Hermes
-home. Access prunes turns older than 30 days and skill events outside the past 14 days.
+home. Access prunes turns older than 30 days and skill events and turn-to-skill links
+outside the past 14 days. The ledger indexes these links by turn so removing an old
+turn can skip unrelated skill loads. Existing profiles gain the index on the next open.
 Up to 10,000 skill events retain a timestamp, a change flag and a profile-specific digest
 instead of the skill name. The digest key stays in the local database. Turn records contain
 numeric measurements, a pseudonymous session group, timing and outcome labels.
 Interrupted processes and busy databases
 can cause missing observations. Disable collection with `hermes plugins disable experience_ledger`.
+
+To measure cleanup cost, run `python -m evals.ledger_retention` from the checkout
+in the Hermes test environment. It creates disposable synthetic profiles and
+reports database size and median open time across five copies of each dataset.
+The timing includes pruning and commit. It excludes setup and one-time index creation.
 
 ## Paired trials
 
