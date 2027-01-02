@@ -65,6 +65,10 @@ Run `hermes attention all` to include hidden reminders. In an interactive client
 | Preview enrollment | `hermes curator adopt --all-unmanaged --dry-run` | List eligible skills without changing ownership. Use `hermes curator adopt NAME` to enroll one. |
 | Inspect weekly trends | `hermes attention weekly` | Review available summaries and follow the suggested commands. |
 
+Unattended memory reviews check both the profile and general memory for changes to approval rules, new grants of authority and common personal identifiers or device details. These are local text checks and can miss unfamiliar wording. Edit standing permissions yourself. Older blocked proposals cannot be approved from the CLI or desktop.
+
+Independent patches and profile additions get separate decisions. Repeated patches to one entry show the original and final text together. Mixed deletions and edits require separate requests, except for exact merges that preserve every entry. A changed source or an already present result makes an automatic proposal stale. Use `/memory prune-stale` to preview removal before confirming.
+
 ### Measure changes on coding projects
 
 Enable the optional [experience ledger](plugins/experience_ledger/README.md) in your coding profile with `hermes plugins enable experience_ledger`. Start a new session and work as usual.

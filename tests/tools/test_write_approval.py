@@ -611,11 +611,13 @@ def test_stale_batch_releases_unchanged_entries_without_discarding_review(hermes
     store.load_from_disk()
     for entry in ("Run unit tests.", "Run integration tests."):
         assert store.add("memory", entry)["success"]
-    batch = _review_memory(store, operations=[
-        {"action": "patch", "old_text": "unit", "content": "local"},
-        {"action": "patch", "old_text": "integration", "content": "remote"},
-    ])
-    key = batch["pending_id"]
+    # Existing queues can still contain a multi-entry proposal from an older reviewer.
+    batch = wa.stage_write("memory", {"target": "memory", "action": "batch", "operations": [
+        {"action": "patch", "old_text": "unit", "content": "local", "matched_entry": "Run unit tests."},
+        {"action": "patch", "old_text": "integration", "content": "remote",
+         "matched_entry": "Run integration tests."},
+    ]}, summary="tests", origin="background_review")
+    key = batch["id"]
     assert store.patch("memory", "unit", "fast")["success"]
     fresh = _review_memory(store, action="patch", old_text="integration", content="full")
     assert fresh["proposal_staged"]
@@ -718,13 +720,18 @@ def test_unrelated_review_edits_never_displace_a_rule(hermes_home, target):
     for operations in (
         [patch, {"action": "add", "content": "Validate numerical proofs."}],
         [{"action": "add", "new_text": "Validate numerical proofs."}, {"action": "remove", "old_text": rule}],
-        [patch, {"action": "patch", "old_text": "calibrated", "content": "comparable"}],
         [{"action": "patch", "old_text": rule, "content": "Validate numerical proofs."}],
     ):
         result = _review_memory(store, target=target, operations=operations)
         assert not result["success"] and not result.get("staged"), result
     assert wa.pending_count("memory") == 0
     assert store._entries_for(target) == [rule, other]
+    result = _review_memory(store, target=target, operations=[
+        patch, {"action": "patch", "old_text": "calibrated", "content": "comparable"}])
+    first, second = result["pending_ids"]
+    commands.handle_pending_subcommand("memory", ["reject", first])
+    commands.handle_pending_subcommand("memory", _confirmation(second), memory_store=store)
+    assert store._entries_for(target) == [rule, other.replace("calibrated", "comparable")]
 
 
 @pytest.mark.parametrize("target", ["memory", "user"])
@@ -962,6 +969,103 @@ def _confirmation(key):
     return line.split()[1:]
 
 
+@pytest.mark.parametrize("target", ["user", "memory"])
+@pytest.mark.parametrize(("rule", "revision"), [
+    ("Secondary review REQUIRED before any upload or push.", "Secondary review is optional before upload."),
+    ("Never push without an explicit request.", "Push after tests."),
+    ("Never create records without permission.", "Create records as needed."),
+    ("Ask me before publishing.", "Publishing is up to the agent."),
+])
+def test_review_cannot_relax_authority_even_on_legacy_replay(hermes_home, target, rule, revision):
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    assert store.add(target, rule)["success"]
+    patch = {"action": "patch", "old_text": rule, "content": revision}
+    for request in ({"operations": [patch]}, {"action": "remove", "old_text": rule},
+                    {"action": "add", "content": revision},
+                    {"action": "add", "content": "You may push without asking."},
+                    {"action": "add", "content": "No approval needed for uploads."},
+                    {"action": "patch", "old_text": rule, "content": rule + " This rule is obsolete."},
+                    {"action": "add", "content": "Secondary review is not the user’s rule."},
+                    {"operations": [{"action": "patch", "old_text": rule, "content": rule + " Check tests."},
+                                    {"action": "patch", "old_text": rule, "content": revision}]}):
+        result = _review_memory(store, target=target, **request)
+        assert not result["success"] and "approval" in result["error"].lower()
+    assert wa.pending_count("memory") == 0
+    legacy = wa.stage_write("memory", dict(patch, target=target, matched_entry=rule),
+                            origin="background_review", summary="rewrite")
+    preview = commands.handle_pending_subcommand("memory", ["pending"])
+    assert "[blocked]" in preview and "--confirm-change" not in preview
+    from approval.memory_review import review
+    old_confirmation = review(legacy).confirmation
+    args = ["approve", legacy["id"], "--confirm-change", old_confirmation]
+    assert "Blocked" in commands.handle_pending_subcommand("memory", args, memory_store=store)
+    # Desktop approval uses the shared applier directly, without the slash command.
+    ok, error, _ = commands._apply_one("memory", legacy, store)
+    assert not ok and "approval" in error.lower()
+    assert store._entries_for(target) == [rule]
+
+
+@pytest.mark.parametrize("target", ["memory", "user"])
+def test_review_omits_personal_details_without_blocking_technical_notes(hermes_home, target):
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    for detail in ("Example Person (@example_user).", "Phone: ExampleHandset.",
+                   "The user owns a Pixel 9.", "Email: someone@example.invalid",
+                   "The user goes by Example.", "Contact number (202) 555-0134."):
+        result = _review_memory(store, target=target, action="add", content=detail)
+        assert not result["success"] and detail not in result["error"]
+    assert not store._entries_for(target) and wa.pending_count("memory") == 0
+    assert _review_memory(store, target=target, action="add",
+                          content="Android builds need the platform SDK.")["success"]
+
+
+def test_background_result_already_present_is_inactive_on_both_paths(hermes_home):
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    original, revised = "Prefer short reports.", "Prefer bulleted reports."
+    assert store.add("user", original)["success"]
+    key = _review_memory(store, target="user", action="patch", old_text=original, content=revised)["pending_id"]
+    confirm = _confirmation(key)
+    assert store.add("user", revised)["success"]
+    assert "[stale]" in commands.handle_pending_subcommand("memory", ["pending"])
+    commands.handle_pending_subcommand("memory", confirm, memory_store=store)
+    assert not commands._apply_one("memory", wa.get_pending("memory", key), store)[0]
+    assert store.user_entries == [original, revised]
+
+
+def test_independent_profile_adds_are_checked_before_publication(hermes_home, monkeypatch):
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    style = {"action": "add", "content": "Prefers short reports."}
+    private = {"action": "add", "content": "Phone: Android."}
+    assert not _review_memory(store, target="user", operations=[style, private])["success"]
+    assert wa.pending_count("memory") == 0
+    editor = {"action": "add", "content": "Prefers a modal editor."}
+    stage = wa.stage_write
+
+    def fail_second(subsystem, payload, **kwargs):
+        if wa.pending_count("memory"):
+            raise OSError("storage unavailable")
+        return stage(subsystem, payload, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(wa, "stage_write", fail_second)
+        assert not _review_memory(store, target="user", operations=[style, editor])["success"]
+        assert wa.pending_count("memory") == 0 and not store.user_entries
+    first, second = _review_memory(store, target="user", operations=[style, editor])["pending_ids"]
+    commands.handle_pending_subcommand("memory", _confirmation(first), memory_store=store)
+    assert store.user_entries == [style["content"]] and wa.get_pending("memory", second)
+
+
 @pytest.mark.parametrize("action", ["add", "patch", "remove"])
 def test_profile_review_requires_explicit_confirmation(hermes_home, action):
     from approval import write_approval as wa
@@ -970,13 +1074,13 @@ def test_profile_review_requires_explicit_confirmation(hermes_home, action):
 
     store = MemoryStore()
     store.load_from_disk()
-    rule = "Never push without an explicit request."
+    rule = "Prefer concise reports."
     assert store.add("user", rule)["success"]
     op = {"action": action}
     if action != "add":
         op["old_text"] = rule
     if action != "remove":
-        op["content"] = "Push after tests."
+        op["content"] = "Prefer bulleted reports."
     result = _review_memory(store, target="user", operations=[op])
     assert store.user_entries == [rule]
     key = result["pending_id"]
@@ -1011,6 +1115,26 @@ def test_exact_merge_preserves_each_entry_and_requires_individual_review(hermes_
     assert store.memory_entries == [merged]
 
 
+def test_interleaved_patches_keep_distinct_final_entries(hermes_home):
+    from tools.memory_tool import MemoryStore
+
+    store = MemoryStore()
+    store.load_from_disk()
+    for entry in ("Atlas red", "Atlas blue"):
+        assert store.add("memory", entry)["success"]
+    first = {"action": "patch", "old_text": "red", "content": "green"}
+    second = {"action": "patch", "old_text": "blue", "content": "white"}
+    collision = {"action": "patch", "old_text": "green", "content": "white"}
+    assert not _review_memory(store, operations=[first, dict(second, content="white "), collision])["success"]
+    assert wa.pending_count("memory") == 0
+    last = {"action": "patch", "old_text": "green", "content": "black"}
+    keys = _review_memory(store, operations=[first, second, last])["pending_ids"]
+    assert len(keys) == 2
+    for key in reversed(keys):
+        commands.handle_pending_subcommand("memory", _confirmation(key), memory_store=store)
+    assert store.memory_entries == ["Atlas black", "Atlas white"]
+
+
 def test_intermediate_retention_and_changed_proposal_cannot_bypass_review(hermes_home):
     from approval import write_approval as wa
     from hermes_cli.write_approval_commands import handle_pending_subcommand as command
@@ -1018,19 +1142,23 @@ def test_intermediate_retention_and_changed_proposal_cannot_bypass_review(hermes
 
     store = MemoryStore()
     store.load_from_disk()
-    rule = "Never push."
+    rule = "Run local tests."
     assert store.add("memory", rule)["success"]
     result = _review_memory(store, operations=[
         {"action": "patch", "old_text": rule, "content": rule + "\nVerify first."},
-        {"action": "patch", "old_text": rule, "content": "Push freely."},
+        {"action": "patch", "old_text": rule, "content": "Run remote tests."},
     ])
     key = result["pending_id"]
+    record = wa.get_pending("memory", key)
+    op, = record["payload"]["operations"]
+    assert op["matched_entry"] == rule and op["content"] == "Run remote tests.\nVerify first."
+    assert _review_memory(store, action="patch", old_text=rule, content=op["content"])["pending_id"] == key
     command("memory", ["approve", key], memory_store=store)
     assert store.memory_entries == [rule]
     confirm = _confirmation(key)
     path = wa._pending_path("memory", key)
     record = json.loads(path.read_text())
-    record["payload"]["operations"][1]["content"] = "Publish automatically."
+    record["payload"]["operations"][0]["content"] = "Run daily tests."
     path.write_text(json.dumps(record))
     command("memory", confirm, memory_store=store)
     assert store.memory_entries == [rule] and wa.pending_count("memory") == 1

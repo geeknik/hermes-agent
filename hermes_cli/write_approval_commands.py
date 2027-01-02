@@ -53,7 +53,7 @@ def _fmt_pending_list(subsystem: str) -> str:
         if subsystem == wa.MEMORY:
             lines.extend(f"      {line}" for line in _matched_entries(r["payload"]))
             if status == "stale":
-                lines.append("      Source entry changed or disappeared. Reject this proposal and review fresh changes.")
+                lines.append("      Source changed or result already present. Reject this proposal and review fresh changes.")
             elif status == "blocked":
                 lines.append(f"      {memory_review.background_error(r['payload'])} Reject this proposal.")
             elif review := memory_review.review(r):
@@ -307,6 +307,12 @@ def _apply_one(subsystem: str, rec, memory_store):
         if subsystem == wa.MEMORY:
             if memory_store is None:
                 return False, "memory store unavailable", {}
+            # Desktop approvals enter here directly, including records from older versions.
+            if rec.get("origin") == "background_review":
+                if reason := memory_review.background_error(payload):
+                    return False, reason, {}
+                if memory_review.stale_ids([rec]):
+                    return False, "Memory changed since it was staged. Nothing applied.", {}
             from tools.memory_tool import apply_memory_pending
             with memory_history.approving(rec["id"]):
                 result = apply_memory_pending(payload, memory_store)

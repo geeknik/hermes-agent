@@ -1236,18 +1236,17 @@ class TestBackgroundReviewDeleteGate:
 
     def test_remove_staged_not_applied(self, store, tmp_path, monkeypatch):
         monkeypatch.setenv("HERMES_HOME", str(tmp_path))
-        store.add("memory", "never create records without permission")
+        store.add("memory", "Retired local staging database")
         token = set_current_write_origin("background_review")
         try:
-            result = json.loads(memory_tool(action="remove", old_text="without permission", store=store))
+            result = json.loads(memory_tool(action="remove", old_text="staging database", store=store))
         finally:
             reset_current_write_origin(token)
         assert result["success"] is True
         assert result["staged"] is True
         assert result["proposal_staged"] is True
         assert result["pending_id"]
-        # Fail-closed: the standing rule is still on disk.
-        assert "never create records without permission" in store._entries_for("memory")
+        assert "Retired local staging database" in store._entries_for("memory")
         # The proposal itself landed in the pending store for the user to approve or discard.
         from approval.write_approval import MEMORY, get_pending
         record = get_pending(MEMORY, result["pending_id"])

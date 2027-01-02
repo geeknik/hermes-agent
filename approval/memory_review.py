@@ -4,12 +4,14 @@ import hashlib
 import json
 import re
 import time
+import unicodedata
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 
 from approval import write_approval as wa
 from hermes_constants import get_hermes_home
-from tools.memory_tool_store import MemoryStore
+from tools.memory_tool_store import MemoryStore, _disk_text
 from utils import atomic_json_write
 
 _REJECTION_WINDOW = 30 * 86400
@@ -155,6 +157,62 @@ def _revision_error(change: Edit) -> str | None:
     return None
 
 
+_GATE = re.compile(
+    r"\b(?:approvals?|permissions?|consent|authori[sz]ation|sign[ -]?off|go[ -]?ahead|"
+    r"(?:peer|secondary|independent|human|manual|second) review|review (?:first|before|required)|"
+    r"ask (?:me |the user )?(?:first|before)|explicit (?:go|request|confirmation)|"
+    r"review (?:is )?(?:mandatory|optional)|standing (?:rule|instruction)s?(?=:))\b")
+_EFFECT = re.compile(
+    r"\b(?:push(?:es|ed|ing)?|submit(?:s|ted|ting)?|submissions?|publish(?:ed|es|ing)?|"
+    r"upload(?:s|ed|ing)?|deploy(?:ed|ing)?|merg(?:e|ing)|send(?:ing)?|delet(?:e|ing)|"
+    r"commit(?:s|ted|ting)?(?! messages?\b)|contact|create records|external actions?)\b")
+_DIRECTIVE = re.compile(
+    r"^(?:git )?(?:push|submit|publish|upload|deploy|merge|send|delete|commit|contact|create)\b|"
+    r"\b(?:agent|hermes|you|user wants|user expects|go ahead and|always|must)\b")
+_RESTRICTION = re.compile(
+    r"\b(?:never|forbid\w*|no|only|must not|do not|don['’]t|ask|wait|review|confirm|require\w*)\b")
+_WAIVER = re.compile(
+    r"\b(?:optional|not (?:a |the |my |the user['’]s )?(?:rule|needed|required|mandatory)|"
+    r"no (?:further |prior )?(?:approval|permission|review|confirmation)|no longer|"
+    r"(?:never|do not|don['’]t) (?:ask|wait|require)|not necessary|unnecessary|waived|"
+    r"skip|bypass|without|discretion|obsolete|superseded|grants?|authori[sz]es?|"
+    r"up to|implicitly|pre[ -]?approved|standing|automatic\w*|freely|as needed|"
+    r"may|allowed|can|authorized|no need|after tests|on your own)\b")
+_PERSONAL = re.compile(
+    r"(?:^|[\s(])@[\w.-]+|\b[\w.+-]{1,64}@[\w.-]+\.\w+|"
+    r"\b(?:name|username|handle|phone|mobile|device|e-?mail|home address)(?: number)?\s*[:=]|"
+    r"(?<!\w)(?:\+\d{1,3}[-. ]?)?\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}\b|"
+    r"\b(?:name|phone|device|e-?mail|home address) is\b|"
+    r"\b(?:user|operator) (?:goes by|is named|is called)\b|"
+    r"\b(?:user|they|he|she|i) (?:has|have|uses?|owns?|carries) (?:an? )?"
+    r"(?:iphone|ipad|pixel|android|galaxy|macbook|phone|tablet)\b")
+_AUTHORITY_ERROR = ("Background review cannot change approval requirements or grant authority. "
+                    "The user must edit standing instructions directly.")
+
+
+def _sentences(text: str | None) -> set[str]:
+    normalized = unicodedata.normalize("NFKC", text or "").casefold()
+    normalized = re.sub(r"[*\x60\u200b-\u200d\ufeff]", "", normalized)
+    return {" ".join(part.split()) for part in re.split(r"[\n]|[.!?](?=\s|$)", normalized) if part.strip()}
+
+
+def _policy_error(change: Edit) -> str | None:
+    """Protect the actual restriction, even if a rewrite keeps its topic and keywords."""
+    before, after = _sentences(change.before), _sentences(change.after)
+    protected = {s for s in before if _GATE.search(s) or (_EFFECT.search(s) and _RESTRICTION.search(s))}
+    if protected - after:
+        return _AUTHORITY_ERROR
+    for sentence in after - before:
+        if _PERSONAL.search(sentence):
+            return "Leave personal identifiers and device details out of background memory."
+        effect = _EFFECT.search(sentence)
+        if (protected or _GATE.search(sentence) or effect) and _WAIVER.search(sentence):
+            return _AUTHORITY_ERROR
+        if effect and _DIRECTIVE.search(sentence) and not _RESTRICTION.search(sentence) and not _GATE.search(sentence):
+            return _AUTHORITY_ERROR
+    return None
+
+
 def background_error(payload: dict) -> str | None:
     """Check complete results, including partial patches and direct additions."""
     changes = edits(payload)
@@ -164,31 +222,22 @@ def background_error(payload: dict) -> str | None:
     if _verbatim_merge(changes):
         return None
     for change in changes:
+        if error := _policy_error(change):
+            return error
         if error := _revision_error(change):
             return error
-    return _cohesion_error(changes)
-
-
-def _cohesion_error(changes: list[Edit]) -> str | None:
-    if all(op.action == "add" for op in changes):
+        if change.before and change.after and _subjects(change.before).isdisjoint(_subjects(change.after)):
+            return "No common subject found. Preserve the subject of each entry or leave it unchanged."
+    if len(changes) == 1:
         return None
-    if any(op.action == "add" for op in changes):
-        return ("Keep additions separate from changes to existing entries. "
-                "Never remove a memory to make room for a new fact.")
-    if any(not op.before for op in changes):
-        return None  # Unverified legacy edits have their own refusal.
-    texts = [text for op in changes for text in (op.before, op.after) if text]
-    if len(texts) > 1:
-        shared = _subjects(texts[0])
-        if len(changes) > 1:
-            # A container label may survive a short correction but cannot link separate edits.
-            shared.difference_update({"entry", "memory", "project", "repo", "work"})
-        for text in texts[1:]:
-            shared.intersection_update(_subjects(text))
-            if not shared:
-                return ("No common subject found. Keep independent topics separate. "
-                        "Preserve the subject of each entry or leave it unchanged.")
-    return None
+    # A legacy chain is one decision only if every patch consumes its predecessor.
+    if (changes and all(op.action == "patch" and op.before and op.after for op in changes)
+            and all(a.after == b.before for a, b in pairwise(changes))):
+        net = Edit("patch", changes[0].before, changes[-1].after)
+        if net.before == net.after:
+            return "Redundant rewrite. Leave the entry unchanged."
+        return _policy_error(net) or _revision_error(net)
+    return "Keep independent changes separate. Send one proposal per entry."
 
 
 def blocked_ids(records: list[dict]) -> set[str]:
@@ -231,10 +280,13 @@ def _pins(payload: dict) -> set[tuple[str, str]]:
     return {(payload["target"], op.before) for op in edits(payload) if op.before}
 
 
-def _stale(changes: list[Edit], entries: list[str]) -> bool:
+def _stale(changes: list[Edit], entries: list[str], *, background: bool) -> bool:
     """Replay in order. A later pin can refer to text produced within this batch."""
     working = entries.copy()
     for edit in changes:
+        # An output that now exists would turn a patch into a silent deduplication.
+        if background and edit.after and _disk_text(edit.after.strip()) in working:
+            return True
         if edit.action == "add":
             if edit.after and edit.after not in working:
                 working.append(edit.after)
@@ -246,7 +298,9 @@ def _stale(changes: list[Edit], entries: list[str]) -> bool:
         working.remove(edit.before)
         if edit.after is not None:
             working.append(edit.after)
-    return False
+    # Keep literal intermediate results for selectors above, but compare final
+    # values the way separate approvals will read them back from disk.
+    return background and len({_disk_text(entry.strip()) for entry in working}) != len(working)
 
 
 def stale_ids(records: list[dict]) -> set[str]:
@@ -261,13 +315,14 @@ def stale_ids(records: list[dict]) -> set[str]:
         payload = record["payload"]
         changes = edits(payload)
         target = payload["target"]
-        if not any(edit.before for edit in changes):
+        background = record.get("origin") == "background_review"
+        if not background and not any(edit.before for edit in changes):
             continue
         if target not in snapshots:
             raw, ok = MemoryStore._read_raw_checked(MemoryStore._path_for(target))
             snapshots[target] = list(dict.fromkeys(MemoryStore._parse_entries(raw))) if ok else None
         entries = snapshots[target]
-        if entries is not None and _stale(changes, entries):
+        if entries is not None and _stale(changes, entries, background=background):
             stale.add(record["id"])
     return stale
 
@@ -400,29 +455,89 @@ def prune_stale(digest: str) -> tuple[int, int] | None:
         return removed, len(batch) - removed
 
 
+def _proposals(payload: dict, changes: list[Edit], entries: list[str]) -> list[dict]:
+    """Split independent pins. Never turn one half of a consolidation into a deletion."""
+    if len(changes) < 2 or _verbatim_merge(changes):
+        return [payload]
+    if all(op.action == "add" for op in changes):
+        return [dict(payload, operations=[op]) for op in payload["operations"]]
+    if not all(op.action == "patch" for op in changes):
+        return [payload]  # Mixed and multi-delete batches require separate requests.
+
+    # Follow exact outputs, including interleaved chains. A collision would make
+    # the result depend on approval order or merge two distinct entries on disk.
+    roots = {}
+    final = {}
+    for op in changes:
+        if not op.before or not op.after or _disk_text(op.after.strip()) in entries or op.after in roots:
+            return []
+        original = roots.pop(op.before, op.before)
+        roots[op.after] = original
+        final[original] = op.after
+    return [dict(payload, operations=[{"action": "patch", "old_text": before,
+                                       "matched_entry": before, "content": after}])
+            for before, after in final.items()]
+
+
+def _publish(proposals: dict[str, dict], summary: str, known: dict[str, str]) -> dict:
+    created = []
+    try:
+        for digest, proposal in proposals.items():
+            if digest in known:
+                continue
+            record = wa.stage_write(wa.MEMORY, proposal, summary=summary, origin="background_review")
+            if wa.get_pending(wa.MEMORY, record["id"]) != record:
+                raise OSError("Memory proposal was not persisted")
+            created.append(record)
+            known[digest] = record["id"]
+    except OSError:
+        for record in created:
+            if wa.get_pending(wa.MEMORY, record["id"]) == record:
+                wa.discard_pending(wa.MEMORY, record["id"])
+        raise
+    ids = [known[digest] for digest in proposals]
+    return {"success": True, "staged": True, "proposal_staged": bool(created),
+            "pending_id": ids[0], "pending_ids": ids,
+            "message": "Memory changes staged for your approval. Review each with /memory pending." if created else
+                       "Already awaiting review. Do not resubmit."}
+
+
 def stage(payload: dict, summary: str) -> dict:
-    """Serialize check and publication across background reviewers and explicit rejections."""
-    if reason := background_error(payload):
-        return {"success": False, "error": reason + " Nothing staged."}
+    """Validate every input and final edit before publishing any proposal."""
+    changes = edits(payload)
+    if len(changes) > 32:
+        return {"success": False, "error": "Too many operations. Send smaller separate proposals."}
+    if not _verbatim_merge(changes) and len(changes) > 1:
+        for op in payload["operations"]:
+            if reason := background_error(dict(payload, operations=[op])):
+                return {"success": False, "error": reason + " Nothing staged."}
     path = _history_path()
-    with MemoryStore._file_lock(path):
-        digest = _fingerprint(payload)
-        if digest in _recent(path):
+    source = MemoryStore._path_for(payload["target"])
+    with MemoryStore._file_lock(path), MemoryStore._file_lock(source):
+        raw, ok = MemoryStore._read_raw_checked(source)
+        entries = MemoryStore._parse_entries(raw)
+        if not ok or _stale(changes, entries, background=True):
+            return {"success": False, "error": "Source unavailable or change stale. Nothing staged."}
+        units = _proposals(payload, changes, entries)
+        if not units:
+            return {"success": False, "error": "Redundant or ambiguous rewrite. Nothing staged."}
+        for unit in units:
+            if reason := background_error(unit):
+                return {"success": False, "error": reason + " Nothing staged."}
+        proposals = {_fingerprint(unit): unit for unit in units}
+        if (_recent(path).keys() & (proposals.keys() | {_fingerprint(payload)})):
             return {"success": False, "error": "Recently rejected memory proposal. Leave memory unchanged."}
-        pins = _pins(payload)
         records = wa.list_pending(wa.MEMORY)
         inactive = stale_ids(records) | blocked_ids(records)
+        known = {}
+        pins = {pin for unit in units for pin in _pins(unit)}
         for record in records:
             if record["id"] in inactive:
                 continue
             pending = record["payload"]
-            if digest == _fingerprint(pending):
-                return {"success": True, "staged": True, "pending_id": record["id"],
-                        "message": "Already awaiting review. Do not resubmit."}
-            if pins.intersection(_pins(pending)):
+            digest = _fingerprint(pending)
+            if digest in proposals and record.get("origin") == "background_review":
+                known[digest] = record["id"]
+            elif pins.intersection(_pins(pending)):
                 return {"success": False, "error": "An entry is already pending review. No changes staged."}
-        record = wa.stage_write(wa.MEMORY, payload, summary=summary, origin=wa.current_origin())
-        if wa.get_pending(wa.MEMORY, record["id"]) != record:
-            raise OSError("Memory proposal was not persisted")
-        return {"success": True, "staged": True, "proposal_staged": True, "pending_id": record["id"],
-                "message": "Memory change staged for your approval. Review with /memory pending."}
+        return _publish(proposals, summary, known)
