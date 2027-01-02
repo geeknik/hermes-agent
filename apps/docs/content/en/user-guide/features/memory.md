@@ -437,11 +437,15 @@ profile change or a potentially lossy edit, use the exact
 proposal only if you intend the change. Editing the proposal invalidates that
 confirmation. Check permissions and project scope before approving.
 
-Background reviews must propose additions separately from edits and removals.
-The exception is a verbatim merge. For other consolidations, Hermes looks for
-a shared subject word in every original and revised entry, including intermediate
-edits. It ignores common wording such as “user expects”. This can miss a change
-of meaning or reject a paraphrase. Review each change before approving it.
+Hermes gives independent background patches and staged additions separate
+decisions. If the reviewer patches one entry several times, you see the original
+and final text together. A batch mixing additions and removals needs separate
+requests unless it preserves the originals in a verbatim merge.
+
+Hermes checks each edit for a shared subject, changes to approval requirements
+and new grants of authority. It also filters common personal identifiers and
+device details. These local text checks can miss unfamiliar wording or block
+a legitimate paraphrase. Review each change and edit standing permissions yourself.
 
 Hermes also checks background additions and edits for temporary execution
 limits. For example, “Unattended turns block git push” describes what the
@@ -475,8 +479,14 @@ complete text in removal order, separated by newlines. This checks text only.
 It cannot tell whether the combined instructions make sense together.
 
 `/memory approve all` applies nothing if any proposals overlap or require
-individual review. Rejecting a protected background proposal suppresses the
-same edit for up to 30 days, with a limit of 256 remembered decisions per profile.
+individual review.
+
+Use `/memory reject <id>` or **Discard** in Desktop to decline a background
+proposal. Hermes suppresses the same change in that profile for up to 30 days,
+even if you later turn off write approval. This includes additions to general
+memory. The rejection history stores up to 256 fingerprints and timestamps
+per profile. A differently worded suggestion can still appear. You can make
+an intentional edit in a foreground conversation at any time.
 
 The gate covers writes made through the `memory` tool. It is not a file-system
 lock: in a foreground turn the generic file tools (`write_file`, `patch`) and the
@@ -487,8 +497,9 @@ reach the gate unless you name one in `auxiliary.background_review.extra_tools`
 
 A staged `patch` or `remove` (the background review stages these even with the
 gate off) records the full entry it targets, and `/memory pending` shows it.
-If a source entry changes or disappears, Hermes marks the entire proposal
-`[stale]` and hides its approval command. It stays visible until you reject it.
+If a source entry changes or disappears, or the proposed background result
+already exists, Hermes marks the proposal `[stale]` and hides its approval
+command. It stays visible until you reject it or confirm a stale cleanup.
 A stale batch no longer blocks new proposals for its other entries.
 `/memory approve all` stops before applying anything if the queue contains
 a stale proposal. You can still approve a current proposal by ID.

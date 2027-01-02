@@ -139,8 +139,8 @@ async def list_pending_memory(profile: Optional[str] = None):
         for rec in records:
             try:
                 items.append(_pending_item(rec, store, live))
-            except Exception:  # health: allow BLE001 -- per-record boundary: log the traceback, keep the queue
-                _log.exception("Skipping unreadable pending memory record %r", rec)
+            except Exception:  # health: allow BLE001 -- preserve discard access without logging private content
+                _log.warning("Could not preview a pending memory write")
                 items.append(_unreadable_item(rec))
         return {"write_approval": wa.write_approval_enabled(wa.MEMORY), "items": items}
 
@@ -194,12 +194,17 @@ async def discard_pending_memory(
     profile = destructive_profile(profile, "POST /api/memory/pending/{pending_id}/discard")
 
     def _run():
-        from approval import write_approval as wa
+        from approval import memory_review, write_approval as wa
 
         records = _pending_targets(target, selected_ids)
         discarded, failed = 0, []
         for rec in records:
-            if wa.discard_pending(wa.MEMORY, rec["id"]):
+            try:
+                rejected = memory_review.reject(rec["id"])
+            except (OSError, ValueError):
+                failed.append({"id": rec["id"], "error": "Could not record rejection. Check pending writes."})
+                continue
+            if rejected:
                 discarded += 1
             else:
                 failed.append({"id": rec["id"], "error": "Could not discard pending memory write."})

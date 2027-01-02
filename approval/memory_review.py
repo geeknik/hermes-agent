@@ -356,6 +356,14 @@ def _recent(path: Path) -> dict[str, int]:
             if re.fullmatch("[a-f0-9]{64}", key) and type(stamp) is int and 0 <= now - stamp < _REJECTION_WINDOW}
 
 
+def rejection_error(payload: dict, *, units: tuple[str, ...] = ()) -> str | None:
+    """Honor the same decision when an unattended addition no longer needs approval."""
+    history = _recent(_history_path())
+    if history and (_fingerprint(payload) in history or any(key in history for key in units)):
+        return "Recently rejected memory proposal. Leave memory unchanged."
+    return None
+
+
 def reject(key: str) -> bool:
     """Only explicit rejection remembers a decision. Approval also discards pending files."""
     if not re.fullmatch("[a-f0-9]{8}", key):
@@ -365,9 +373,15 @@ def reject(key: str) -> bool:
         record = wa.get_pending(wa.MEMORY, key)
         if not record:
             return False
-        if record.get("origin") == "background_review" and review(record):
+        if record.get("origin") == "background_review":
+            # Requiring extra confirmation and remembering a rejection are separate
+            # decisions. Even a simple gated addition can be explicitly rejected.
+            try:
+                digest = _fingerprint(record["payload"])
+            except (AttributeError, KeyError, TypeError, ValueError):
+                # A malformed legacy proposal has no replayable effect to remember.
+                return wa.discard_pending(wa.MEMORY, key)
             history = _recent(path)
-            digest = _fingerprint(record["payload"])
             history.pop(digest, None)
             history[digest] = int(time.time())
             atomic_json_write(path, dict(list(history.items())[-_MAX_REJECTIONS:]), mode=0o600)
@@ -525,8 +539,8 @@ def stage(payload: dict, summary: str) -> dict:
             if reason := background_error(unit):
                 return {"success": False, "error": reason + " Nothing staged."}
         proposals = {_fingerprint(unit): unit for unit in units}
-        if (_recent(path).keys() & (proposals.keys() | {_fingerprint(payload)})):
-            return {"success": False, "error": "Recently rejected memory proposal. Leave memory unchanged."}
+        if reason := rejection_error(payload, units=tuple(proposals)):
+            return {"success": False, "error": reason}
         records = wa.list_pending(wa.MEMORY)
         inactive = stale_ids(records) | blocked_ids(records)
         known = {}

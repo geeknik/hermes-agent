@@ -6,6 +6,8 @@ from and the entry it leaves behind, flags records whose pinned entry changed on
 profile. These tests pin that contract plus the profile isolation of the pending store.
 """
 
+import json
+
 import pytest
 
 from approval import write_approval as wa
@@ -323,6 +325,87 @@ def test_all_action_rejects_a_malformed_id_in_the_body(client, verb):
 
 
 # --- POST discard ------------------------------------------------------------
+
+
+def _unattended(**kwargs):
+    from tools.memory_tool import load_on_disk_store, memory_tool
+    from tools.skill_provenance import reset_current_write_origin, set_current_write_origin
+
+    token = set_current_write_origin("background_review")
+    try:
+        return json.loads(memory_tool(store=load_on_disk_store(), **kwargs))
+    finally:
+        reset_current_write_origin(token)
+
+
+def test_desktop_discard_remembers_the_effect_only_in_that_profile(client, profiles):
+    from hermes_cli.web_server_profiles import _hermes_home_scope
+
+    _seed(ENTRY_A)
+    with _hermes_home_scope(profiles["worker_beta"]):
+        _seed(ENTRY_A)
+        key = _unattended(action="patch", old_text="ship", content="deploy")["pending_id"]
+    reply = client.post(f"/api/memory/pending/{key}/discard", params={"profile": "worker_beta"})
+    assert reply.json()["discarded"] == 1
+    change = {"action": "patch", "old_text": ENTRY_A, "new_text": PATCHED_A}
+    with _hermes_home_scope(profiles["worker_beta"]):
+        retry = _unattended(operations=[change])
+        assert not retry["success"] and "rejected" in retry["error"]
+        assert wa.pending_count("memory") == 0
+        assert _memory_path().read_text() == ENTRY_A
+    assert _unattended(operations=[change])["proposal_staged"]
+
+
+@pytest.mark.parametrize("surface", ["desktop", "cli"])
+def test_rejected_general_add_is_not_repeated_when_approval_setting_changes(client, monkeypatch, surface):
+    from hermes_cli.write_approval_commands import handle_pending_subcommand
+    from tools.memory_tool import load_on_disk_store, memory_tool
+
+    fact = "Project fixtures use a local cache."
+    monkeypatch.setattr(wa, "write_approval_enabled", lambda subsystem: True)
+    key = _unattended(action="add", content=fact)["pending_id"]
+    duplicate = _unattended(operations=[{"action": "add", "new_text": fact}])
+    assert duplicate["pending_id"] == key and not duplicate.get("proposal_staged")
+    assert wa.pending_count("memory") == 1
+    if surface == "desktop":
+        reply = client.post("/api/memory/pending/all/discard", json={"ids": [key]})
+        assert reply.json()["discarded"] == 1
+    else:
+        handle_pending_subcommand("memory", ["reject", key])
+    for enabled in (True, False):
+        monkeypatch.setattr(wa, "write_approval_enabled", lambda subsystem, value=enabled: value)
+        retry = _unattended(operations=[{"action": "add", "new_text": fact}])
+        assert not retry["success"] and "rejected" in retry["error"]
+        combined = _unattended(operations=[
+            {"action": "add", "new_text": "Build reports use Markdown."},
+            {"action": "add", "new_text": fact},
+        ])
+        assert not combined["success"]
+        assert wa.pending_count("memory") == 0
+        assert load_on_disk_store().memory_entries == []
+    assert fact not in (_home() / "pending" / "memory-rejections.json").read_text()
+    assert json.loads(memory_tool(store=load_on_disk_store(), action="add", content=fact))["success"]
+
+
+def test_failed_rejection_preserves_proposal_and_reports_partial_result(client, monkeypatch):
+    from approval import memory_review
+
+    protected = _stage({"action": "add", "target": "user", "content": "Prefers brief replies"})
+    manual = _stage({"action": "add", "target": "user", "content": "Prefers summaries"}, origin="foreground")
+    malformed = _stage({"action": "add", "target": "memory", "content": ["malformed"]})
+
+    def unavailable(*args, **kwargs):
+        raise OSError("private storage details")
+
+    monkeypatch.setattr(memory_review, "atomic_json_write", unavailable)
+    response = client.post("/api/memory/pending/all/discard")
+    result = response.json()
+    assert response.status_code == 200 and not result["ok"]
+    assert result["discarded"] == 2 and result["remaining"] == 1
+    assert [item["id"] for item in result["failed"]] == [protected["id"]]
+    assert "private storage details" not in response.text
+    assert wa.get_pending("memory", protected["id"]) == protected
+    assert all(wa.get_pending("memory", rec["id"]) is None for rec in (manual, malformed))
 
 
 def test_discard_single_then_all(client):

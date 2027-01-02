@@ -12,7 +12,7 @@ from pathlib import Path
 from hermes_constants import get_hermes_home
 from typing import Dict, Any, List, Optional, Tuple
 
-from approval import memory_review
+from approval import memory_review, write_approval
 from utils import is_truthy_value
 from tools.registry import no_cache_check_fn
 
@@ -187,7 +187,8 @@ def _background_delete_gate(store, action, operations, target="memory", content=
     """Stage unattended edits and every profile write, including additions.
 
     New profile entries can contradict existing instructions without editing them.
-    Only additions to general memory may proceed to the normal write gate.
+    Gated additions need the same serialized deduplication as edits. Only
+    ungated additions may continue to the normal write gate for a direct save.
     """
     from tools.skill_provenance import is_unattended_review
 
@@ -197,8 +198,9 @@ def _background_delete_gate(store, action, operations, target="memory", content=
                if operations is not None else
                {"action": action, "target": target, "content": content, "old_text": old_text})
     try:
-        if target != "user" and not destructive_ops(payload):
-            if reason := memory_review.background_error(payload):
+        if (target != "user" and not destructive_ops(payload)
+                and not write_approval.write_approval_enabled(write_approval.MEMORY)):
+            if reason := memory_review.background_error(payload) or memory_review.rejection_error(payload):
                 FAILURE_CLASS.set("gate_refused")
                 return tool_error(reason, success=False)
             return None
@@ -207,8 +209,8 @@ def _background_delete_gate(store, action, operations, target="memory", content=
         result = memory_review.stage(payload, f"Background review ({payload['action']} on {target})")
         FAILURE_CLASS.set("staged" if result.get("staged") else "gate_refused")
         return json.dumps(result, ensure_ascii=False)
-    except Exception:
-        logger.warning("Failed to stage background-review consolidation; denying", exc_info=True)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, RuntimeError):
+        logger.warning("Could not verify or stage a background memory change")
         FAILURE_CLASS.set("gate_refused")
         return tool_error("Background review could not stage this change. Nothing written.", success=False)
 
